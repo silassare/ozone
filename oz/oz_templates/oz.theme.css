@@ -3,15 +3,32 @@
  *
  * A project puts its own `oz.theme.css` in its templates directory (`app/templates/`), which is
  * found before this one, and sets only the variables it changes (the list is at the top of
- * `oz.css`):
+ * `oz.css`). The link, the focus ring and the mark follow `--oz-color-primary` by themselves; the
+ * rest of a tone is a group -- its hover, press, the text on it, its subtle ground and the text on
+ * that ground -- set together, in light and in dark:
  *
  * :root {
  *     --oz-color-primary: #0b6e4f;
- *     --oz-radius: 8px;
+ *     --oz-color-primary-hover: #095a41;
+ *     --oz-color-primary-active: #074733;
+ *     --oz-color-on-primary: #ffffff;
+ *     --oz-color-primary-subtle: #d7f5e9;
+ *     --oz-color-on-primary-subtle: #074733;
+ *     --oz-radius: 0.75rem;
  * }
  *
+ * Dark, under the same condition as OZone's own, so a page that asks for light (the API
+ * documentation) keeps the light values:
+ *
  * @media (prefers-color-scheme: dark) {
- *     :root { --oz-color-primary: #4cc39b; }
+ *     :root:where(:not([data-oz-scheme="light"])) {
+ *         --oz-color-primary: #4cc39b;
+ *         --oz-color-primary-hover: #7dd6b6;
+ *         --oz-color-primary-active: #a9e6cf;
+ *         --oz-color-on-primary: #202023;
+ *         --oz-color-primary-subtle: #0a3d2c;
+ *         --oz-color-on-primary-subtle: #a9e6cf;
+ *     }
  * }
  *
  * A logo in place of the initial of the project name:

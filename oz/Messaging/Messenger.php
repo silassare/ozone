@@ -73,6 +73,17 @@ final class Messenger implements BootHookReceiverInterface
 	public const string GC_NAME = 'oz:messages';
 
 	/**
+	 * The colours of the emails where `OZ_MESSAGING_MAIL_THEME` sets none, declared once (the
+	 * settings file reads them): `color` the buttons, links and mark, `on_color` the words on it,
+	 * `dark_link_color` the links where a mail client draws dark.
+	 */
+	public const array MAIL_COLORS = [
+		'color'           => '#545ce1',
+		'on_color'        => '#ffffff',
+		'dark_link_color' => '#8b9bfe',
+	];
+
+	/**
 	 * Why a message was not attempted (`oz_messages.msg_last_error`).
 	 */
 	public const string SKIPPED_NO_DESTINATION        = 'no destination';
@@ -296,7 +307,8 @@ final class Messenger implements BootHookReceiverInterface
 	/**
 	 * What every message template gets besides its own data: `oz_locale` (the language to write in,
 	 * for `$t()`), `oz_dir`, `oz_name` and `oz_initial` (the product), `oz_mail` (the mail theme,
-	 * `OZ_MESSAGING_MAIL_THEME`) and `oz_otp_domain` (`OZ_MESSAGING_OTP_DOMAIN`, null when unset).
+	 * `OZ_MESSAGING_MAIL_THEME`, every colour of `MAIL_COLORS` filled) and `oz_otp_domain`
+	 * (`OZ_MESSAGING_OTP_DOMAIN`, null when unset).
 	 *
 	 * @return array<string, mixed>
 	 */
@@ -316,11 +328,26 @@ final class Messenger implements BootHookReceiverInterface
 			'oz_name'       => $name,
 			'oz_initial'    => \mb_strtoupper(\mb_substr(\trim($name), 0, 1)),
 			'oz_mail'       => [
-				'color'    => (string) ($theme['color'] ?? '#c4203d'),
-				'logo_url' => $theme['logo_url'] ?? null,
+				'color'           => self::mailColor($theme, 'color'),
+				'on_color'        => self::mailColor($theme, 'on_color'),
+				'dark_link_color' => self::mailColor($theme, 'dark_link_color'),
+				'logo_url'        => $theme['logo_url'] ?? null,
 			],
 			'oz_otp_domain' => \is_string($domain) && '' !== $domain ? $domain : null,
 		];
+	}
+
+	/**
+	 * A colour of the mail theme: the project's where it sets one, else `MAIL_COLORS`'.
+	 *
+	 * @param array<array-key, mixed>      $theme
+	 * @param key-of<self::MAIL_COLORS> $key
+	 */
+	private static function mailColor(array $theme, string $key): string
+	{
+		$color = $theme[$key] ?? null;
+
+		return \is_string($color) && '' !== $color ? $color : self::MAIL_COLORS[$key];
 	}
 
 	/**

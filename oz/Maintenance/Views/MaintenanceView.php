@@ -29,12 +29,17 @@ final class MaintenanceView extends WebView
 	/**
 	 * Renders the page of a maintenance.
 	 *
-	 * @param null|string $message what the maintenance asked the page to say, beside its own text
+	 * @param null|string $message    what the maintenance asked the page to say, beside its own text
+	 * @param null|int    $retryAfter the seconds the answer's `Retry-After` tells a client to wait: said
+	 *                                on the page in minutes, so the page and the header agree
 	 */
-	public function renderMaintenance(?string $message): Response
+	public function renderMaintenance(?string $message, ?int $retryAfter = null): Response
 	{
 		$this->inject([
-			'oz_maintenance_message' => $message,
+			'oz_maintenance_message'    => $message,
+			'oz_maintenance_retry_vars' => null !== $retryAfter && $retryAfter > 0
+				? ['minutes' => (int) \ceil($retryAfter / 60)]
+				: null,
 		]);
 
 		return $this->setTemplate(self::TEMPLATE)

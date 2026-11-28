@@ -25,6 +25,7 @@ use OZONE\Core\Exceptions\ForbiddenException;
 use OZONE\Core\Exceptions\InvalidFormException;
 use OZONE\Core\Exceptions\UnauthorizedException;
 use OZONE\Core\Forms\Form;
+use OZONE\Core\Forms\FormDataClean;
 use OZONE\Core\Router\RouteInfo;
 
 /**
@@ -86,7 +87,7 @@ final class CredentialsRouteGuard extends AbstractRouteGuard
 	}
 
 	/**
-	 * @return array{username:string, password:string}
+	 * @return array{username:string} who was granted: the password typed is neither kept nor handed on
 	 *
 	 * @throws ForbiddenException
 	 * @throws InvalidFormException
@@ -117,31 +118,26 @@ final class CredentialsRouteGuard extends AbstractRouteGuard
 			->label('OZ_ACCESS_GRANT_FORM_PASSWORD')
 			->required();
 
-		$clean_form = $this->requireForm($context, $form);
+		// What is kept, and what the route reads, is who was granted: never the password typed.
+		/** @var array{username:string} $granted */
+		$granted = $this->requireGrant($context, $form, function (FormDataClean $fd) use ($credentials): array {
+			$req_user = (string) $fd->get($this->username_field);
 
-		$req_user     = $clean_form->get($this->username_field);
-		$req_password = $clean_form->get($this->password_field);
+			if (
+				!isset($credentials[$req_user])
+				|| !Password::verify($fd->get($this->password_field), $credentials[$req_user])
+			) {
+				throw new ForbiddenException();
+			}
 
-		if (!isset($credentials[$req_user])) {
-			// invalid user
-			throw new ForbiddenException();
-		}
+			return ['username' => $req_user];
+		}, 'OZ_VIEW_GRANT_INVALID_CREDENTIALS');
 
-		$known_password_hash = $credentials[$req_user];
-
-		if (!Password::verify($req_password, $known_password_hash)) {
-			// invalid password
-			throw new ForbiddenException();
-		}
-
-		return [
-			'username' => $req_user,
-			'password' => $req_password,
-		];
+		return $granted;
 	}
 
 	/**
-	 * @return array{username:string, password:string}
+	 * @return array{username:string}
 	 */
 	#[Override]
 	public static function resolveResults(RouteInfo $ri): array

@@ -12,35 +12,89 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<meta name="x-apple-disable-message-reformatting">
+<meta name="format-detection" content="telephone=no, date=no, address=no, email=no, url=no">
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
 <title>{@slot title}{oz_name}{/slot}</title>
+{#
+  Every look is inline, since most clients drop or rewrite a style sheet; this block only adds
+  what inline styles cannot say, for the clients that read it: a narrower inset on a phone, and the
+  dark colours where the reader's client asks for them (Apple Mail, Outlook for Mac and iOS,
+  Outlook.com through its own attribute). A client that reads none of it shows the light mail, and
+  one that inverts colours on its own (the Gmail apps) inverts a palette chosen to survive it.
+#}
+{@raw}
+<style>
+:root { color-scheme: light dark; supported-color-schemes: light dark; }
+body { margin: 0 !important; padding: 0 !important; -webkit-text-size-adjust: 100%; }
+a[x-apple-data-detectors] { color: inherit !important; text-decoration: none !important; }
+@media (max-width: 480px) {
+	.oz-m-card { padding: 24px 20px !important; }
+	.oz-m-outer { padding: 16px 8px !important; }
+}
+@media (prefers-color-scheme: dark) {
+	.oz-m-bg { background: #0f0f12 !important; }
+	.oz-m-card { background: #202023 !important; border-color: #45464b !important; }
+	.oz-m-text { color: #f6f7f8 !important; }
+	.oz-m-body { color: #d7d9de !important; }
+	.oz-m-muted { color: #bfc0c8 !important; }
+	.oz-m-rule { border-color: #45464b !important; }
+	.oz-m-code { background: #16171a !important; border-color: #45464b !important; color: #f6f7f8 !important; }
+}
+[data-ogsc] .oz-m-text { color: #f6f7f8 !important; }
+[data-ogsc] .oz-m-body { color: #d7d9de !important; }
+[data-ogsc] .oz-m-muted { color: #bfc0c8 !important; }
+[data-ogsb] .oz-m-bg { background: #0f0f12 !important; }
+[data-ogsb] .oz-m-card { background: #202023 !important; }
+[data-ogsb] .oz-m-code { background: #16171a !important; }
+</style>
+<!--[if mso]>
+<style>
+table, td, h1, p, a, span { font-family: "Segoe UI", Arial, sans-serif !important; }
+</style>
+<![endif]-->
+{/raw}
+{# The link in the dark: the theme's (`OZ_MESSAGING_MAIL_THEME.dark_link_color`), its light one
+   failing on a dark card. Outside the block above because it is a value of the setting. #}
+<style>
+@media (prefers-color-scheme: dark) {@raw}{ .oz-m-link { color: {/raw}{oz_mail.dark_link_color}{@raw} !important; } }{/raw}
+[data-ogsc] .oz-m-link {@raw}{ color: {/raw}{oz_mail.dark_link_color}{@raw} !important; }{/raw}
+</style>
 </head>
-<body style="margin:0;padding:0;background:#f6f5f2;color:#1f1e1c;font-family:system-ui,-apple-system,'Segoe UI',Helvetica,sans-serif;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f6f5f2;">
+<body class="oz-m-bg" style="margin:0;padding:0;background:#f6f7f8;color:#202023;font-family:system-ui,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+<div style="display:none;max-height:0;max-width:0;overflow:hidden;opacity:0;mso-hide:all;font-size:1px;line-height:1px;color:#f6f7f8;">{@slot preheader}{/slot}&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;</div>
+<table role="presentation" class="oz-m-bg" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f6f7f8" style="background:#f6f7f8;">
 <tr>
-<td align="center" style="padding:28px 16px;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:512px;">
+<td class="oz-m-outer" align="center" style="padding:32px 16px;">
+<!--[if mso]><table role="presentation" width="560" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;">
 <tr>
-<td style="padding:0 0 16px 0;">
+<td dir="{oz_dir}" align="{@if oz_dir == 'rtl'}right{:else}left{/if}" style="padding:0 4px 20px 4px;">
 {@if oz_mail.logo_url}
-<img src="{oz_mail.logo_url}" alt="{oz_name}" height="32" style="display:block;height:32px;width:auto;border:0;">
+<img src="{oz_mail.logo_url}" alt="{oz_name}" height="36" style="display:block;height:36px;width:auto;max-width:240px;border:0;outline:none;text-decoration:none;">
 {:else}
-<table role="presentation" cellpadding="0" cellspacing="0"><tr>
-<td width="32" height="32" align="center" style="width:32px;height:32px;border-radius:8px;background:{oz_mail.color};color:#ffffff;font-weight:700;font-size:15px;">{oz_initial}</td>
-<td style="padding:0 10px;font-weight:700;font-size:16px;">{oz_name}</td>
+<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
+<td width="36" height="36" align="center" valign="middle" bgcolor="{oz_mail.color}" style="width:36px;height:36px;border-radius:10px;background:{oz_mail.color};color:{oz_mail.on_color};font-weight:600;font-size:17px;line-height:36px;mso-line-height-rule:exactly;">{oz_initial}</td>
+<td class="oz-m-text" style="padding:0 12px;font-weight:600;font-size:16px;line-height:20px;color:#202023;">{oz_name}</td>
 </tr></table>
 {/if}
 </td>
 </tr>
 <tr>
-<td style="background:#ffffff;border:1px solid #e4e1db;border-radius:12px;padding:32px;">
+<td class="oz-m-card" dir="{oz_dir}" align="{@if oz_dir == 'rtl'}right{:else}left{/if}" bgcolor="#ffffff" style="background:#ffffff;border:1px solid #d7d9de;border-radius:16px;padding:36px 32px;">
 {@slot content}{/slot}
 </td>
 </tr>
 <tr>
-<td align="center" style="padding:16px 8px 0 8px;font-size:12px;line-height:1.5;color:#6b6964;">{oz_name} · {@slot footer}{/slot}</td>
+<td class="oz-m-muted" dir="{oz_dir}" align="center" style="padding:20px 16px 0 16px;font-size:12px;line-height:18px;color:#6e7077;">
+<strong style="font-weight:600;">{oz_name}</strong><br>
+{@slot footer}{/slot}
+</td>
 </tr>
 </table>
+<!--[if mso]></td></tr></table><![endif]-->
 </td>
 </tr>
 </table>

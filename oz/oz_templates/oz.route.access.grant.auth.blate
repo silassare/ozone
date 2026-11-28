@@ -1,1 +1,13 @@
-<p>{$t('OZ_ACCESS_GRANT_AUTH_MESSAGE', oz_vars)}</p>
+{@extends 'oz://oz.page.layout.blate' $$}
+{@slot title}{$t('OZ_VIEW_ERROR_TITLE_401')}{/slot}
+{@slot content}
+				<div class="oz-badge oz-badge--neutral"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></div>
+				<div class="oz-card__heading">
+					<h1 class="oz-card__title">{$t('OZ_VIEW_ERROR_TITLE_401')}</h1>
+					<p class="oz-card__text">{$t('OZ_ACCESS_GRANT_AUTH_MESSAGE', oz_vars)}</p>
+				</div>
+				<div class="oz-card__actions">
+					<a class="oz-btn" href="">{$t('OZ_ACCESS_GRANT_FORM_SUBMIT_BTN')}</a>
+				</div>
+{/slot}
+{/extends}

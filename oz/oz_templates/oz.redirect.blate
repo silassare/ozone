@@ -4,6 +4,7 @@
 		<meta http-equiv="refresh" content="0;url={oz_redirect_url}">
 {/slot}
 {@slot content}
+				<div class="oz-badge oz-badge--info oz-badge--mirror"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></div>
 				<div class="oz-card__heading">
 					<h1 class="oz-card__title">{$t('OZ_VIEW_REDIRECT_TITLE')}</h1>
 					<p class="oz-card__text">{$t('OZ_VIEW_REDIRECT_MESSAGE')}</p>

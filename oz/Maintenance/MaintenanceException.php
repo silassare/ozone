@@ -119,7 +119,7 @@ final class MaintenanceException extends BaseException
 
 			$response = $context->getResponse()->withJson($json->toEnvelope($context));
 		} else {
-			$response = new MaintenanceView($context)->renderMaintenance($this->mode?->message);
+			$response = new MaintenanceView($context)->renderMaintenance($this->mode?->message, $this->mode?->retryAfter);
 		}
 
 		$response = $response->withStatus($this->getHTTPStatusCode())

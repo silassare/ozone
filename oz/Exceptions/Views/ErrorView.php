@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace OZONE\Core\Exceptions\Views;
 
+use OZONE\Core\App\Context;
 use OZONE\Core\Exceptions\BaseException;
 use OZONE\Core\Exceptions\InternalErrorException;
 use OZONE\Core\Http\Response;
@@ -35,13 +36,16 @@ final class ErrorView extends WebView
 		$context = $this->getContext();
 		$request = $context->getRequest();
 
-		$back_url = $context->isApiContext() ? $context->getDefaultOrigin() : $context->buildUri('/');
+		$back_url = $context->isApiContext() ? $context->getDefaultOrigin() : self::backUrl($context);
 		$status   = $error->getHTTPStatusCode();
 		$message  = $error->getMessage();
+		$details  = !OZone::inProductionMode();
+		$cause    = null;
 
 		// An internal error says nothing of its cause to the visitor; a message that is not a lang key
-		// (a developer's text) is not shown either.
+		// (a developer's text) is not shown either. Outside production the details say what it was.
 		if ($error instanceof InternalErrorException || !Polyglot::isLangKey($message)) {
+			$cause   = $details ? $message : null;
 			$message = 'OZ_ERROR_INTERNAL';
 		}
 
@@ -55,12 +59,33 @@ final class ErrorView extends WebView
 			'oz_error_data'        => $error->getData(),
 			'oz_error_url'         => $request->getUri(),
 			'oz_error_back_url'    => $back_url,
-			'oz_error_details'     => !OZone::inProductionMode(),
+			'oz_error_details'     => $details,
+			'oz_error_cause'       => $cause,
 		]);
 
 		return $this->setTemplate('oz.error.blate')
 			->respond()
 			->withStatus($status);
+	}
+
+	/**
+	 * Where "Go back" leads on a web page: the page the visitor came from, when it is on this site
+	 * and is not the page that failed. Null otherwise, and the page offers only the home page: the
+	 * home page as "back" was the same address twice.
+	 */
+	private static function backUrl(Context $context): ?string
+	{
+		$referer = $context->getRequest()
+			->getHeaderLine('Referer');
+		$base    = $context->getBaseUrl();
+		$current = (string) $context->getRequest()
+			->getUri();
+
+		if ('' === $referer || $referer === $current || (!\str_starts_with($referer, $base . '/') && $referer !== $base)) {
+			return null;
+		}
+
+		return $referer;
 	}
 
 	/**

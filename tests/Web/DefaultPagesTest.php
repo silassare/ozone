@@ -22,6 +22,7 @@ use OZONE\Core\Exceptions\NotFoundException;
 use OZONE\Core\Exceptions\Views\ErrorView;
 use OZONE\Core\Forms\Form;
 use OZONE\Core\Http\HTTPEnvironment;
+use OZONE\Core\Maintenance\Views\MaintenanceView;
 use OZONE\Core\Router\Views\AccessGrantView;
 use OZONE\Core\Web\WebView;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -35,6 +36,7 @@ use Throwable;
  */
 #[CoversClass(ErrorView::class)]
 #[CoversClass(AccessGrantView::class)]
+#[CoversClass(MaintenanceView::class)]
 final class DefaultPagesTest extends TestCase
 {
 	public function testAnErrorPageIsTitledByItsStatusAndTranslated(): void
@@ -58,6 +60,44 @@ final class DefaultPagesTest extends TestCase
 
 		self::assertStringContainsString('An internal error occurred.', $page);
 		self::assertStringNotContainsString('<p class="oz-card__text">Database password', $page);
+	}
+
+	public function testOutsideProductionTheDetailsSayWhatAnInternalErrorWas(): void
+	{
+		$page = self::error(new InternalErrorException('The cache directory is not writable.'), []);
+
+		self::assertStringContainsString(
+			'<code class="oz-details__code">The cache directory is not writable.</code>',
+			$page
+		);
+	}
+
+	public function testAnErrorPageSaysOnceThatItIsNotToBeIndexed(): void
+	{
+		self::assertSame(1, \substr_count(self::error(new NotFoundException(), []), 'name="robots"'));
+	}
+
+	/**
+	 * "Go back" leads to the page the visitor came from, on this site; with nowhere to go back to,
+	 * the page offers the home page alone, rather than the same address twice.
+	 */
+	public function testGoBackLeadsToThePageTheVisitorCameFrom(): void
+	{
+		$base = self::context([])->getBaseUrl();
+
+		$from = self::webError(['HTTP_REFERER' => $base . '/events?page=2']);
+
+		self::assertStringContainsString(
+			'<a class="oz-link" href="' . \htmlspecialchars($base . '/events?page=2') . '">Go back</a>',
+			$from
+		);
+
+		$nowhere = self::webError([]);
+		$away    = self::webError(['HTTP_REFERER' => 'https://elsewhere.example/page']);
+
+		self::assertStringNotContainsString('Go back', $nowhere);
+		self::assertStringNotContainsString('Go back', $away);
+		self::assertStringContainsString('Go to the home page', $nowhere);
 	}
 
 	public function testATitleKeyExistsForEveryStatusThatHasOne(): void
@@ -153,6 +193,47 @@ final class DefaultPagesTest extends TestCase
 		self::assertStringNotContainsString('<input type="hidden" name="pass"', $page);
 	}
 
+	/**
+	 * A refused submission is said above the form, and tied to the fields it is about.
+	 */
+	public function testTheAccessGrantFormSaysWhyItWasRefused(): void
+	{
+		$form = new Form();
+		$form->field('pass')
+			->type(new TypePassword())
+			->label('OZ_ACCESS_GRANT_FORM_PASSWORD')
+			->required();
+
+		$page = (string) new AccessGrantView(self::context([]))
+			->renderAccessGrantForm($form, 'OZ_VIEW_GRANT_INVALID_PASSWORD')
+			->getBody();
+
+		self::assertStringContainsString(
+			'<p class="oz-form__error" id="oz_grant_error" role="alert">The password is not right.</p>',
+			$page
+		);
+		self::assertStringContainsString('aria-invalid="true" aria-describedby="oz_grant_error"', $page);
+
+		$clean = (string) new AccessGrantView(self::context([]))->renderAccessGrantForm($form)->getBody();
+
+		self::assertStringNotContainsString('id="oz_grant_error"', $clean);
+		self::assertStringNotContainsString('aria-invalid="true" aria-describedby', $clean);
+	}
+
+	public function testAMaintenanceSaysWhenToTryAgainAsItsHeaderDoes(): void
+	{
+		$page = (string) new MaintenanceView(self::context([]))
+			->renderMaintenance('Upgrading the database.', 1800)
+			->getBody();
+
+		self::assertStringContainsString('Try again in about 30 min.', $page);
+		self::assertStringContainsString('Upgrading the database.', $page);
+
+		$none = (string) new MaintenanceView(self::context([]))->renderMaintenance(null)->getBody();
+
+		self::assertStringNotContainsString('Try again in about', $none);
+	}
+
 	public function testTheAccessGrantAuthMessageNamesTheRealm(): void
 	{
 		$page = (string) new AccessGrantView(self::context([]))
@@ -173,6 +254,16 @@ final class DefaultPagesTest extends TestCase
 	private static function error(Throwable $e, array $env): string
 	{
 		return (string) new ErrorView(self::context($env))->renderError($e)->getBody();
+	}
+
+	/**
+	 * A page not found, as a web route (not an API one) answers it.
+	 */
+	private static function webError(array $env): string
+	{
+		$context = new Context(HTTPEnvironment::mock($env), null, Context::root(), false);
+
+		return (string) new ErrorView($context)->renderError(new NotFoundException())->getBody();
 	}
 
 	private static function template(string $template, array $data): string

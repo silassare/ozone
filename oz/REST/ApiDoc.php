@@ -177,8 +177,22 @@ final class ApiDoc implements ArrayCapableInterface
 		return [
 			'api_doc_title'    => $this->api_info->title,
 			'api_doc_spec_url' => context()->buildRouteUri(ApiDocService::API_DOC_SPEC_ROUTE),
-			'api_doc_spec'     => $this->openapi->toJson(),
+			'api_doc_spec'     => self::specForPage($this->openapi->toJson()),
 		];
+	}
+
+	/**
+	 * A specification as the documentation page carries it, raw inside a `script` element: its
+	 * `<`, `>`, `&` and quotes escaped, so a description holding `</script>` cannot end the element
+	 * and run what follows. It reads as the same JSON.
+	 */
+	public static function specForPage(string $json): string
+	{
+		return \json_encode(
+			\json_decode($json, flags: \JSON_THROW_ON_ERROR),
+			\JSON_THROW_ON_ERROR | \JSON_HEX_TAG | \JSON_HEX_AMP | \JSON_HEX_APOS | \JSON_HEX_QUOT
+				| \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES
+		);
 	}
 
 	#[Override]

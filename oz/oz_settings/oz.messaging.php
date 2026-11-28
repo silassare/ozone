@@ -66,12 +66,13 @@ return [
 
 	/**
 	 * The look of the emails, which carry inline styles (mail clients ignore CSS variables): `color`
-	 * (buttons and links), `logo_url` (an absolute URL; the initial of the name when null) and `name`
-	 * (the product, `OZ_PROJECT_NAME` when null). A full redesign overrides
+	 * (buttons, links and the mark), `on_color` (the words on `color`: choose it so the pair reads,
+	 * 4.5:1), `dark_link_color` (links where a mail client draws dark), `logo_url` (an absolute
+	 * URL; the initial of the name when null) and `name` (the product, `OZ_PROJECT_NAME` when null).
+	 * A colour left out is `Messenger::MAIL_COLORS`'. A full redesign overrides
 	 * `oz.mail.layout.html.blate` in the project's templates.
 	 */
-	'OZ_MESSAGING_MAIL_THEME' => [
-		'color'    => '#c4203d',
+	'OZ_MESSAGING_MAIL_THEME' => Messenger::MAIL_COLORS + [
 		'logo_url' => null,
 		'name'     => null,
 	],

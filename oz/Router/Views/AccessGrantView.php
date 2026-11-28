@@ -28,7 +28,10 @@ use Throwable;
  */
 final class AccessGrantView extends WebView
 {
-	public function renderAccessGrantForm(Form $form): Response
+	/**
+	 * @param null|string $error a lang key: why the last submission was refused, said above the form
+	 */
+	public function renderAccessGrantForm(Form $form, ?string $error = null): Response
 	{
 		/** @var array<string, mixed> $data a generic map here, not the form's declared shape */
 		$data = $form->toArray();
@@ -52,7 +55,7 @@ final class AccessGrantView extends WebView
 		$data['_csrf'] ??= $this->csrfToken();
 
 		return $this->setTemplate('oz.route.access.grant.form.blate')
-			->inject(['form' => $data])
+			->inject(['form' => $data, 'oz_grant_error' => $error])
 			->respond();
 	}
 

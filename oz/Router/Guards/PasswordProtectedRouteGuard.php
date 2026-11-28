@@ -20,6 +20,7 @@ use OZONE\Core\Exceptions\ForbiddenException;
 use OZONE\Core\Exceptions\InvalidFormException;
 use OZONE\Core\Exceptions\UnauthorizedException;
 use OZONE\Core\Forms\Form;
+use OZONE\Core\Forms\FormDataClean;
 use OZONE\Core\Router\RouteInfo;
 use SensitiveParameter;
 
@@ -70,15 +71,13 @@ final class PasswordProtectedRouteGuard extends AbstractRouteGuard
 			->label('OZ_ACCESS_GRANT_FORM_PASSWORD')
 			->required();
 
-		$fd = $this->requireForm($context, $form);
+		$this->requireGrant($context, $form, function (FormDataClean $fd): array {
+			if (!Password::verify($fd->get($this->password_field), $this->password_hash)) {
+				throw new ForbiddenException();
+			}
 
-		$known_password_hash = $this->password_hash;
-		$req_password        = $fd->get($this->password_field);
-
-		if (!Password::verify($req_password, $known_password_hash)) {
-			// invalid password
-			throw new ForbiddenException();
-		}
+			return ['granted' => true];
+		}, 'OZ_VIEW_GRANT_INVALID_PASSWORD');
 
 		return true;
 	}

@@ -57,6 +57,11 @@ final class DefaultPagesServedTest extends TestCase
 			'namespace' => $ns,
 		]);
 		$proj->setSetting('oz.routes.api', "{$ns}\\SignInPageRoutesProvider", true);
+		// A page behind a password, for the access grant form.
+		$proj->writeFileFromStub('GrantedPageRoutesProvider', 'app/GrantedPageRoutesProvider.php', [
+			'namespace' => $ns,
+		]);
+		$proj->setSetting('oz.routes.api', "{$ns}\\GrantedPageRoutesProvider", true);
 		$proj->setSetting('oz.auth', 'OZ_AUTH_SIGN_IN_ROUTE', 'app:sign-in');
 		$proj->oz('db', 'build', '--build-all', '--class-only')->mustRun();
 		$proj->oz('migrations', 'create', '--force', '--label=initial')->mustRun();
@@ -88,7 +93,7 @@ final class DefaultPagesServedTest extends TestCase
 		self::assertStringContainsString('<title>Page introuvable</title>', $fr);
 
 		// OZone's variables, then the project's theme, which wins.
-		$ours   = \strpos($en, '--oz-color-primary: #c4203d;');
+		$ours   = \strpos($en, '--oz-color-primary: #545ce1;');
 		$theirs = \strpos($en, '--oz-color-primary: #0b6e4f;');
 
 		self::assertNotFalse($ours);
@@ -171,6 +176,47 @@ final class DefaultPagesServedTest extends TestCase
 		} finally {
 			self::project()->setSetting('oz.auth', 'OZ_AUTH_SIGN_IN_ROUTE', 'app:sign-in');
 		}
+	}
+
+	/**
+	 * A page behind a password: the form, the form again with what was wrong, then the page -- and
+	 * a later visit granted without the form. What is kept is the grant, never the password.
+	 */
+	public function testAPasswordProtectedPageSaysWhatWasWrongThenGrants(): void
+	{
+		[$status, $page, $headers] = self::request('GET', '/members');
+
+		self::assertSame(401, $status, $page);
+		self::assertStringContainsString('<title>Sign in to continue</title>', $page);
+		self::assertSame(1, \preg_match('~name="grant_form_ref" value="([^"]*)"~', $page, $ref));
+		self::assertSame(1, \preg_match('~name="_csrf" value="([^"]*)"~', $page, $csrf));
+
+		$cookies = self::cookies($headers);
+		$fields  = ['grant_form_ref' => $ref[1], '_csrf' => $csrf[1]];
+
+		// A wrong password: the form again, saying so, and not a page that ends there.
+		[$status, $page] = self::request('POST', '/members', $fields + ['password' => 'wrong password'], $cookies);
+
+		self::assertSame(401, $status, $page);
+		self::assertStringContainsString('The password is not right.', $page);
+		self::assertStringContainsString('aria-invalid="true"', $page);
+
+		// One the field itself refuses (too short): the form again too, with the field's words.
+		[$status, $page] = self::request('POST', '/members', $fields + ['password' => 'no'], $cookies);
+
+		self::assertSame(401, $status, $page);
+		self::assertStringContainsString('role="alert"', $page);
+		self::assertStringContainsString('name="grant_form_ref"', $page);
+
+		// The right one is granted, and the wrong one before it left nothing in the way.
+		[$status, $page] = self::request('POST', '/members', $fields + ['password' => 'open sesame'], $cookies);
+
+		self::assertSame(200, $status, $page);
+		self::assertStringContainsString('members only', $page);
+
+		[$status] = self::request('GET', '/members', [], $cookies);
+
+		self::assertSame(200, $status);
 	}
 
 	/**

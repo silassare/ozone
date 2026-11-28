@@ -1,46 +1,129 @@
 /*
- * The default pages of OZone (errors, redirects, authorization links, the welcome page).
+ * The default pages of OZone (errors, maintenance, redirects, authorization links, the access grant
+ * form, the welcome page).
  *
  * Class names follow BEM (`oz-block__element--modifier`): blocks `oz-page`, `oz-card`, `oz-btn`,
  * `oz-link`, `oz-form` (with `__error`), `oz-badge`, `oz-details`, `oz-pill`.
  *
  * Everything is drawn from the variables below. A project changes them in its own `oz.theme.css`
- * (in its templates directory), which every page loads after this file: see that file.
+ * (in its templates directory), which every page loads after this file, and sets only the ones it
+ * changes: see that file. The values are one set of roles, each in light and dark: a ground, a
+ * surface, text, a muted text, edges, and per tone a fill, the text on it, a subtle ground, the text
+ * on that ground, and the tone as text on the page.
  */
 
 :root {
 	color-scheme: light dark;
-	--oz-color-primary: #c4203d;
-	--oz-color-on-primary: #ffffff;
-	--oz-color-bg: #f6f5f2;
+
+	/* grounds and text */
+	--oz-color-bg: #f6f7f8;
 	--oz-color-surface: #ffffff;
-	--oz-color-text: #1f1e1c;
-	--oz-color-muted: #5d5b57;
-	--oz-color-border: #e4e1db;
-	--oz-color-field-border: #cfcbc4;
-	--oz-color-danger: #b42318;
-	--oz-color-success: #1f7a45;
-	--oz-radius: 12px;
-	--oz-font: system-ui, -apple-system, "Segoe UI", sans-serif;
-	--oz-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-	--oz-max-width: 480px;
+	--oz-color-sunken: #f6f7f8;
+	--oz-color-field: #ffffff;
+	--oz-color-text: #202023;
+	--oz-color-muted: #6e7077;
+	--oz-color-border: #d7d9de;
+	--oz-color-field-border: #878991;
+	--oz-color-focus-ring: var(--oz-color-primary);
+
+	/* the primary tone: buttons, links, the mark */
+	--oz-color-primary: #545ce1;
+	--oz-color-primary-hover: #4348bc;
+	--oz-color-primary-active: #333795;
+	--oz-color-on-primary: #ffffff;
+	--oz-color-primary-subtle: #e5eaff;
+	--oz-color-on-primary-subtle: #333795;
+	--oz-color-primary-text: var(--oz-color-primary);
+
+	/* the status tones */
+	--oz-color-danger: #ca252a;
+	--oz-color-on-danger: #ffffff;
+	--oz-color-danger-subtle: #ffe4e1;
+	--oz-color-on-danger-subtle: #850d14;
+	--oz-color-danger-text: var(--oz-color-danger);
+	--oz-color-success: #018743;
+	--oz-color-on-success: #ffffff;
+	--oz-color-success-subtle: #d0f7d9;
+	--oz-color-on-success-subtle: #015529;
+	--oz-color-success-text: #026d36;
+	--oz-color-warning: #b27f02;
+	--oz-color-on-warning: #202023;
+	--oz-color-warning-subtle: #ffe8c3;
+	--oz-color-on-warning-subtle: #5d4001;
+	--oz-color-warning-text: #926701;
+
+	/* type */
+	--oz-font: "Instrument Sans Variable", "Instrument Sans", "IBM Plex Sans Arabic", system-ui, -apple-system,
+		"Segoe UI", Roboto, sans-serif;
+	--oz-font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	--oz-title-size: clamp(1.75rem, 1.45rem + 1.2vw, 2rem);
+	--oz-title-stretch: 90%;
+	--oz-title-tracking: -0.02em;
+
+	/* shape and depth */
+	--oz-radius: 1.25rem;
+	--oz-radius-box: 0.75rem;
+	--oz-radius-control: 0.5rem;
+	--oz-radius-tag: 0.25rem;
+	--oz-shadow-card: 0 1px 2px rgb(32 32 35 / 0.05), 0 4px 10px -2px rgb(32 32 35 / 0.1);
+	--oz-shadow-button: inset 0 -1px 0 rgb(32 32 35 / 0.075), 0 1px 2px rgb(32 32 35 / 0.06),
+		0 1px 3px rgb(32 32 35 / 0.06);
+	--oz-max-width: 30rem;
+
+	/* motion */
+	--oz-duration-fast: 100ms;
+	--oz-duration-normal: 180ms;
+	--oz-duration: 260ms;
+	--oz-duration-slower: 400ms;
+	--oz-ease: cubic-bezier(0.05, 0.7, 0.1, 1);
+	--oz-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+
+	/* the mark: the project's initial, or its logo */
 	--oz-logo: none;
 	--oz-mark-bg: var(--oz-color-primary);
 	--oz-mark-color: var(--oz-color-on-primary);
 }
 
+/*
+ * Dark where the system is, unless a page asks for light (`data-oz-scheme="light"` on `html`, which
+ * the API documentation does: ReDoc draws in light only). `:where()` adds no weight, so a project's
+ * own `:root` in its `oz.theme.css`, loaded after this file, still wins.
+ */
 @media (prefers-color-scheme: dark) {
-	:root {
-		--oz-color-primary: #ff6b81;
-		--oz-color-on-primary: #1f1e1c;
-		--oz-color-bg: #161514;
-		--oz-color-surface: #211f1e;
-		--oz-color-text: #f2f0ec;
-		--oz-color-muted: #b4b0a9;
-		--oz-color-border: #3a3734;
-		--oz-color-field-border: #4a4643;
-		--oz-color-danger: #ff8a80;
-		--oz-color-success: #5fd08d;
+	:root:where(:not([data-oz-scheme="light"])) {
+		--oz-color-bg: #0f0f12;
+		--oz-color-surface: #202023;
+		--oz-color-sunken: #16171a;
+		--oz-color-field: #16171a;
+		--oz-color-text: #f6f7f8;
+		--oz-color-muted: #bfc0c8;
+		--oz-color-border: #45464b;
+		--oz-color-field-border: #878991;
+
+		--oz-color-primary: #8b9bfe;
+		--oz-color-primary-hover: #afbcff;
+		--oz-color-primary-active: #ced7ff;
+		--oz-color-on-primary: #202023;
+		--oz-color-primary-subtle: #252873;
+		--oz-color-on-primary-subtle: #ced7ff;
+
+		--oz-color-danger: #ff7269;
+		--oz-color-on-danger: #202023;
+		--oz-color-danger-subtle: #66060c;
+		--oz-color-on-danger-subtle: #ffcbc5;
+		--oz-color-success: #42c070;
+		--oz-color-on-success: #202023;
+		--oz-color-success-subtle: #01401d;
+		--oz-color-on-success-subtle: #a9ecba;
+		--oz-color-success-text: #42c070;
+		--oz-color-warning: #d59801;
+		--oz-color-on-warning: #202023;
+		--oz-color-warning-subtle: #462f00;
+		--oz-color-on-warning-subtle: #fdd28a;
+		--oz-color-warning-text: #d59801;
+
+		--oz-shadow-card: 0 4px 10px -2px rgb(0 0 0 / 0.55), inset 0 1px 0 rgb(255 255 255 / 0.05);
+		--oz-shadow-button: inset 0 -1px 0 rgb(0 0 0 / 0.105), 0 1px 2px rgb(0 0 0 / 0.5), inset 0 1px 0 rgb(255 255 255 / 0.04);
 	}
 }
 
@@ -56,244 +139,562 @@ body {
 	background: var(--oz-color-bg);
 	color: var(--oz-color-text);
 	font-family: var(--oz-font);
-	font-size: 16px;
+	font-size: 1rem;
 	line-height: 1.55;
 	-webkit-font-smoothing: antialiased;
+	text-rendering: optimizeLegibility;
 }
+
+::selection {
+	background: var(--oz-color-primary-subtle);
+	color: var(--oz-color-on-primary-subtle);
+}
+
+/* The page: one card in the middle of the window, the footer under it. */
 
 .oz-page {
 	min-block-size: 100vh;
-	padding: 40px 16px;
+	min-block-size: 100dvh;
+	padding: 2.5rem 1rem;
 	display: flex;
 	flex-direction: column;
 	align-items: center;
 	justify-content: center;
-	gap: 24px;
+	gap: 1.25rem;
 }
 
 .oz-card {
+	--oz-card-pad: 2.5rem;
+	--oz-mark-size: 3rem;
+
+	position: relative;
 	inline-size: 100%;
 	max-inline-size: var(--oz-max-width);
-	padding: 40px;
+	padding: var(--oz-card-pad);
 	display: flex;
 	flex-direction: column;
-	gap: 20px;
+	gap: 1.25rem;
 	background: var(--oz-color-surface);
 	border: 1px solid var(--oz-color-border);
 	border-radius: var(--oz-radius);
+	box-shadow: var(--oz-shadow-card);
+	animation: oz-enter var(--oz-duration) var(--oz-ease) both;
 }
 
+/* The project's seal: its initial, or its logo, on the primary. */
 .oz-card__mark {
-	inline-size: 40px;
-	block-size: 40px;
-	border-radius: 10px;
+	inline-size: var(--oz-mark-size);
+	block-size: var(--oz-mark-size);
+	flex-shrink: 0;
+	border-radius: var(--oz-radius-box);
 	display: flex;
 	align-items: center;
 	justify-content: center;
 	background: var(--oz-logo) center / contain no-repeat, var(--oz-mark-bg);
 	color: var(--oz-mark-color);
-	font-weight: 700;
-	font-size: 17px;
+	font-weight: 600;
+	font-size: 1.375rem;
+	line-height: 1;
+	user-select: none;
 }
 
 .oz-card__heading {
 	display: flex;
 	flex-direction: column;
-	gap: 8px;
+	align-items: flex-start;
+	gap: 0.5rem;
 }
 
+/* What kind of page this is ("Error 404"): a tag, quiet, its figures aligned. */
 .oz-card__eyebrow {
-	font-size: 14px;
-	font-weight: 600;
+	display: inline-flex;
+	align-items: center;
+	padding: 0.125rem 0.5rem;
+	border: 1px solid var(--oz-color-border);
+	border-radius: var(--oz-radius-tag);
+	background: var(--oz-color-sunken);
 	color: var(--oz-color-muted);
+	font-size: 0.8125rem;
+	font-weight: 600;
+	line-height: 1.5;
+	font-variant-numeric: tabular-nums;
 }
 
 .oz-card__title {
 	margin: 0;
-	font-size: 26px;
-	line-height: 1.25;
-	font-weight: 700;
+	font-size: var(--oz-title-size);
+	font-weight: 600;
+	font-stretch: var(--oz-title-stretch);
+	line-height: 1.15;
+	letter-spacing: var(--oz-title-tracking);
+	text-wrap: balance;
+	overflow-wrap: break-word;
+	hyphens: auto;
 }
 
 .oz-card__text {
 	margin: 0;
 	color: var(--oz-color-muted);
+	text-wrap: pretty;
 }
 
 .oz-card__note {
 	margin: 0;
-	font-size: 13px;
+	font-size: 0.875rem;
 	line-height: 1.5;
 	color: var(--oz-color-muted);
+	text-wrap: pretty;
 }
 
-.oz-card__note--break {
+/* A note the page was given (a maintenance's message): set apart as its own words. */
+.oz-card__heading .oz-card__note {
+	align-self: stretch;
+	margin-block-start: 0.25rem;
+	padding: 0.75rem 1rem;
+	border-radius: var(--oz-radius-box);
+	background: var(--oz-color-sunken);
+	color: var(--oz-color-text);
+}
+
+/* An address shown in full: in the code face, broken anywhere rather than widening a phone. */
+.oz-card__note--break,
+.oz-card__heading .oz-card__note--break {
+	unicode-bidi: plaintext;
+	font-family: var(--oz-font-mono);
+	font-size: 0.8125rem;
+	color: var(--oz-color-muted);
+	overflow-wrap: anywhere;
 	word-break: break-all;
+}
+
+/* When a maintenance should end. */
+.oz-card__eta {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.375rem;
+	margin: 0;
+	padding: 0.125rem 0.5rem;
+	border-radius: var(--oz-radius-tag);
+	background: var(--oz-color-warning-subtle);
+	color: var(--oz-color-on-warning-subtle);
+	font-size: 0.8125rem;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
 }
 
 .oz-card__actions {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
-	gap: 12px 20px;
+	gap: 0.75rem 1.25rem;
+	margin-block-start: 0.25rem;
 }
+
+/* Buttons: the primary, lifted a hairline, sinking it when pressed. */
 
 .oz-btn {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	min-block-size: 44px;
-	padding: 0 20px;
-	border: 0;
-	border-radius: calc(var(--oz-radius) - 4px);
+	gap: 0.5rem;
+	min-block-size: 2.75rem;
+	max-inline-size: 100%;
+	padding: 0.25rem 1.25rem;
+	border: 1px solid transparent;
+	border-radius: var(--oz-radius-control);
 	background: var(--oz-color-primary);
 	color: var(--oz-color-on-primary);
-	font: 600 15px/1 var(--oz-font);
+	box-shadow: var(--oz-shadow-button);
+	font: 600 1rem/1.15 var(--oz-font);
+	text-align: center;
 	text-decoration: none;
 	cursor: pointer;
+	transition-property: background-color, box-shadow, translate;
+	transition-duration: var(--oz-duration-fast);
+	transition-timing-function: var(--oz-ease-standard);
 }
 
 .oz-btn:hover {
-	filter: brightness(1.08);
+	background: var(--oz-color-primary-hover);
+}
+
+.oz-btn:active {
+	background: var(--oz-color-primary-active);
+	box-shadow: none;
+	translate: 0 1px;
 }
 
 .oz-btn--block {
 	display: flex;
 	inline-size: 100%;
-	min-block-size: 48px;
-	font-size: 16px;
+	min-block-size: 3rem;
+	font-size: 1.0625rem;
 }
 
+/* A second way out, beside a button: a link, underlined. */
 .oz-link {
 	display: inline-flex;
 	align-items: center;
-	min-block-size: 44px;
-	color: var(--oz-color-primary);
+	min-block-size: 2.75rem;
+	border-radius: var(--oz-radius-tag);
+	color: var(--oz-color-primary-text);
 	font-weight: 600;
 	text-decoration: underline;
-	text-underline-offset: 3px;
+	text-decoration-thickness: 1px;
+	text-underline-offset: 0.2em;
+}
+
+.oz-link:hover {
+	color: var(--oz-color-on-primary-subtle);
+	text-decoration-thickness: 2px;
+}
+
+@media (prefers-color-scheme: dark) {
+	:root:where(:not([data-oz-scheme="light"])) .oz-link:hover {
+		color: var(--oz-color-primary-hover);
+	}
 }
 
 .oz-btn:focus-visible,
-.oz-link:focus-visible {
-	outline: 3px solid var(--oz-color-primary);
-	outline-offset: 3px;
+.oz-link:focus-visible,
+.oz-form__input:focus-visible {
+	outline: 2px solid var(--oz-color-focus-ring);
+	outline-offset: 2px;
 }
+
+/* Forms: outlined controls, labels above, the primary for the one action. */
 
 .oz-form {
 	margin: 0;
 	display: flex;
 	flex-direction: column;
-	gap: 14px;
+	gap: 1.25rem;
 }
 
 .oz-form__field {
 	display: flex;
 	flex-direction: column;
-	gap: 6px;
+	gap: 0.375rem;
 }
 
 .oz-form__label {
-	font-size: 14px;
+	font-size: 0.875rem;
 	font-weight: 600;
+	line-height: 1.3;
 }
 
 .oz-form__required {
-	color: var(--oz-color-danger);
-	margin-inline-start: 2px;
+	color: var(--oz-color-danger-text);
+	margin-inline-start: 0.125rem;
 }
 
 .oz-form__input {
-	min-block-size: 44px;
-	padding: 0 12px;
+	inline-size: 100%;
+	min-inline-size: 0;
+	min-block-size: 2.75rem;
+	margin: 0;
+	padding: 0.5rem 0.75rem;
 	border: 1px solid var(--oz-color-field-border);
-	border-radius: calc(var(--oz-radius) - 4px);
-	background: var(--oz-color-surface);
+	border-radius: var(--oz-radius-control);
+	background: var(--oz-color-field);
 	color: var(--oz-color-text);
-	font: 16px var(--oz-font);
+	caret-color: var(--oz-color-focus-ring);
+	font: 1rem/1.3 var(--oz-font);
+	appearance: none;
+	transition: border-color var(--oz-duration-fast) var(--oz-ease-standard);
 }
 
-.oz-form__input:focus-visible {
-	outline: 3px solid var(--oz-color-primary);
-	outline-offset: 1px;
-	border-color: var(--oz-color-primary);
+.oz-form__input:hover {
+	border-color: var(--oz-color-muted);
 }
 
+.oz-form__input:autofill {
+	box-shadow: inset 0 0 0 100vmax var(--oz-color-primary-subtle);
+	-webkit-text-fill-color: var(--oz-color-text);
+}
+
+.oz-form__input[aria-invalid="true"] {
+	border-color: var(--oz-color-danger);
+	box-shadow: inset 0 0 0 1px var(--oz-color-danger);
+}
+
+/* What went wrong with the form: an alert in the danger tone, its icon on the first line. */
 .oz-form__error {
 	margin: 0;
-	color: var(--oz-color-danger);
-	font-size: 14px;
-	font-weight: 600;
+	display: flex;
+	align-items: flex-start;
+	gap: 0.625rem;
+	padding: 0.75rem 1rem;
+	border: 1px solid var(--oz-color-danger-subtle);
+	border: 1px solid color-mix(in oklab, var(--oz-color-danger) 15%, transparent);
+	border-radius: var(--oz-radius-box);
+	background: var(--oz-color-danger-subtle);
+	color: var(--oz-color-on-danger-subtle);
+	font-size: 0.9375rem;
+	font-weight: 500;
+	line-height: 1.45;
+	animation: oz-fade var(--oz-duration-normal) linear both;
 }
 
+.oz-form__error::before {
+	content: "";
+	flex-shrink: 0;
+	inline-size: 1.125rem;
+	block-size: 1lh;
+	background: currentColor;
+	-webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.25' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M12 7.5v5.5M12 16.5h.01'/%3E%3C/svg%3E") center / 1.125rem no-repeat;
+	mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.25' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M12 7.5v5.5M12 16.5h.01'/%3E%3C/svg%3E") center / 1.125rem no-repeat;
+}
+
+/*
+ * The status of the page, as a disc. Right after the mark it is pinned to the mark's lower corner,
+ * ringed in the card's surface, so the project and what happened read as one seal; anywhere else
+ * (a project's own template) it stands alone as a tile.
+ */
 
 .oz-badge {
-	inline-size: 48px;
-	block-size: 48px;
-	border-radius: 999px;
+	--oz-tone: var(--oz-color-sunken);
+	--oz-on-tone: var(--oz-color-muted);
+	--oz-tone-subtle: var(--oz-color-sunken);
+	--oz-on-tone-subtle: var(--oz-color-muted);
+
+	inline-size: 3rem;
+	block-size: 3rem;
+	flex-shrink: 0;
+	border-radius: var(--oz-radius-box);
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	border: 2px solid currentColor;
+	background: var(--oz-tone-subtle);
+	color: var(--oz-on-tone-subtle);
+	border: 1px solid var(--oz-color-border);
+}
+
+.oz-badge > svg {
+	inline-size: 1.5rem;
+	block-size: 1.5rem;
+}
+
+.oz-card__mark + .oz-badge {
+	position: absolute;
+	inset-block-start: calc(var(--oz-card-pad) + var(--oz-mark-size) - 1.25rem);
+	inset-inline-start: calc(var(--oz-card-pad) + var(--oz-mark-size) - 1.25rem);
+	inline-size: 2rem;
+	block-size: 2rem;
+	border: 3px solid var(--oz-color-surface);
+	border-radius: 999px;
+	background: var(--oz-tone);
+	color: var(--oz-on-tone);
+	animation: oz-pop var(--oz-duration) var(--oz-duration-fast) var(--oz-ease) both;
+}
+
+.oz-card__mark + .oz-badge > svg {
+	inline-size: 1rem;
+	block-size: 1rem;
+	stroke-width: 2.75;
 }
 
 .oz-badge--success {
-	color: var(--oz-color-success);
+	--oz-tone: var(--oz-color-success);
+	--oz-on-tone: var(--oz-color-on-success);
+	--oz-tone-subtle: var(--oz-color-success-subtle);
+	--oz-on-tone-subtle: var(--oz-color-on-success-subtle);
 }
 
 .oz-badge--danger {
-	color: var(--oz-color-danger);
+	--oz-tone: var(--oz-color-danger);
+	--oz-on-tone: var(--oz-color-on-danger);
+	--oz-tone-subtle: var(--oz-color-danger-subtle);
+	--oz-on-tone-subtle: var(--oz-color-on-danger-subtle);
 }
 
+.oz-badge--warning {
+	--oz-tone: var(--oz-color-warning);
+	--oz-on-tone: var(--oz-color-on-warning);
+	--oz-tone-subtle: var(--oz-color-warning-subtle);
+	--oz-on-tone-subtle: var(--oz-color-on-warning-subtle);
+}
+
+.oz-badge--info {
+	--oz-tone: var(--oz-color-primary);
+	--oz-on-tone: var(--oz-color-on-primary);
+	--oz-tone-subtle: var(--oz-color-primary-subtle);
+	--oz-on-tone-subtle: var(--oz-color-on-primary-subtle);
+}
+
+/* The neutral one (a missing page, a refusal) takes the text's colours on the seal. */
+.oz-badge--neutral {
+	--oz-tone: var(--oz-color-text);
+	--oz-on-tone: var(--oz-color-surface);
+}
+
+/* An arrow points the way the text reads. */
+[dir="rtl"] .oz-badge--mirror > svg {
+	scale: -1 1;
+}
+
+/* What a developer is shown outside production: the address and the message, in the code face. */
 .oz-details {
-	padding-block-start: 16px;
-	border-block-start: 1px solid var(--oz-color-border);
+	padding: 0.875rem 1rem;
+	border: 1px dashed var(--oz-color-border);
+	border-radius: var(--oz-radius-box);
+	background: var(--oz-color-sunken);
 	display: flex;
 	flex-direction: column;
-	gap: 6px;
-	font-size: 13px;
+	gap: 0.375rem;
+	font-size: 0.8125rem;
+	line-height: 1.5;
 	color: var(--oz-color-muted);
 }
 
 .oz-details__label {
-	color: var(--oz-color-text);
+	color: var(--oz-color-muted);
+	font-weight: 600;
 }
 
 .oz-details__code {
+	display: block;
+	unicode-bidi: plaintext;
 	font-family: var(--oz-font-mono);
+	color: var(--oz-color-text);
+	overflow-wrap: anywhere;
 	word-break: break-all;
 }
 
+/* A running service: the version, with a live dot. */
 .oz-pill {
 	display: inline-flex;
 	align-items: center;
-	gap: 6px;
-	padding: 4px 10px;
+	gap: 0.5rem;
+	min-block-size: 2rem;
+	padding: 0.25rem 0.75rem;
 	border: 1px solid var(--oz-color-border);
 	border-radius: 999px;
-	font-size: 13px;
+	background: var(--oz-color-sunken);
+	font-size: 0.8125rem;
+	font-weight: 500;
 	color: var(--oz-color-muted);
+	font-variant-numeric: tabular-nums;
 }
 
 .oz-pill::before {
 	content: "";
-	inline-size: 8px;
-	block-size: 8px;
+	inline-size: 0.5rem;
+	block-size: 0.5rem;
 	border-radius: 999px;
 	background: var(--oz-color-success);
+	box-shadow: 0 0 0 0 color-mix(in oklab, var(--oz-color-success) 45%, transparent);
+	animation: oz-live 1.5s var(--oz-duration-slower) var(--oz-ease-standard) 3;
 }
 
 .oz-page__footer {
-	font-size: 13px;
+	max-inline-size: var(--oz-max-width);
+	font-size: 0.8125rem;
+	line-height: 1.5;
 	color: var(--oz-color-muted);
+	text-align: center;
 }
 
-@media (max-width: 480px) {
-	.oz-card {
-		padding: 28px 20px;
+@keyframes oz-enter {
+	from {
+		opacity: 0;
+		translate: 0 0.5rem;
+	}
+}
+
+@keyframes oz-fade {
+	from {
+		opacity: 0;
+	}
+}
+
+@keyframes oz-pop {
+	from {
+		opacity: 0;
+		scale: 0.6;
+	}
+}
+
+@keyframes oz-live {
+	to {
+		box-shadow: 0 0 0 0.5rem transparent;
+	}
+}
+
+@media (max-width: 30rem) {
+	.oz-page {
+		padding-block: 1.5rem;
+		justify-content: flex-start;
 	}
 
-	.oz-card__title {
-		font-size: 22px;
+	.oz-card {
+		--oz-card-pad: 1.5rem;
+		--oz-mark-size: 2.75rem;
+	}
+
+	.oz-btn {
+		inline-size: 100%;
+	}
+}
+
+/* Arabic: no tracking, which breaks the joining, and its face has no width axis. */
+:lang(ar) {
+	--oz-title-stretch: 100%;
+	--oz-title-tracking: 0;
+}
+
+:lang(ar) .oz-card__title {
+	line-height: 1.5;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.oz-card,
+	.oz-card__mark + .oz-badge {
+		animation: oz-fade var(--oz-duration-fast) linear both;
+	}
+
+	.oz-pill::before {
+		animation: none;
+	}
+
+	.oz-btn,
+	.oz-form__input {
+		transition: none;
+	}
+
+	.oz-btn:active {
+		translate: none;
+	}
+}
+
+/* Forced colours: the system paints every ground; what stays is the edges and the marks. */
+@media (forced-colors: active) {
+	.oz-card__mark {
+		forced-color-adjust: none;
+		background: CanvasText;
+		color: Canvas;
+	}
+
+	.oz-card__mark + .oz-badge,
+	.oz-badge {
+		border-color: CanvasText;
+	}
+
+	.oz-form__error {
+		border-width: 2px;
+	}
+
+	.oz-form__error::before {
+		background: CanvasText;
+	}
+
+	.oz-pill::before {
+		forced-color-adjust: none;
+		background: CanvasText;
+	}
+
+	.oz-card__eyebrow,
+	.oz-card__eta {
+		border: 1px solid CanvasText;
 	}
 }

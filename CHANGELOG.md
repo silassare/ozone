@@ -2,6 +2,22 @@
 
 ### Breaking changes
 
+- **A password route guard keeps the grant, never the password**: `AbstractRouteGuard::requireForm()`
+  stored the cleaned form -- the password typed included -- in the auth store before the guard
+  checked it, and replayed it on every later visit, so a wrong password stored there refused every
+  visit after it. It is removed; `requireGrant($context, $form, $grant, $refused)` takes its place:
+  `$grant` checks the submission and answers what is kept and what `resolveResults()` reads, and
+  only that is stored. `CredentialsRouteGuard`'s results are `['username' => ...]`: the password is
+  no longer handed to the route. A refused or invalid submission shows the form again with what was
+  wrong (`OZ_VIEW_GRANT_INVALID_PASSWORD`, `OZ_VIEW_GRANT_INVALID_CREDENTIALS`, or the field's own
+  message), where it ended on a 403 or a 400 page with no way back to the form.
+- **The default pages and the mails take the O'Web default theme's values**: `oz.css`'s
+  `--oz-color-primary` is `#545ce1` (was `#c4203d`), with the rest of the palette, the type, the
+  radius and the elevation beside it, and new variables for the colour group
+  (`--oz-color-primary-text`, `-hover`, `-active`, `-subtle`, `--oz-color-focus-ring`...), the
+  first two following `--oz-color-primary`. `OZ_MESSAGING_MAIL_THEME`'s `color` is `#545ce1`, and
+  it gains `on_color` and `dark_link_color` (`Messenger::MAIL_COLORS` is the one declaration of the
+  defaults). A project's `oz.theme.css` that sets `--oz-color-primary` still themes the pages.
 - **"Passes whatever the list" is one name, `$or_at_least`**: the role a user weighing at least
   passes a role rule whatever its list says. `withRoles()` takes the roles as an array and it last and
   optional (`withRoles(RoleStrategy::ALL, [$editor, $admin], or_at_least: $super_admin)`); it is
@@ -422,6 +438,13 @@
 
 ### Added
 
+- **The default pages say more**: the error, maintenance, redirect and HTTP auth pages carry a
+  status mark beside the project's; a maintenance says when to try again
+  (`OZ_VIEW_MAINTENANCE_RETRY_IN`, from the same `retryAfter` its `Retry-After` header sends); the
+  HTTP auth refusal is a page of the layout; the mails have a preheader, follow a mail client's dark
+  mode where it asks for one, and draw their button for Outlook too; the API documentation page
+  reads the project's theme, uses the specification it is given rather than fetching it, says when
+  ReDoc could not be loaded (`OZ_API_DOC_LOAD_FAILED`, `OZ_API_DOC_RELOAD`) and loads no font.
 - **Rights per role**: a role is given or refused access rights (`oz_role_rights`, edited live), and
   an auth user's rights are their roles' joined -- allowed where any of their roles allows -- then
   their own over them (`AccessRights::of()`, read by `SessionAuth` and `BasicAuth`, so every guard,
@@ -925,6 +948,13 @@
 
 ### Fixed
 
+- **The error page's "Go back" led to the home page, the address of its other button**: it now leads
+  to the page the visitor came from when that page is on the site, and is left out otherwise.
+- **Outside production, an internal error's details showed `OZ_ERROR_INTERNAL`** instead of what
+  happened: the visitor-facing message still says nothing of the cause; the details box says it.
+- **The error page wrote its robots meta twice**, once in the layout and once in its head slot.
+- **A specification holding `</script>` could end the element the documentation page carries it
+  in**: `ApiDoc::specForPage()` escapes it.
 - **A super admin was refused the access rights routes**: `/access-rights/read`, `list`, `allow`,
   `deny` and `update` were guarded by `withRole(admin)`, which is the exact role; they now let in an
   administrator or anyone heavier (`withRoles(RoleStrategy::GTE, [admin])`).

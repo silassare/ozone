@@ -6,6 +6,9 @@
 					<p class="oz-card__text">{$t('OZ_ACCESS_GRANT_FORM_MESSAGE')}</p>
 				</div>
 				<form class="oz-form" action="{= form.action}" method="{form.method}">
+					{@if oz_grant_error ?? null}
+					<p class="oz-form__error" id="oz_grant_error" role="alert">{$t(oz_grant_error)}</p>
+					{/if}
 					{@if form._csrf}
 					<input type="hidden" name="_csrf" value="{form._csrf}">
 					{/if}
@@ -16,9 +19,9 @@
 					<div class="oz-form__field">
 						<label class="oz-form__label" for="oz_field_{field.name}">{@if field.label}{$t(field.label)}{:else}{field.name}{/if}{@if field.required}<span class="oz-form__required" aria-hidden="true">*</span>{/if}</label>
 						{@if field.password}
-						<input class="oz-form__input" id="oz_field_{field.name}" type="password" name="{field.name}" autocomplete="current-password" {@if field.required}required{/if}>
+						<input class="oz-form__input" id="oz_field_{field.name}" type="password" name="{field.name}" autocomplete="current-password" {@if field.required}required{/if}{@if oz_grant_error ?? null} aria-invalid="true" aria-describedby="oz_grant_error"{/if}>
 						{:else}
-						<input class="oz-form__input" id="oz_field_{field.name}" type="text" name="{field.name}" autocomplete="username" {@if field.required}required{/if}>
+						<input class="oz-form__input" id="oz_field_{field.name}" type="text" name="{field.name}" autocomplete="username" {@if field.required}required{/if}{@if oz_grant_error ?? null} aria-invalid="true" aria-describedby="oz_grant_error"{/if}>
 						{/if}
 					</div>
 					{/if}

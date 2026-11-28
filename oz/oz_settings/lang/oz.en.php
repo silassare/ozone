@@ -179,6 +179,9 @@ return [
 	'OZ_VIEW_ERROR_TITLE_500'               => 'Something went wrong',
 	'OZ_VIEW_ERROR_TITLE_503'               => 'Service unavailable',
 	'OZ_VIEW_MAINTENANCE_TITLE'             => 'Under maintenance',
+	'OZ_VIEW_MAINTENANCE_RETRY_IN'          => 'Try again in about {minutes} min.',
+	'OZ_VIEW_GRANT_INVALID_PASSWORD'        => 'The password is not right.',
+	'OZ_VIEW_GRANT_INVALID_CREDENTIALS'     => 'The username or the password is not right.',
 	'OZ_VIEW_REDIRECT_TITLE'                => 'Taking you there',
 	'OZ_VIEW_REDIRECT_MESSAGE'              => 'If nothing happens in a few seconds, continue with the button below.',
 	'OZ_VIEW_REDIRECT_LINK'                 => 'Continue',
@@ -213,6 +216,8 @@ return [
 	'OZ_WELCOME_PAGE_MESSAGE'      => 'The API is up and running.',
 	'OZ_WELCOME_PAGE_API_DOC_LINK' => 'Read the API documentation',
 	'OZ_API_DOC_LOADING'           => 'Loading the API documentation',
+	'OZ_API_DOC_LOAD_FAILED'       => 'The API documentation could not be loaded.',
+	'OZ_API_DOC_RELOAD'            => 'Reload',
 
 	// messages (Messaging): emails and SMS
 	'OZ_MAIL_LINK_FALLBACK'        => 'Or copy this link into your browser:',

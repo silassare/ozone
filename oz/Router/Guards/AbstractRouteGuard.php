@@ -17,6 +17,7 @@ use Gobl\DBAL\Types\TypeString;
 use Override;
 use OZONE\Core\App\Context;
 use OZONE\Core\App\JSONResponse;
+use OZONE\Core\Exceptions\ForbiddenException;
 use OZONE\Core\Exceptions\InvalidFormException;
 use OZONE\Core\Exceptions\UnauthorizedException;
 use OZONE\Core\Forms\Form;
@@ -41,35 +42,50 @@ abstract class AbstractRouteGuard implements RouteGuardInterface
 	}
 
 	/**
-	 * This will show a custom form,
-	 * and makes sure the form is submitted and is valid.
+	 * Asks for a form, checks what was submitted with `$grant`, and keeps **what it granted**: never
+	 * the form, which holds the secret that was typed.
+	 *
+	 * `$grant` answers what the route may read of the grant (`resolveResults()`), or throws
+	 * `ForbiddenException` when it grants nothing; the form is then shown again with `$refused` (a
+	 * lang key) above it, as a page that says what was wrong and lets the visitor try again, and
+	 * nothing is kept. A submission the form itself refuses is shown again the same way, with the
+	 * form's own message. What a grant answered is kept in the auth store for this address, so a later
+	 * visit is granted without the form.
+	 *
+	 * @param callable(FormDataClean): array<string, mixed> $grant
+	 *
+	 * @return array<string, mixed> what `$grant` answered, now or on an earlier visit
 	 *
 	 * @throws UnauthorizedException
 	 * @throws InvalidFormException
 	 */
-	protected function requireForm(Context $context, Form $form): FormDataClean
+	protected function requireGrant(Context $context, Form $form, callable $grant, string $refused): array
 	{
-		$request = $context->getRequest();
-		$state   = $context->requireAuthStore();
-		$uri     = $context->getRequest()
-			->getUri();
+		$request   = $context->getRequest();
+		$state     = $context->requireAuthStore();
+		$uri       = $request->getUri();
+		$reference = Hasher::hash32((string) $uri);
+		$key       = \sprintf('route_guard.grants.%s', $reference);
+		$kept      = $state->get($key);
 
-		$reference  = Hasher::hash32((string) $uri);
-		$form_key   = \sprintf('route_guard.clean_forms.%s', $reference);
-		$cleaned_fd = $state->get($form_key);
-
-		if (\is_array($cleaned_fd)) {
-			return new FormDataClean($cleaned_fd);
+		if (\is_array($kept)) {
+			return $kept;
 		}
 
-		$req_grant_ref = $request->getUnsafeFormField('grant_form_ref');
+		$error = null;
 
-		if ($req_grant_ref === $reference) {
-			$cleaned_fd = $form->validate($request->getUnsafeFormData());
+		if ($reference === $request->getUnsafeFormField('grant_form_ref')) {
+			try {
+				$granted = $grant($form->validate($request->getUnsafeFormData()));
+				$state->set($key, $granted);
 
-			$state->set($form_key, $cleaned_fd);
-
-			return $cleaned_fd;
+				return $granted;
+			} catch (InvalidFormException $e) {
+				// A field the form refuses (too short, missing): said above the form, as a refusal is.
+				$error = $e->getMessage();
+			} catch (ForbiddenException) {
+				$error = $refused;
+			}
 		}
 
 		$form->submitTo($uri);
@@ -78,7 +94,7 @@ abstract class AbstractRouteGuard implements RouteGuardInterface
 			->hidden()
 			->required();
 
-		$exception = new UnauthorizedException();
+		$exception = new UnauthorizedException($error);
 
 		if ($context->shouldReturnJSON()) {
 			$json = new JSONResponse();
@@ -89,8 +105,7 @@ abstract class AbstractRouteGuard implements RouteGuardInterface
 			$response = $context->getResponse()
 				->withJson($json->toEnvelope($context));
 		} else {
-			$view     = new AccessGrantView($context);
-			$response = $view->renderAccessGrantForm($form);
+			$response = new AccessGrantView($context)->renderAccessGrantForm($form, $error);
 		}
 
 		throw $exception->setCustomResponse($response);

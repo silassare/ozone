@@ -13,10 +13,12 @@ declare(strict_types=1);
 
 namespace OZONE\Tests\Messaging;
 
+use OZONE\Core\App\Settings;
 use OZONE\Core\Messaging\Messages\MailMessage;
 use OZONE\Core\Messaging\Messages\Message;
 use OZONE\Core\Messaging\Messages\NotificationMessage;
 use OZONE\Core\Messaging\Messages\SMSMessage;
+use OZONE\Core\Messaging\Messenger;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 
@@ -29,6 +31,7 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(Message::class)]
 #[CoversClass(NotificationMessage::class)]
 #[CoversClass(SMSMessage::class)]
+#[CoversClass(Messenger::class)]
 final class MessagesTest extends TestCase
 {
 	public function testEachMessageClassNamesItsChannel(): void
@@ -69,5 +72,31 @@ final class MessagesTest extends TestCase
 		self::assertNull($message->getLocale());
 		self::assertNull($message->getOnceKey());
 		self::assertFalse($message->isSync());
+	}
+
+	/**
+	 * Every colour a mail is drawn with is filled: the project's where it sets one, the default
+	 * otherwise -- a template reading one that is missing would fail the message.
+	 */
+	public function testTheMailThemeFillsEveryColour(): void
+	{
+		self::assertSame(
+			Messenger::MAIL_COLORS,
+			\array_intersect_key(Messenger::templateVars('en')['oz_mail'], Messenger::MAIL_COLORS)
+		);
+
+		$kept = Settings::get('oz.messaging', 'OZ_MESSAGING_MAIL_THEME');
+
+		try {
+			Settings::set('oz.messaging', 'OZ_MESSAGING_MAIL_THEME', ['color' => '#0b6e4f']);
+
+			$mail = Messenger::templateVars('en')['oz_mail'];
+
+			self::assertSame('#0b6e4f', $mail['color']);
+			self::assertSame(Messenger::MAIL_COLORS['on_color'], $mail['on_color']);
+			self::assertSame(Messenger::MAIL_COLORS['dark_link_color'], $mail['dark_link_color']);
+		} finally {
+			Settings::set('oz.messaging', 'OZ_MESSAGING_MAIL_THEME', $kept);
+		}
 	}
 }
