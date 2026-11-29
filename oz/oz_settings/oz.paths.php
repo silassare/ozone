@@ -25,6 +25,13 @@ return [
 	'OZ_QR_CODE_ROUTE_PATH' => '/qrcode/oz-qr-code-{oz_qr_code_key}.png',
 
 	/**
+	 * Route path pattern for a signed QR code image, loaded without a session.
+	 * `{oz_qr_code_exp}` is the expiry (0 for never) and `{oz_qr_code_sig}` the signature; the data,
+	 * the module size and the quiet zone are the `d`, `s` and `m` query parameters.
+	 */
+	'OZ_QR_CODE_SIGNED_ROUTE_PATH' => '/qrcode/oz-qr-code-signed-{oz_qr_code_exp}-{oz_qr_code_sig}.png',
+
+	/**
 	 * Route path pattern for the link-to redirect service.
 	 * The `{oz_link_to_key}` placeholder is replaced by the link key parameter.
 	 */

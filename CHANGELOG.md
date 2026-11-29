@@ -438,6 +438,15 @@
 
 ### Added
 
+- **A QR code link that loads without a session**: `QRCode::buildSignedQrCodeUri($context, $data,
+  $expire_at)` carries the data and its expiry in the URL (`OZ_QR_CODE_SIGNED_ROUTE_PATH`), signed
+  with the app secret, so a mail read in an inbox or a document rendered by a job loads the image;
+  `$expire_at` has no default, `null` for a link that never expires. A changed or expired link answers
+  404, a live one is cached publicly until it expires. The image is still drawn by
+  `OZ_QR_CODE_ENCODER`, at the module size and quiet zone the link was built with (`$size` 1 to 20
+  pixels, `$margin` 0 to 8 modules, signed with the data and bounded again where the image is drawn);
+  the session-bound `buildQrCodeUri()` is unchanged. The data is readable in the URL, as it is in the
+  image.
 - **The default pages say more**: the error, maintenance, redirect and HTTP auth pages carry a
   status mark beside the project's; a maintenance says when to try again
   (`OZ_VIEW_MAINTENANCE_RETRY_IN`, from the same `retryAfter` its `Retry-After` header sends); the
