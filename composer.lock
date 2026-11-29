@@ -416,12 +416,12 @@
             "source": {
                 "type": "git",
                 "url": "https://github.com/silassare/blate.git",
-                "reference": "365083ceaf7931de1e8c7dc02c7a2bdcb4c65213"
+                "reference": "ba8342bffdcf14a722f67bc0ff52167c00041e0c"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/silassare/blate/zipball/365083ceaf7931de1e8c7dc02c7a2bdcb4c65213",
-                "reference": "365083ceaf7931de1e8c7dc02c7a2bdcb4c65213",
+                "url": "https://api.github.com/repos/silassare/blate/zipball/ba8342bffdcf14a722f67bc0ff52167c00041e0c",
+                "reference": "ba8342bffdcf14a722f67bc0ff52167c00041e0c",
                 "shasum": ""
             },
             "require": {
@@ -469,7 +469,7 @@
                 "issues": "https://github.com/silassare/blate/issues",
                 "source": "https://github.com/silassare/blate/tree/main"
             },
-            "time": "2026-11-28T17:59:44+00:00"
+            "time": "2026-11-29T15:11:07+00:00"
         },
         {
             "name": "silassare/gobl",
