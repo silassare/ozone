@@ -82,6 +82,11 @@ final class QRCode extends Service
 
 	public const int SIGNED_MARGIN_MAX = 8;
 
+	/** The module size and the quiet zone of a signed link that names none: the encoder's own. */
+	public const int SIGNED_SIZE_DEFAULT = 6;
+
+	public const int SIGNED_MARGIN_DEFAULT = 2;
+
 	/**
 	 * How long a cache may keep the image of a signed link that never expires: the image of one URL
 	 * never changes.
@@ -152,8 +157,8 @@ final class QRCode extends Service
 		Context $context,
 		string $data,
 		?int $expire_at,
-		int $size = 6,
-		int $margin = 2
+		int $size = self::SIGNED_SIZE_DEFAULT,
+		int $margin = self::SIGNED_MARGIN_DEFAULT
 	): Uri {
 		if (!self::inBounds($size, $margin)) {
 			throw new RuntimeException(\sprintf(

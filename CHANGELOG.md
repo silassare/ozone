@@ -447,6 +447,10 @@
   pixels, `$margin` 0 to 8 modules, signed with the data and bounded again where the image is drawn);
   the session-bound `buildQrCodeUri()` is unchanged. The data is readable in the URL, as it is in the
   image.
+- **A template prints that link with `$qr_code_uri(data, ttl, size, margin)`**: `ttl` is how many
+  seconds from the render the link stays valid, omitted or `null` for never, and below one second is
+  refused; `size` and `margin` default to `QRCode::SIGNED_SIZE_DEFAULT` and `SIGNED_MARGIN_DEFAULT`,
+  the encoder's own. A mail template reads it as any page does: `<img src="{$qr_code_uri(ticket.url)}">`.
 - **The default pages say more**: the error, maintenance, redirect and HTTP auth pages carry a
   status mark beside the project's; a maintenance says when to try again
   (`OZ_VIEW_MAINTENANCE_RETRY_IN`, from the same `retryAfter` its `Retry-After` header sends); the

@@ -26,6 +26,7 @@ use OZONE\Core\Lang\I18n;
 use OZONE\Core\Lang\I18nMessage;
 use OZONE\Core\Lang\Polyglot;
 use OZONE\Core\Router\Route;
+use OZONE\Core\Services\QRCode;
 use Throwable;
 
 /**
@@ -61,6 +62,7 @@ final class BlatePlugin implements BootHookReceiverInterface
 		Blate::registerHelper('t_html', self::tHtml(...));
 		Blate::registerHelper('uri', self::uri(...));
 		Blate::registerHelper('route_uri', self::routeUri(...));
+		Blate::registerHelper('qr_code_uri', self::qrCodeUri(...));
 
 		Blate::registerComputedGlobalVar('csrf_token', self::csrfToken(...), [
 			'description' => 'The CSRF token for the current route.',
@@ -219,6 +221,40 @@ final class BlatePlugin implements BootHookReceiverInterface
 		$ctx = self::getContext();
 
 		return $ctx->buildRouteUri($name, $params, $query);
+	}
+
+	/**
+	 * Builds a signed link to a QR code image, which loads without a session: what a mail or a
+	 * document shows, read by a client that has none.
+	 *
+	 * The data is readable by whoever holds the link: never put a secret in it.
+	 *
+	 * Shortcut for {@see QRCode::buildSignedQrCodeUri()}, with the expiry given as a duration.
+	 *
+	 * @param string   $data   What the QR code holds
+	 * @param null|int $ttl    How many seconds from now the link stays valid; null for never
+	 * @param int      $size   The size of a module, in pixels
+	 * @param int      $margin The margin, in modules
+	 */
+	public static function qrCodeUri(
+		string $data,
+		?int $ttl = null,
+		int $size = QRCode::SIGNED_SIZE_DEFAULT,
+		int $margin = QRCode::SIGNED_MARGIN_DEFAULT
+	): Uri {
+		if (null !== $ttl && $ttl < 1) {
+			throw new RuntimeException('A QR code link is valid for at least one second, or never expires (null).', [
+				'ttl' => $ttl,
+			]);
+		}
+
+		return QRCode::buildSignedQrCodeUri(
+			self::getContext(),
+			$data,
+			null === $ttl ? null : \time() + $ttl,
+			$size,
+			$margin
+		);
 	}
 
 	/**
