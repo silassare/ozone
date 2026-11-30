@@ -101,7 +101,7 @@ final class QRCodeSignedLinkTest extends TestCase
 	public function testASizeOutOfBoundsIsRefusedWhenTheLinkIsBuilt(): void
 	{
 		$this->expectException(RuntimeException::class);
-		QRCode::buildSignedQrCodeUri(self::context('/'), self::DATA, null, QRCode::SIGNED_SIZE_MAX + 1);
+		QRCode::buildSignedQrCodeUri(self::context('/'), self::DATA, null, QRCode::SIZE_MAX + 1);
 	}
 
 	public function testALinkThatNeverExpiresLoadsWithoutASession(): void

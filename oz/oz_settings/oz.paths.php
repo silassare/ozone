@@ -32,6 +32,12 @@ return [
 	'OZ_QR_CODE_SIGNED_ROUTE_PATH' => '/qrcode/oz-qr-code-signed-{oz_qr_code_exp}-{oz_qr_code_sig}.png',
 
 	/**
+	 * Route path of the API route a page posts its data to, for a link to its QR code image bound to
+	 * its session (`data`, `size` and `margin` fields).
+	 */
+	'OZ_QR_CODE_LINK_ROUTE_PATH' => '/qrcode',
+
+	/**
 	 * Route path pattern for the link-to redirect service.
 	 * The `{oz_link_to_key}` placeholder is replaced by the link key parameter.
 	 */

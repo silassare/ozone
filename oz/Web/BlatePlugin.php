@@ -239,8 +239,8 @@ final class BlatePlugin implements BootHookReceiverInterface
 	public static function qrCodeUri(
 		string $data,
 		?int $ttl = null,
-		int $size = QRCode::SIGNED_SIZE_DEFAULT,
-		int $margin = QRCode::SIGNED_MARGIN_DEFAULT
+		int $size = QRCode::SIZE_DEFAULT,
+		int $margin = QRCode::MARGIN_DEFAULT
 	): Uri {
 		if (null !== $ttl && $ttl < 1) {
 			throw new RuntimeException('A QR code link is valid for at least one second, or never expires (null).', [

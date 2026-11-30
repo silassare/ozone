@@ -14,6 +14,8 @@ declare(strict_types=1);
 namespace OZONE\Tests\Integration\Http;
 
 use Override;
+use OZONE\Core\Services\QRCode;
+use OZONE\Core\Services\QRCode\BuiltinQRCodeEncoder;
 use OZONE\Core\Testing\OZTestProject;
 use OZONE\Tests\Support\ImageBytes;
 use PDO;
@@ -581,6 +583,71 @@ final class HttpRoutingTest extends TestCase
 
 		self::assertSame(400, $status, $body);
 		self::assertSame('OZ_UPLOAD_REF_UNKNOWN', \json_decode($body, true)['msg'] ?? null, $body);
+	}
+
+	/**
+	 * A page posts a value it computed and gets a link to its QR code: the image is drawn at the size
+	 * and margin asked for, and only the session that asked loads it.
+	 */
+	public function testAQrCodeLinkIsDrawnAsAskedAndLoadsOnlyInTheSessionThatAskedForIt(): void
+	{
+		$data                      = 'https://example.com/tickets/8812?seat=B12';
+		$fields                    = ['data' => $data, 'size' => '3', 'margin' => '4'];
+		[$status, $body, $headers] = $this->request('POST', '/qrcode', $fields);
+		$answer                    = \json_decode($body, true);
+
+		self::assertSame(200, $status, $body);
+		self::assertIsString($answer['data']['link'] ?? null, $body);
+
+		$cookies = self::cookies($headers);
+
+		self::assertArrayHasKey('OZONE_SID', $cookies);
+
+		// the link's path, on this server whatever host the project's settings name
+		$link = (string) \parse_url($answer['data']['link'], \PHP_URL_PATH);
+
+		[$status, $png] = $this->request('GET', $link, [], ['Cookie: OZONE_SID=' . $cookies['OZONE_SID']]);
+
+		self::assertSame(200, $status);
+		self::assertSame(BuiltinQRCodeEncoder::instance()->encode($data, 3, 4), $png);
+
+		// another visitor, or another site embedding the link, gets nothing
+		[$status] = $this->request('GET', $link);
+
+		self::assertSame(404, $status);
+	}
+
+	/**
+	 * Without a size or a margin the encoder's own are used; out of bounds, or data no symbol
+	 * holds, the form refuses before anything is kept.
+	 */
+	public function testAQrCodeLinkTakesTheEncodersDefaultsAndRefusesWhatItCannotDraw(): void
+	{
+		$data                      = 'WIFI:T:WPA;S:guests;;';
+		[$status, $body, $headers] = $this->request('POST', '/qrcode', ['data' => $data]);
+		$answer                    = \json_decode($body, true);
+		$link                      = (string) \parse_url($answer['data']['link'] ?? '', \PHP_URL_PATH);
+
+		self::assertSame(200, $status, $body);
+
+		[, $png] = $this->request('GET', $link, [], ['Cookie: OZONE_SID=' . self::cookies($headers)['OZONE_SID']]);
+
+		self::assertSame(BuiltinQRCodeEncoder::instance()->encode($data), $png);
+
+		$refused = [
+			['data' => $data, 'size' => (string) (QRCode::SIZE_MAX + 1)],
+			['data' => $data, 'margin' => (string) (QRCode::MARGIN_MAX + 1)],
+			['data' => \str_repeat('a', QRCode::DATA_MAX_BYTES + 1)],
+			['size' => '3'],
+		];
+
+		foreach ($refused as $fields) {
+			[$status, $body] = $this->request('POST', '/qrcode', $fields);
+
+			$sent = \json_encode(\array_map(static fn (string $v): string => \substr($v, 0, 20), $fields));
+
+			self::assertSame(400, $status, $sent . ' ' . $body);
+		}
 	}
 
 	/**

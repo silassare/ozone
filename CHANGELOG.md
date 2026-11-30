@@ -449,8 +449,14 @@
   image.
 - **A template prints that link with `$qr_code_uri(data, ttl, size, margin)`**: `ttl` is how many
   seconds from the render the link stays valid, omitted or `null` for never, and below one second is
-  refused; `size` and `margin` default to `QRCode::SIGNED_SIZE_DEFAULT` and `SIGNED_MARGIN_DEFAULT`,
+  refused; `size` and `margin` default to `QRCode::SIZE_DEFAULT` and `MARGIN_DEFAULT`,
   the encoder's own. A mail template reads it as any page does: `<img src="{$qr_code_uri(ticket.url)}">`.
+- **A page gets a QR code of its own value from `POST /qrcode`** (`OZ_QR_CODE_LINK_ROUTE_PATH`,
+  `data`, `size`, `margin`): the answer's `link` is a session-bound link, loaded by the session that
+  asked and by no one else, so another site cannot draw codes of its choosing under the project's
+  name. `data` is at most `QRCode::DATA_MAX_BYTES` (2331, a version-40 symbol at level M).
+  `buildQrCodeUri()` takes `$size` and `$margin` too, bounded as the signed link's are
+  (`QRCode::SIZE_MIN` / `SIZE_MAX`, `MARGIN_MIN` / `MARGIN_MAX`, shared by both kinds of link).
 - **The default pages say more**: the error, maintenance, redirect and HTTP auth pages carry a
   status mark beside the project's; a maintenance says when to try again
   (`OZ_VIEW_MAINTENANCE_RETRY_IN`, from the same `retryAfter` its `Retry-After` header sends); the
