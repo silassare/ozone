@@ -447,7 +447,10 @@ final class ProvisionerTest extends TestCase
 			tls_email: 'ops@example.com'
 		)->plan();
 
-		self::assertStringContainsString('--apache', \array_last(self::stepCommands($plan, 'tls')));
+		$command = \array_last(self::stepCommands($plan, 'tls'));
+
+		self::assertNotNull($command);
+		self::assertStringContainsString('--apache', $command);
 	}
 
 	public function testFedoraUsesFirewalldAndHttpd(): void

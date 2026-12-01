@@ -32,7 +32,7 @@ use Symfony\Component\Process\Process;
 #[CoversNothing]
 final class RevisionsInProjectTest extends TestCase
 {
-	private const string NAMESPACE = 'test.pages';
+	private const string REVISIONS_NAMESPACE = 'test.pages';
 
 	/** @var array<string, OZTestProject> */
 	private static array $projects = [];
@@ -125,7 +125,7 @@ final class RevisionsInProjectTest extends TestCase
 		$restore = $proj->oz(
 			'revisions',
 			'restore',
-			'--namespace=' . self::NAMESPACE,
+			'--namespace=' . self::REVISIONS_NAMESPACE,
 			'--key=home',
 			'--number=1',
 			'--json'
@@ -134,7 +134,7 @@ final class RevisionsInProjectTest extends TestCase
 
 		self::assertTrue(self::dataOf($restore)['applied'] ?? null);
 
-		$history = $proj->oz('revisions', 'history', '--namespace=' . self::NAMESPACE, '--key=home', '--json');
+		$history = $proj->oz('revisions', 'history', '--namespace=' . self::REVISIONS_NAMESPACE, '--key=home', '--json');
 		$history->mustRun();
 
 		self::assertSame(
@@ -280,9 +280,9 @@ final class RevisionsInProjectTest extends TestCase
 
 				PHP,
 			$ns,
-			\var_export(self::NAMESPACE, true),
-			\var_export(self::NAMESPACE, true),
-			\var_export(self::NAMESPACE, true)
+			\var_export(self::REVISIONS_NAMESPACE, true),
+			\var_export(self::REVISIONS_NAMESPACE, true),
+			\var_export(self::REVISIONS_NAMESPACE, true)
 		);
 	}
 }
