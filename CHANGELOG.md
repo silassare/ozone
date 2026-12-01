@@ -438,6 +438,11 @@
 
 ### Added
 
+- **A message can be drawn by something other than its `.blate` templates**: `oz.messaging.OZ_MESSAGING_RENDERERS`
+  enables classes implementing `Messaging\Interfaces\MessageRendererInterface` (`class => true`), asked in
+  order by `Messenger::render()`; the first to answer draws the message, and a template none takes is drawn
+  from its templates as before. The subject stays the sender's, translated by the Messenger, and an SMS is
+  still folded to GSM 03.38.
 - **Programs PHP hands a request to** (`OZONE\Core\Programs\Program`, `oz.programs`): a command a
   project names, called from anywhere in PHP with one JSON request and answering one JSON object
   (`Program::get($name)->call($json)`), for what a server written in PHP does not do itself. A

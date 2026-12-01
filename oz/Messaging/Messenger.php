@@ -30,6 +30,7 @@ use OZONE\Core\Hooks\Events\FinishHook;
 use OZONE\Core\Hooks\Interfaces\BootHookReceiverInterface;
 use OZONE\Core\Lang\Polyglot;
 use OZONE\Core\Messaging\Enums\MessageStatus;
+use OZONE\Core\Messaging\Interfaces\MessageRendererInterface;
 use OZONE\Core\Messaging\Messages\Message;
 use OZONE\Core\OZone;
 use OZONE\Core\Queue\JobsManager;
@@ -267,8 +268,9 @@ final class Messenger implements BootHookReceiverInterface
 	}
 
 	/**
-	 * Renders a recorded message for its channel and locale (see {@see Message} for the templates
-	 * looked for).
+	 * Renders a recorded message for its channel and locale: drawn by the first renderer of
+	 * `OZ_MESSAGING_RENDERERS` that takes it ({@see self::renderers()}), else from its templates
+	 * (see {@see Message} for the templates looked for).
 	 *
 	 * @param array<string, mixed> $data
 	 */
@@ -276,7 +278,24 @@ final class Messenger implements BootHookReceiverInterface
 	{
 		$template = $record->getTemplate();
 		$locale   = $record->getLocale();
-		$text     = self::firstTemplate(self::candidates($template, $channel->name, $locale, ''));
+		$vars     = [...$data, ...self::templateVars($locale)];
+		// What `$t()` fills a text with in a template: a template's own data is an object there.
+		$filled   = [...$vars, 'oz_vars' => $vars];
+		$subject  = null === $subject ? null : Polyglot::translate($subject, $filled, $locale);
+
+		foreach (self::renderers() as $renderer) {
+			$drawn = $renderer->render($template, $channel, $locale, $vars);
+
+			if (null !== $drawn) {
+				return new RenderedMessage(
+					$channel->gsm7 ? Gsm7::fold($drawn->text) : $drawn->text,
+					$channel->html ? $drawn->html : null,
+					$subject
+				);
+			}
+		}
+
+		$text = self::firstTemplate(self::candidates($template, $channel->name, $locale, ''));
 
 		if (null === $text) {
 			throw new RuntimeException(\sprintf(
@@ -291,17 +310,43 @@ final class Messenger implements BootHookReceiverInterface
 			? self::firstTemplate(self::candidates($template, $channel->name, $locale, '.html'))
 			: null;
 
-		$vars = [...$data, ...self::templateVars($locale)];
-
-		// What `$t()` fills a text with in a template: a template's own data is an object there.
-		$vars['oz_vars'] = $vars;
-		$body            = Templates::compile($text, $vars);
+		$body = Templates::compile($text, $filled);
 
 		return new RenderedMessage(
 			$channel->gsm7 ? Gsm7::fold($body) : $body,
-			null === $html ? null : Templates::compile($html, $vars),
-			null === $subject ? null : Polyglot::translate($subject, $vars, $locale)
+			null === $html ? null : Templates::compile($html, $filled),
+			$subject
 		);
+	}
+
+	/**
+	 * The renderers asked before the templates, in the order `OZ_MESSAGING_RENDERERS` enables them.
+	 *
+	 * @return list<MessageRendererInterface>
+	 *
+	 * @throws RuntimeException when one does not implement {@see MessageRendererInterface}
+	 */
+	public static function renderers(): array
+	{
+		$renderers = [];
+
+		foreach ((array) Settings::get('oz.messaging', 'OZ_MESSAGING_RENDERERS', []) as $class => $enabled) {
+			if (true !== $enabled) {
+				continue;
+			}
+
+			if (!\is_string($class) || !\is_subclass_of($class, MessageRendererInterface::class)) {
+				throw new RuntimeException(\sprintf(
+					'The message renderer "%s" in OZ_MESSAGING_RENDERERS must implement "%s".',
+					(string) $class,
+					MessageRendererInterface::class
+				));
+			}
+
+			$renderers[] = $class::instance();
+		}
+
+		return $renderers;
 	}
 
 	/**

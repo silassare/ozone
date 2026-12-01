@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace OZONE\Tests\Messaging;
 
 use OZONE\Core\App\Settings;
+use OZONE\Core\Exceptions\RuntimeException;
 use OZONE\Core\Messaging\Messages\MailMessage;
 use OZONE\Core\Messaging\Messages\Message;
 use OZONE\Core\Messaging\Messages\NotificationMessage;
@@ -21,6 +22,7 @@ use OZONE\Core\Messaging\Messages\SMSMessage;
 use OZONE\Core\Messaging\Messenger;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
+use stdClass;
 
 /**
  * Class MessagesTest.
@@ -72,6 +74,30 @@ final class MessagesTest extends TestCase
 		self::assertNull($message->getLocale());
 		self::assertNull($message->getOnceKey());
 		self::assertFalse($message->isSync());
+	}
+
+	/**
+	 * No renderer unless one is declared; one declared that is no renderer is an error naming it,
+	 * and one switched off is not asked.
+	 */
+	public function testTheRenderersAreTheOnesDeclared(): void
+	{
+		self::assertSame([], Messenger::renderers());
+
+		try {
+			Settings::set('oz.messaging', 'OZ_MESSAGING_RENDERERS', [stdClass::class => false]);
+
+			self::assertSame([], Messenger::renderers());
+
+			Settings::set('oz.messaging', 'OZ_MESSAGING_RENDERERS', [stdClass::class => true]);
+
+			$this->expectException(RuntimeException::class);
+			$this->expectExceptionMessage('The message renderer "stdClass" in OZ_MESSAGING_RENDERERS must implement');
+
+			Messenger::renderers();
+		} finally {
+			Settings::unset('oz.messaging', 'OZ_MESSAGING_RENDERERS');
+		}
 	}
 
 	/**

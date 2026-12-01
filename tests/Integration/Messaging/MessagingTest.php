@@ -89,6 +89,8 @@ final class MessagingTest extends TestCase
 			'namespace' => $ns,
 		]);
 		$proj->setSetting('oz.routes.api', "{$ns}\\MessagingTestRoutesProvider", true);
+		$proj->writeFileFromStub('MessagingTestRenderer', 'app/MessagingTestRenderer.php', ['namespace' => $ns]);
+		$proj->setSetting('oz.messaging', 'OZ_MESSAGING_RENDERERS', ["{$ns}\\MessagingTestRenderer" => true]);
 
 		$transport = "{$ns}\\MessagingTestTransport";
 		$retries   = ['retry_max' => 2, 'retry_delay' => 0];
@@ -177,6 +179,39 @@ final class MessagingTest extends TestCase
 
 		self::assertSame('Bonjour Jean', self::delivery($config, $whatsapp['records'][0]['id'])['text']);
 		self::assertSame('fr', $whatsapp['records'][0]['locale']);
+	}
+
+	/**
+	 * A template a renderer takes is drawn by it, with the message's data and the Messenger's own
+	 * names: the subject still the sender's, translated, an SMS still folded and without HTML. The
+	 * others are still drawn from their templates (the tests above).
+	 */
+	#[DataProvider('provideDbConfig')]
+	public function testARendererDrawsTheTemplatesItTakes(DbTestConfig $config): void
+	{
+		$mail = self::send($config, [
+			'channel' => 'mail', 'template' => 'test.designed', 'to' => ['jane@example.com'],
+			'data'    => ['name' => 'Jane'], 'subject' => 'OZ_AUTH_2FA_TITLE', 'locale' => 'en', 'sync' => true,
+		]);
+
+		self::assertSame('sent', $mail['records'][0]['status'], \json_encode($mail));
+
+		$delivery = self::delivery($config, $mail['records'][0]['id']);
+
+		self::assertSame('Designed for Jane on mail in en: Hôtel « ok »', $delivery['text']);
+		self::assertSame('<p>Designed for Jane</p>', $delivery['html']);
+		self::assertSame('Your sign-in code', $delivery['subject']);
+
+		$sms = self::send($config, [
+			'channel' => 'sms', 'template' => 'test.designed', 'to' => ['+22990000001'],
+			'data'    => ['name' => 'Jöhn'], 'locale' => 'fr', 'sync' => true,
+		]);
+
+		$delivery = self::delivery($config, $sms['records'][0]['id']);
+
+		self::assertSame('Designed for Jöhn on sms in fr: Hotel " ok "', $delivery['text']);
+		self::assertNull($delivery['html']);
+		self::assertNull($delivery['subject']);
 	}
 
 	/**

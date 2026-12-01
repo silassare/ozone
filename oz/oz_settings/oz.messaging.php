@@ -60,6 +60,16 @@ return [
 	],
 
 	/**
+	 * What draws a message in place of its `.blate` templates: each class implements
+	 * `MessageRendererInterface` and is enabled with `true` (`false` turns off one a plugin
+	 * declared). They are asked in this order, and a template none of them takes is drawn from its
+	 * templates.
+	 */
+	'OZ_MESSAGING_RENDERERS' => [
+		// 'namespace\class' => true
+	],
+
+	/**
 	 * The queue of the messages delivered by a job.
 	 */
 	'OZ_MESSAGING_QUEUE'    => 'oz:messages',
