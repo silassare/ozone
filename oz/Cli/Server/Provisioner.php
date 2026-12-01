@@ -45,6 +45,21 @@ final readonly class Provisioner
 	public const string PHP_REPO_KEYRING    = '/usr/share/keyrings/debsuryorg-archive-keyring.gpg';
 	public const string PHP_REPO_SOURCES    = '/etc/apt/sources.list.d/php.sources';
 
+	/**
+	 * Node's repository, for `--node` on apt and dnf, whose distributions ship one Node major per
+	 * release, often not the one asked for: NodeSource's, a repository per major. As for PHP's, each
+	 * key is checked against its digest and trusted by its own repository alone.
+	 */
+	public const string NODE_DEB_KEY_URL    = 'https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key';
+	public const string NODE_DEB_KEY_SHA256 = 'b42e0321dabdc24e892115da705cf061167eac12a317f23d329862d0aa0a271d';
+	public const string NODE_DEB_KEYRING    = '/usr/share/keyrings/nodesource.asc';
+	public const string NODE_DEB_SOURCES    = '/etc/apt/sources.list.d/nodesource.sources';
+	public const string NODE_DEB_PIN        = '/etc/apt/preferences.d/nodesource';
+	public const string NODE_RPM_KEY_URL    = 'https://rpm.nodesource.com/gpgkey/ns-operations-public.key';
+	public const string NODE_RPM_KEY_SHA256 = 'cfb2b38ceed5893e02d77a9fb3755f70eeea40e5740505fd02307f0814bc3519';
+	public const string NODE_RPM_KEY        = '/etc/pki/rpm-gpg/nodesource.key';
+	public const string NODE_RPM_REPO       = '/etc/yum.repos.d/nodesource-nodejs.repo';
+
 	public const array WEB_SERVERS = ['nginx', 'apache', 'caddy', 'none'];
 	public const array DATABASES   = ['mysql', 'postgresql', 'none'];
 
@@ -58,6 +73,7 @@ final readonly class Provisioner
 	 * @param list<string>   $domains    the domains to request a certificate for; none to skip TLS
 	 * @param string         $tls_email  the address certbot registers
 	 * @param bool           $firewall   whether to configure the firewall
+	 * @param null|int       $node       the Node major version to install and pin, or null for none
 	 */
 	public function __construct(
 		private PackageManager $manager,
@@ -69,6 +85,7 @@ final readonly class Provisioner
 		private array $domains = [],
 		private string $tls_email = '',
 		private bool $firewall = true,
+		private ?int $node = null,
 	) {
 		if (!$this->manager->isServerTarget()) {
 			throw new InvalidArgumentException(\sprintf(
@@ -92,6 +109,19 @@ final readonly class Provisioner
 
 		if (!\in_array($this->database, self::DATABASES, true)) {
 			throw new InvalidArgumentException(\sprintf('Unknown database "%s".', $this->database));
+		}
+
+		if (null !== $this->node && $this->node < 1) {
+			throw new InvalidArgumentException(\sprintf(
+				'--node is a major version, such as 22: %d is not.',
+				$this->node
+			));
+		}
+
+		if (null !== $this->node && self::MODE_DOCKER === $this->mode) {
+			throw new InvalidArgumentException(
+				'--node is for a bare server: in Docker, Node is in the image (`oz deploy init` writes it).'
+			);
 		}
 
 		if (!empty($this->domains) && '' === $this->tls_email) {
@@ -255,6 +285,10 @@ final readonly class Provisioner
 			$services[] = $package;
 		}
 
+		if (null !== $this->node) {
+			$this->planNode($plan, $this->node);
+		}
+
 		$plan->add(new ProvisionStep(
 			'services:enable',
 			'Start the services, and start them at boot.',
@@ -265,6 +299,83 @@ final readonly class Provisioner
 		));
 
 		$this->planTls($plan);
+	}
+
+	/**
+	 * Node, at the major asked for: from NodeSource on apt and dnf, from the distribution elsewhere,
+	 * and checked either way, so a server whose Node is another major stops here.
+	 */
+	private function planNode(ProvisionPlan $plan, int $major): void
+	{
+		$fetch = static fn (string $url, string $file, string $sha256): string => \sprintf(
+			'wget -qO %1$s.new %2$s || { echo "Cannot fetch %2$s." >&2; exit 1; }' . \PHP_EOL
+			. 'echo "%3$s  %1$s.new" | sha256sum -c - >/dev/null 2>&1 || {' . \PHP_EOL
+			. '  rm -f %1$s.new;' . \PHP_EOL
+			. '  echo "The key at %2$s is not the one OZone pins (%3$s)." >&2;' . \PHP_EOL
+			. '  exit 1; }' . \PHP_EOL
+			. 'mv %1$s.new %1$s',
+			$file,
+			$url,
+			$sha256,
+		);
+
+		if (PackageManager::APT === $this->manager) {
+			$plan->add(new ProvisionStep(
+				'node:repository',
+				\sprintf('NodeSource\'s repository of Node %d, preferred over the distribution\'s Node.', $major),
+				[
+					$this->manager->installCommand(['ca-certificates', 'wget']),
+					$fetch(self::NODE_DEB_KEY_URL, self::NODE_DEB_KEYRING, self::NODE_DEB_KEY_SHA256),
+					\sprintf(
+						'printf \'Types: deb\nURIs: https://deb.nodesource.com/node_%d.x\nSuites: nodistro\n'
+						. 'Components: main\nSigned-By: %s\n\' > %s',
+						$major,
+						self::NODE_DEB_KEYRING,
+						self::NODE_DEB_SOURCES,
+					),
+					\sprintf(
+						'printf \'Package: nodejs\nPin: origin deb.nodesource.com\nPin-Priority: 1001\n\' > %s',
+						self::NODE_DEB_PIN,
+					),
+					'apt-get update -qq',
+				],
+			));
+		} elseif (PackageManager::DNF === $this->manager) {
+			$plan->add(new ProvisionStep(
+				'node:repository',
+				\sprintf('NodeSource\'s repository of Node %d, preferred over the distribution\'s Node.', $major),
+				[
+					$this->manager->installCommand(['ca-certificates', 'wget']),
+					$fetch(self::NODE_RPM_KEY_URL, self::NODE_RPM_KEY, self::NODE_RPM_KEY_SHA256),
+					\sprintf(
+						'printf \'[nodesource-nodejs]\nname=Node.js %1$d (NodeSource)\n'
+						. 'baseurl=https://rpm.nodesource.com/pub_%1$d.x/nodistro/nodejs/$basearch\n'
+						. 'priority=9\nenabled=1\ngpgcheck=1\ngpgkey=file://%2$s\nmodule_hotfixes=1\n\' > %3$s',
+						$major,
+						self::NODE_RPM_KEY,
+						self::NODE_RPM_REPO,
+					),
+				],
+			));
+		}
+
+		$plan->add(new ProvisionStep(
+			'node',
+			\sprintf('Node %d, which the project\'s programs run on.', $major),
+			[$this->manager->installCommand(['nodejs'])],
+		));
+
+		$plan->add(new ProvisionStep(
+			'node:version',
+			\sprintf('Node %d, checked: the distribution\'s may be another major.', $major),
+			[\sprintf(
+				'test "$(node -p \'process.versions.node.split(".")[0]\')" = %1$d || { echo "Node %1$d was asked for,'
+				. ' this server has $(node --version 2>/dev/null || echo none): its distribution ships another'
+				. ' major and no repository of %1$d was added for it. Install Node %1$d yourself, or ask for'
+				. ' the major the distribution has." >&2; exit 1; }',
+				$major,
+			)],
+		));
 	}
 
 	/**

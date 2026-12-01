@@ -438,6 +438,23 @@
 
 ### Added
 
+- **Programs PHP hands a request to** (`OZONE\Core\Programs\Program`, `oz.programs`): a command a
+  project names, called from anywhere in PHP with one JSON request and answering one JSON object
+  (`Program::get($name)->call($json)`), for what a server written in PHP does not do itself. A
+  program is **spawned** per call (the request on its standard input) or **long-lived** (a
+  `service`, reached over a Unix socket at `.ozone/run/{name}.sock`, one request per connection),
+  set for every program by `OZ_PROGRAMS_MODE` or per program; one exchange in both modes, so a
+  program's code is the same whichever runs it. A failure is no answer (a non-zero exit, or a
+  connection closed with nothing on it), a call past its `timeout` fails, and an answer that is not
+  one JSON object is refused. No request can edit `oz.programs`, since it names commands OZone runs.
+- **`oz deploy init` runs the long-lived programs**: on a bare server, a systemd unit per program
+  (`{project}-program-{name}.service`, to name in `oz deploy run --restart`); in Docker,
+  `docker/compose.programs.yaml`, the PHP image built with Node (the sample Dockerfile's new
+  `app-node` target, `OZ_NODE_VERSION`) and a service per long-lived program.
+- **`oz server provision --node=<major>`** installs Node at that major and checks it: NodeSource's
+  repository on apt and dnf, its key pinned by digest and preferred over the distribution's Node;
+  the distribution's elsewhere, the provision stopping when it is another major. Bare mode only.
+
 - **A QR code link that loads without a session**: `QRCode::buildSignedQrCodeUri($context, $data,
   $expire_at)` carries the data and its expiry in the URL (`OZ_QR_CODE_SIGNED_ROUTE_PATH`), signed
   with the app secret, so a mail read in an inbox or a document rendered by a job loads the image;
@@ -967,6 +984,8 @@
 
 ### Fixed
 
+- **The Docker sample built PHP 8.4**, older than the PHP OZone requires: `conf/docker/Dockerfile`'s
+  `PHP_VERSION` defaults to `8.5`.
 - **The error page's "Go back" led to the home page, the address of its other button**: it now leads
   to the page the visitor came from when that page is on the site, and is left out otherwise.
 - **Outside production, an internal error's details showed `OZ_ERROR_INTERNAL`** instead of what

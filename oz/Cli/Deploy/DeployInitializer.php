@@ -21,6 +21,8 @@ use OZONE\Core\Cli\Server\LocalHost;
 use OZONE\Core\Cli\Utils\Requirements;
 use OZONE\Core\Http\Uri;
 use OZONE\Core\OZone;
+use OZONE\Core\Programs\Enums\ProgramMode;
+use OZONE\Core\Programs\Program;
 use OZONE\Core\Queue\Queue;
 use OZONE\Core\Scopes\Interfaces\ScopeInterface;
 use Throwable;
@@ -44,6 +46,11 @@ final readonly class DeployInitializer
 {
 	public const string TARGET_DOCKER = 'docker';
 	public const string TARGET_BARE   = 'bare';
+
+	/**
+	 * Where the Docker sample puts the project in its images (its `WORKDIR`).
+	 */
+	public const string DOCKER_PROJECT_DIR = '/var/www/html';
 
 	public const string CI_GITHUB = 'github';
 	public const string CI_NONE   = 'none';
@@ -72,6 +79,8 @@ final readonly class DeployInitializer
 	 *                               by default this machine's ({@see Process::hostPhpBinary()}),
 	 *                               which the rest of the plan already takes the server to be: the
 	 *                               project's paths and the PHP-FPM pool's version are this one's
+	 * @param null|list<Program> $programs the programs to write units for, the long-lived ones;
+	 *                                     by default those `oz.programs` declares
 	 */
 	public function __construct(
 		private string $target = self::TARGET_DOCKER,
@@ -84,6 +93,7 @@ final readonly class DeployInitializer
 		private bool $preload = true,
 		private string $cron = self::CRON_TIMER,
 		private ?string $php = null,
+		private ?array $programs = null,
 	) {
 		if (!\in_array($this->target, [self::TARGET_DOCKER, self::TARGET_BARE], true)) {
 			throw new InvalidArgumentException(\sprintf('Unknown deploy target "%s".', $this->target));
@@ -160,6 +170,55 @@ final readonly class DeployInitializer
 				'Docker deployment: ' . $relative
 			));
 		}
+
+		$programs = $this->programs ?? Program::all();
+
+		if ([] === $programs) {
+			return;
+		}
+
+		$project_name = (string) Settings::get('oz.config', 'OZ_PROJECT_NAME', 'ozone');
+		$run_dir      = InstanceLayout::path(self::DOCKER_PROJECT_DIR, InstanceLayout::RUN);
+		$services     = '';
+		$yaml         = static fn (string $value): string => \json_encode(
+			// `$` is compose's own interpolation, doubled to stay the program's.
+			\str_replace('$', '$$', $value),
+			\JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE | \JSON_THROW_ON_ERROR
+		);
+
+		foreach ($programs as $program) {
+			if (ProgramMode::SERVICE !== $program->mode) {
+				continue;
+			}
+
+			$in_image = new Program(
+				$program->name,
+				$program->command,
+				$program->mode,
+				$program->timeout,
+				self::DOCKER_PROJECT_DIR
+			);
+
+			$services .= \sprintf(
+				"  program-%s:\n    <<: *node\n    restart: unless-stopped\n    entrypoint: []\n"
+					. "    command: [%s]\n    environment:\n      %s: %s\n",
+				$program->name,
+				\implode(', ', \array_map($yaml, $program->command)),
+				Program::SOCKET_ENV,
+				$yaml($in_image->socketPath()),
+			);
+		}
+
+		$plan->add(new DeployFile(
+			'docker' . DS . 'compose.programs.yaml',
+			DeployTemplates::render('docker.compose.programs.yaml', [
+				'project'  => $project_name,
+				'run_dir'  => $run_dir,
+				'services' => $services,
+			]),
+			false,
+			'Docker deployment: Node in the PHP image, and a service per long-lived program'
+		));
 	}
 
 	/**
@@ -277,6 +336,33 @@ final readonly class DeployInitializer
 			'systemd template unit for the queue workers'
 		));
 
+		foreach ($this->programs ?? Program::all() as $program) {
+			if (ProgramMode::SERVICE !== $program->mode) {
+				continue;
+			}
+
+			$socket = $program->socketPath();
+			$unit   = $slug . '-program-' . $program->name;
+
+			$plan->add(new DeployFile(
+				'deploy' . DS . 'systemd' . DS . $unit . '.service',
+				DeployTemplates::render('systemd.program.service', [
+					'project'     => $project_name,
+					'name'        => $program->name,
+					'unit'        => $unit,
+					'user'        => $this->user,
+					'group'       => $this->user,
+					'project_dir' => $project,
+					'socket_env'  => Program::SOCKET_ENV,
+					'socket'      => self::systemdWord($socket),
+					'run_dir'     => self::systemdWord(\dirname($socket)),
+					'command'     => \implode(' ', \array_map(self::systemdWord(...), $program->command)),
+				]),
+				false,
+				\sprintf('systemd service for the long-lived program "%s"', $program->name)
+			));
+		}
+
 		$plan->add(new DeployFile(
 			'deploy' . DS . 'logrotate' . DS . $slug,
 			DeployTemplates::render('logrotate.conf', [
@@ -289,6 +375,21 @@ final readonly class DeployInitializer
 			false,
 			'logrotate for .ozone/logs'
 		));
+	}
+
+	/**
+	 * One word of a systemd command line or assignment: `%` and `$` doubled, which systemd would
+	 * otherwise expand, and quoted when it holds what would split it.
+	 */
+	private static function systemdWord(string $word): string
+	{
+		$word = \strtr($word, ['%' => '%%', '$' => '$$']);
+
+		if (\preg_match('~^[A-Za-z0-9_./:=@+,%$-]+$~', $word)) {
+			return $word;
+		}
+
+		return '"' . \strtr($word, ['\\' => '\\\\', '"' => '\\"']) . '"';
 	}
 
 	/**

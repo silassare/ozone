@@ -47,6 +47,7 @@ final class CatalogTest extends TestCase
 		'OZ_OZONE_IS_CLI',
 		'OZ_OZONE_IS_WEB_CONTEXT',
 		'OZ_OZONE_START_TIME',
+		'OZ_PROGRAM_SOCKET',
 		'OZ_PROJECT_DIR',
 		'OZ_RUNTIME',
 		'OZ_SCOPE_NAME',

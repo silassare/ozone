@@ -172,6 +172,33 @@ final class DeployInitTest extends TestCase
 		self::assertStringContainsString('%i', $worker, 'the worker unit is a template unit');
 	}
 
+	/**
+	 * What the project declares in `oz.programs` is read by the command: a unit for its long-lived
+	 * program, from its own path, and none for a spawned one.
+	 */
+	public function testAProjectsLongLivedProgramGetsAUnit(): void
+	{
+		self::$proj->setSetting('oz.programs', 'OZ_PROGRAMS', [
+			'renderer' => ['command' => ['node', 'dist/render.js'], 'mode' => 'service'],
+			'checker'  => ['command' => ['node', 'dist/check.js']],
+		]);
+
+		try {
+			self::$proj->oz('deploy', 'init', '--target=bare', '--force', '--user=deploy', '--web-user=nginx')
+				->mustRun();
+
+			$project = \rtrim(self::path(''), \DIRECTORY_SEPARATOR);
+			$unit    = (string) \file_get_contents(self::path('deploy/systemd/deploy-init-test-program-renderer.service'));
+
+			self::assertStringContainsString('ExecStart=node dist/render.js' . "\n", $unit);
+			self::assertStringContainsString('WorkingDirectory=' . $project, $unit);
+			self::assertStringContainsString('Environment=OZ_PROGRAM_SOCKET=' . $project . '/.ozone/run/renderer.sock', $unit);
+			self::assertFileDoesNotExist(self::path('deploy/systemd/deploy-init-test-program-checker.service'));
+		} finally {
+			self::$proj->setSetting('oz.programs', 'OZ_PROGRAMS', []);
+		}
+	}
+
 	public function testBareTurnsPreloadingOnAsThePoolUser(): void
 	{
 		$ini = (string) \file_get_contents(self::path('deploy/php/deploy-init-test-preload.ini'));

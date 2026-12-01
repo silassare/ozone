@@ -19,6 +19,8 @@ use OZONE\Core\Cli\Deploy\DeployInitializer;
 use OZONE\Core\Cli\Deploy\DeployPlan;
 use OZONE\Core\Cli\Deploy\DeployTemplates;
 use OZONE\Core\Exceptions\RuntimeException;
+use OZONE\Core\Programs\Enums\ProgramMode;
+use OZONE\Core\Programs\Program;
 use OZONE\Tests\Support\ExecutableTree;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -68,7 +70,8 @@ final class DeployInitializerTest extends TestCase
 
 	public function testDockerPlanIsThePackageSample(): void
 	{
-		$plan  = new DeployInitializer(DeployInitializer::TARGET_DOCKER)->plan();
+		// With no program: what a project declaring some gets besides is the next test's.
+		$plan  = new DeployInitializer(DeployInitializer::TARGET_DOCKER, programs: [])->plan();
 		$paths = \array_map(static fn($f): string => $f->path, $plan->files());
 
 		self::assertContains('docker' . \DIRECTORY_SEPARATOR . 'Dockerfile', $paths);
@@ -87,6 +90,38 @@ final class DeployInitializerTest extends TestCase
 				$file->path
 			);
 		}
+	}
+
+	/**
+	 * A project with programs gets Node in its PHP image and a service per long-lived program, in a
+	 * file of its own beside the sample, so the sample stays the package's.
+	 */
+	public function testDockerPlanAddsNodeAndAServicePerLongLivedProgram(): void
+	{
+		$programs = [
+			new Program('renderer', ['node', 'dist/render.js', 'a$b'], ProgramMode::SERVICE, 5, '/srv/app'),
+			new Program('checker', ['node', 'dist/check.js'], ProgramMode::SPAWN, 5, '/srv/app'),
+		];
+		$file = new DeployInitializer(DeployInitializer::TARGET_DOCKER, programs: $programs)
+			->plan()
+			->get('docker' . \DIRECTORY_SEPARATOR . 'compose.programs.yaml');
+
+		self::assertNotNull($file);
+		self::assertStringContainsString('target: app-node', $file->content);
+		self::assertStringContainsString('- run:/var/www/html/.ozone/run', $file->content);
+		self::assertStringContainsString(
+			"  program-renderer:\n    <<: *node\n    restart: unless-stopped\n    entrypoint: []\n"
+				. "    command: [\"node\", \"dist/render.js\", \"a$\$b\"]\n"
+				. "    environment:\n      OZ_PROGRAM_SOCKET: \"/var/www/html/.ozone/run/renderer.sock\"\n",
+			$file->content
+		);
+		self::assertStringNotContainsString('program-checker', $file->content);
+
+		self::assertNull(
+			new DeployInitializer(DeployInitializer::TARGET_DOCKER, programs: [])
+				->plan()
+				->get('docker' . \DIRECTORY_SEPARATOR . 'compose.programs.yaml')
+		);
 	}
 
 	public function testTheEntrypointIsGeneratedExecutable(): void
@@ -186,6 +221,47 @@ final class DeployInitializerTest extends TestCase
 		} finally {
 			ExecutableTree::remove($root);
 		}
+	}
+
+	/**
+	 * A unit for each long-lived program and none for a spawned one: what it runs, where it listens,
+	 * and a command line systemd reads as written.
+	 */
+	public function testBarePlanWritesAUnitPerLongLivedProgram(): void
+	{
+		$dir      = '/srv/app';
+		$programs = [
+			new Program('renderer', ['node', 'dist/my renderer.js', '--at=100%', 'say "hi"', 'a$b'], ProgramMode::SERVICE, 5, $dir),
+			new Program('checker', ['node', 'dist/check.js'], ProgramMode::SPAWN, 5, $dir),
+		];
+		$units = self::systemdUnits(new DeployInitializer(DeployInitializer::TARGET_BARE, programs: $programs));
+		$found = \array_filter($units, static fn(string $path): bool => \str_contains($path, '-program-'), \ARRAY_FILTER_USE_KEY);
+
+		self::assertCount(1, $found);
+
+		$path    = (string) \array_key_first($found);
+		$content = (string) \reset($found);
+		$socket  = $programs[0]->socketPath();
+
+		self::assertStringEndsWith('-program-renderer.service', $path);
+		self::assertStringContainsString(
+			'ExecStart=node "dist/my renderer.js" --at=100%% "say \\"hi\\"" a$$b' . "\n",
+			$content
+		);
+		self::assertStringContainsString('Environment=' . Program::SOCKET_ENV . '=' . $socket . "\n", $content);
+		self::assertStringContainsString('ExecStartPre=/bin/mkdir -p ' . \dirname($socket) . "\n", $content);
+		self::assertStringContainsString('User=www-data', $content);
+		self::assertStringContainsString('Restart=always', $content);
+
+		// The project's own declaration, by default: one spawned program, so no unit.
+		self::assertSame(
+			[],
+			\array_filter(
+				self::systemdUnits(new DeployInitializer(DeployInitializer::TARGET_BARE)),
+				static fn(string $path): bool => \str_contains($path, '-program-'),
+				\ARRAY_FILTER_USE_KEY
+			)
+		);
 	}
 
 	public function testBareCronCanBeTheSchedulerProcess(): void

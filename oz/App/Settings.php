@@ -105,7 +105,7 @@ final class Settings
 	 *
 	 * @var array<string, null>
 	 */
-	private static array $settings_blacklist = ['oz.config' => null];
+	private static array $settings_blacklist = ['oz.config' => null, 'oz.programs' => null];
 
 	/**
 	 * The strategies each group declared, by group then key.

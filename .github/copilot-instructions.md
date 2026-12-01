@@ -1395,6 +1395,13 @@ they need a project. Each command documents its options (`oz <cmd> --help`): `pr
   it is the last step.** `phpExtensionPackage()` returns null for extensions built into PHP. Debian
   (apt) and Alpine (apk) are verified against real containers (`isVerified()`); dnf and pacman are
   written from their documented package splits and warn; Homebrew is refused as a server target.
+- **A program is what PHP hands a request to** (`Programs\Program`, `oz.programs`, a group no request
+  can write since it names commands OZone runs): one JSON request in, one JSON object out, spawned
+  per call or long-lived on `.ozone/run/{name}.sock`, the exchange identical so a program's code is
+  the same in both. OZone names no runtime: Node is what a plugin configures, and `--node` on
+  `oz server provision` only knows how to install it. `socketPath()` computes and never creates: the
+  directory is made by what starts the program (the unit's `ExecStartPre`, the Docker image), and
+  Linux refuses a socket path over 107 bytes, which is checked.
 - **`oz deploy`**: `init` is a pure plan of `DeployFile`s (`--dry-run` lists them) and never overwrites
   without `--force`; `--target=docker` copies `conf/docker/`, `--target=bare` generates nginx vhosts
   (each scope's `server_name` read from its own `oz.request.php`), PHP-FPM pools, systemd and

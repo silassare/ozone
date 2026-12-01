@@ -35,6 +35,8 @@ use OZONE\Core\FS\FS;
  *              a file store's disposable entries. Droppable mid-flight, and nothing rebuilds it
  *              until something asks again.
  *   logs/      the only thing here worth reading after the fact.
+ *   run/       the sockets of the long-lived programs (`Programs\Program`): shared by the releases,
+ *              so a program restarted on the next release listens where PHP already looks.
  *   preload.php  the script `opcache.preload` points at: the same for every release, which is why
  *              it is not in `build/` -- PHP refuses to start when that path holds nothing.
  * ```
@@ -66,6 +68,11 @@ final class InstanceLayout
 	 * Logs.
 	 */
 	public const string LOGS = 'logs';
+
+	/**
+	 * The sockets of the long-lived programs.
+	 */
+	public const string RUN = 'run';
 
 	/**
 	 * The script `opcache.preload` points at, directly under {@see self::DIR}.

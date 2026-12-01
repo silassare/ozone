@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace OZONE\Core\Cli\Cmd;
 
+use InvalidArgumentException;
 use Kli\KliArgs;
 use Kli\Table\KliTable;
 use Override;
@@ -56,6 +57,7 @@ final class ServerCmd extends Command
 			self::parseList((string) $args->get('domains')),
 			(string) $args->get('tls-email'),
 			!$args->get('no-firewall'),
+			self::nodeMajor($args->get('node')),
 		);
 
 		$plan     = $provisioner->plan();
@@ -207,6 +209,10 @@ final class ServerCmd extends Command
 			->description('Where to record what was installed.')
 			->string()
 			->def(ProvisionManifest::DEFAULT_PATH);
+		$provision->option('node', '', [], 12)
+			->description('Also install Node at this major version (bare mode), and check it: 22, say.')
+			->string()
+			->def('');
 
 		self::withHostOptions($provision);
 		$provision->handler($this->provision(...));
@@ -261,6 +267,26 @@ final class ServerCmd extends Command
 		}
 
 		$cli->writeLn();
+	}
+
+	/**
+	 * `--node`: a major version, or null when not given.
+	 *
+	 * @throws InvalidArgumentException when it is not a whole number
+	 */
+	private static function nodeMajor(mixed $value): ?int
+	{
+		$value = \trim((string) $value);
+
+		if ('' === $value) {
+			return null;
+		}
+
+		if (!\ctype_digit($value)) {
+			throw new InvalidArgumentException(\sprintf('--node is a major version, such as 22: "%s" is not.', $value));
+		}
+
+		return (int) $value;
 	}
 
 	/**

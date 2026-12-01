@@ -5,9 +5,12 @@
 #   docker build -f docker/Dockerfile --target web    .   # nginx, in front of `app`
 #   docker build -f docker/Dockerfile --target apache .   # or Apache with mod_php, alone
 #
-# Build argument WITH_REDIS=1 adds ext-redis (Redis job store and cache).
+# Build argument WITH_REDIS=1 adds ext-redis (Redis job store and cache). The target `app-node` is
+# `app` with Node (NODE_VERSION, a major), for a project whose programs run on it (oz.programs):
+# `oz deploy init` writes docker/compose.programs.yaml, which builds it.
 
-ARG PHP_VERSION=8.4
+ARG PHP_VERSION=8.5
+ARG NODE_VERSION=22
 
 # = Dependencies
 
@@ -43,13 +46,22 @@ COPY --from=vendor --chown=www-data:www-data /app /var/www/html
 # Writable directories, mounted as volumes by docker/compose.yaml.
 # data/ is never created by OZone itself (it stands for the mounted volume), and the public
 # symlinks are made by `oz project link` in the entrypoint, once the volume is there.
-RUN mkdir -p data .ozone/logs \
+RUN mkdir -p data .ozone/logs .ozone/run \
 	&& chown -R www-data:www-data data .ozone public
 
 USER www-data
 
 ENTRYPOINT ["docker-entrypoint"]
 CMD ["php-fpm"]
+
+# = PHP-FPM with Node: built only when asked for, so a project without programs never pulls Node.
+# The Node image is on the PHP image's Debian release, the binary linking against its libraries.
+
+FROM node:${NODE_VERSION}-trixie-slim AS node
+
+FROM app AS app-node
+
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
 
 # = nginx
 

@@ -229,6 +229,59 @@ final class ProvisionerTest extends TestCase
 		self::assertStringNotContainsString('trusted=yes', $command);
 	}
 
+	/**
+	 * Node only when asked; from NodeSource on apt and dnf, its key pinned like PHP's and preferred
+	 * over the distribution's Node; and checked after, whatever installed it.
+	 */
+	public function testNodeIsInstalledAtTheMajorAskedForAndChecked(): void
+	{
+		self::assertNotContains('node', self::stepNames(new Provisioner(PackageManager::APT)->plan()));
+
+		$apt   = new Provisioner(PackageManager::APT, node: 22)->plan();
+		$names = self::stepNames($apt);
+		$node  = \array_search('node', $names, true);
+
+		self::assertIsInt($node);
+		self::assertSame(['node:repository', 'node', 'node:version'], \array_slice($names, $node - 1, 3));
+		// Before the services start and the firewall closes.
+		self::assertLessThan(\array_search('services:enable', $names, true), $node);
+
+		$repository = \implode("\n", self::stepCommands($apt, 'node:repository'));
+
+		self::assertStringContainsString(Provisioner::NODE_DEB_KEY_SHA256, $repository);
+		self::assertStringContainsString('sha256sum -c -', $repository);
+		self::assertStringContainsString('https://deb.nodesource.com/node_22.x', $repository);
+		self::assertStringContainsString('Signed-By: ' . Provisioner::NODE_DEB_KEYRING, $repository);
+		self::assertStringContainsString('Pin: origin deb.nodesource.com', $repository);
+		self::assertStringNotContainsString('apt-key', $repository);
+		self::assertStringNotContainsString('trusted=yes', $repository);
+
+		$dnf = \implode("\n", self::stepCommands(new Provisioner(PackageManager::DNF, node: 20)->plan(), 'node:repository'));
+
+		self::assertStringContainsString(Provisioner::NODE_RPM_KEY_SHA256, $dnf);
+		self::assertStringContainsString('pub_20.x/nodistro', $dnf);
+		self::assertStringContainsString('gpgcheck=1', $dnf);
+
+		// Alpine and Arch: the distribution's, and the check says when it is another major.
+		$apk = new Provisioner(PackageManager::APK, node: 22)->plan();
+
+		self::assertNotContains('node:repository', self::stepNames($apk));
+		self::assertSame(["apk add --no-cache 'nodejs'"], self::stepCommands($apk, 'node'));
+
+		$check = self::stepCommands($apk, 'node:version')[0];
+
+		self::assertStringStartsWith('test "$(node -p \'process.versions.node.split(".")[0]\')" = 22 ||', $check);
+		self::assertStringContainsString('Node 22 was asked for', $check);
+	}
+
+	public function testNodeIsRefusedWhereItHasNoMeaning(): void
+	{
+		$this->expectException(\InvalidArgumentException::class);
+		$this->expectExceptionMessage('Node is in the image');
+
+		new Provisioner(PackageManager::APT, Provisioner::MODE_DOCKER, node: 22);
+	}
+
 	public function testAlpinePackagesCarryThePhpSeries(): void
 	{
 		$prefix  = PackageManager::alpinePrefix();

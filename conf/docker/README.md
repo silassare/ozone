@@ -56,6 +56,12 @@ the due tasks, the hourly garbage collection among them -- which requests then l
 themselves (`OZ_GC_PROBABILITY`) -- in its own container rather than in the ones answering requests.
 `worker` runs `oz jobs work`.
 
+A project that declares programs (`oz.programs`: what PHP hands a request to, Node's for an O'Web
+project) gets `docker/compose.programs.yaml` from `oz deploy init`, used beside `compose.yaml`
+(`-f docker/compose.yaml -f docker/compose.programs.yaml`): the PHP containers are built from the
+`app-node` target (Node at `OZ_NODE_VERSION`, 22 by default), and each long-lived program is a
+`program-<name>` service on that image, listening in the `run` volume (`.ozone/run`) they all mount.
+
 ## Production build and preloading
 
 For the containers that answer requests (`app`, `apache`), the entrypoint runs `oz project build`
