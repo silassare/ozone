@@ -295,7 +295,7 @@ final class Messenger implements BootHookReceiverInterface
 			}
 		}
 
-		$text = self::firstTemplate(self::candidates($template, $channel->name, $locale, ''));
+		$text = self::firstTemplate(self::candidates($template, $channel->name, ''));
 
 		if (null === $text) {
 			throw new RuntimeException(\sprintf(
@@ -307,7 +307,7 @@ final class Messenger implements BootHookReceiverInterface
 		}
 
 		$html = $channel->html
-			? self::firstTemplate(self::candidates($template, $channel->name, $locale, '.html'))
+			? self::firstTemplate(self::candidates($template, $channel->name, '.html'))
 			: null;
 
 		$body = Templates::compile($text, $filled);
@@ -502,25 +502,17 @@ final class Messenger implements BootHookReceiverInterface
 	}
 
 	/**
-	 * The template paths to look for, most specific first.
+	 * The template paths to look for, most specific first: the channel's, then the message's own.
+	 *
+	 * None is looked for per language. A template holds logic and markup, and its words are catalog
+	 * keys translated in the message's locale (`$t(key, oz_vars, oz_locale)`): a copy of a template
+	 * per language is a copy of its markup and its logic to keep in step, per channel and per part.
 	 *
 	 * @return list<string>
 	 */
-	private static function candidates(string $template, string $channel, ?string $locale, string $part): array
+	private static function candidates(string $template, string $channel, string $part): array
 	{
-		$names = [];
-
-		if (null !== $locale && '' !== $locale) {
-			$names[] = \sprintf('%s.%s.%s', $template, $locale, $channel);
-		}
-
-		$names[] = \sprintf('%s.%s', $template, $channel);
-
-		if (null !== $locale && '' !== $locale) {
-			$names[] = \sprintf('%s.%s', $template, $locale);
-		}
-
-		$names[] = $template;
+		$names = [\sprintf('%s.%s', $template, $channel), $template];
 
 		return \array_map(static fn (string $name): string => $name . $part . '.blate', $names);
 	}

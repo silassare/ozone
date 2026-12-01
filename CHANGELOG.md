@@ -2,6 +2,11 @@
 
 ### Breaking changes
 
+- **A message template is no longer looked for per language**: `Messenger::render()` reads
+  `{template}.{channel}` then `{template}` (each with its `.html` part), and `{template}.{lang}[.{channel}]`
+  is not looked for. A template holds logic and markup, its words catalog keys translated in the message's
+  locale (`$t(key, oz_vars, oz_locale)`), as OZone's own do. A project with a template per language moves
+  its words to its catalogs.
 - **A password route guard keeps the grant, never the password**: `AbstractRouteGuard::requireForm()`
   stored the cleaned form -- the password typed included -- in the auth store before the guard
   checked it, and replayed it on every later visit, so a wrong password stored there refused every

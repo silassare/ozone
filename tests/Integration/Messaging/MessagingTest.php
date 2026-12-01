@@ -104,10 +104,16 @@ final class MessagingTest extends TestCase
 			'logged'   => ['transport' => LogTransport::class, 'async' => false],
 		]);
 
-		$proj->writeFile('app/templates/test.hello.blate', 'Hello {= name}, en');
-		$proj->writeFile('app/templates/test.hello.fr.blate', 'Bonjour {= name}');
-		$proj->writeFile('app/templates/test.hello.sms.blate', 'SMS {= name}: Hôtel « ok »');
-		$proj->writeFile('app/templates/test.hello.html.blate', '<p>Hello {name}</p>');
+		// One template for every language, its words a catalog key.
+		$proj->setSetting('lang/oz.en', 'TEST_HELLO', 'Hello {name}');
+		$proj->setSetting('lang/oz.fr', 'TEST_HELLO', 'Bonjour {name}');
+		$proj->writeFile('app/templates/test.hello.blate', "{= \$t('TEST_HELLO', oz_vars, oz_locale)}");
+		$proj->setSetting('lang/oz.en', 'TEST_HELLO_SMS', 'SMS {name}: Hôtel « ok »');
+		$proj->setSetting('lang/oz.fr', 'TEST_HELLO_SMS', 'SMS {name}: Hôtel « ok »');
+		$proj->writeFile('app/templates/test.hello.sms.blate', "{= \$t('TEST_HELLO_SMS', oz_vars, oz_locale)}");
+		$proj->writeFile('app/templates/test.hello.html.blate', "<p>{\$t('TEST_HELLO', oz_vars, oz_locale)}</p>");
+		// A template written per language, as OZone no longer reads one: never looked for.
+		$proj->writeFile('app/templates/test.hello.fr.blate', 'A copy per language');
 
 		$proj->oz('db', 'build', '--build-all', '--class-only')->mustRun();
 		$proj->cleanDb();
@@ -147,17 +153,17 @@ final class MessagingTest extends TestCase
 		$delivery = self::delivery($config, $record['id']);
 
 		self::assertSame('jane@example.com', $delivery['destination']);
-		self::assertSame('Hello Jane, en', $delivery['text']);
+		self::assertSame('Hello Jane', $delivery['text']);
 		self::assertSame('<p>Hello Jane</p>', $delivery['html']);
 		self::assertSame('Your sign-in code', $delivery['subject']);
 	}
 
 	/**
-	 * The most specific template wins: the channel's, then the locale's; an SMS is folded to GSM 03.38
-	 * and takes no HTML part.
+	 * The channel's template wins over the message's own; the language is the catalog's, never a
+	 * template's (a `.fr` copy is not read). An SMS is folded to GSM 03.38 and takes no HTML part.
 	 */
 	#[DataProvider('provideDbConfig')]
-	public function testTemplatesFollowTheChannelAndTheLocale(DbTestConfig $config): void
+	public function testTheChannelPicksTheTemplateAndTheCatalogTheWords(DbTestConfig $config): void
 	{
 		$sms = self::send($config, [
 			'channel' => 'sms', 'template' => 'test.hello', 'to' => ['+22990000001'],
@@ -376,7 +382,7 @@ final class MessagingTest extends TestCase
 		}
 
 		self::assertStringContainsString('[message] test.hello to "log-me" on logged', $logs);
-		self::assertStringContainsString('Hello Logan, en', $logs);
+		self::assertStringContainsString('Hello Logan', $logs);
 	}
 
 	/**

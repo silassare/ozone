@@ -24,13 +24,15 @@ use OZONE\Core\Messaging\Messenger;
  * once per recipient in `oz_messages` and hands it to the channel's transport, now or through the
  * queue: {@see Messenger}.
  *
- * The template is a name without extension, rendered for the channel and the locale from the first
- * of these that exists, `{lang}` left out when no locale is known:
+ * The template is a name without extension, rendered for the channel from the first of these that
+ * exists:
  *
- * - `{template}.{lang}.{channel}.blate`, `{template}.{channel}.blate`,
- *   `{template}.{lang}.blate`, `{template}.blate`: the text, required;
+ * - `{template}.{channel}.blate`, `{template}.blate`: the text, required;
  * - the same names ending in `.html.blate`: the HTML part, optional, for a channel whose settings
  *   say it shows HTML (`mail`).
+ *
+ * One template serves every language: its words are catalog keys, translated in the message's locale
+ * (`$t(key, oz_vars, oz_locale)`), and no template is looked for per language.
  *
  * The text is never derived from the HTML. A text template prints its values raw (`{= link}`): it is
  * not HTML, and an escaped `&` would break a link.
