@@ -233,7 +233,9 @@ final class MessageRenderer
 
 			$formatted = new IntlDateFormatter($this->lang, $styles[$date], $styles[$time], 'UTC')->format($seconds);
 
-			return false === $formatted ? $value : $formatted;
+			// A plain space where ICU writes a narrow no-break one (before "PM"), as V8 writes it:
+			// a text written here and again by a client is then the same string.
+			return false === $formatted ? $value : \str_replace("\u{202F}", ' ', $formatted);
 		}
 
 		return \gmdate('Y-m-d\TH:i:s\Z', $seconds);

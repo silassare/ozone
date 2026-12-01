@@ -168,8 +168,7 @@ final class MessageTest extends TestCase
 	#[DataProvider('provideADateFilterWritesAnInstantInUtcCases')]
 	public function testADateFilterWritesAnInstantInUtc(string $text, array $data, string $lang, string $expected): void
 	{
-		// ICU writes a narrow no-break space before "PM"
-		self::assertSame($expected, \str_replace("\u{202F}", ' ', self::render($text, $data, $lang, true)));
+		self::assertSame($expected, self::render($text, $data, $lang, true));
 	}
 
 	/**

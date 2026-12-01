@@ -994,6 +994,9 @@
 
 ### Fixed
 
+- **A time written by the `date` filter had a narrow no-break space before "AM"/"PM"** (ICU's,
+  U+202F), where a client written in JavaScript writes a plain one: the same text came out as two
+  strings. It is a plain space now.
 - **The Docker sample built PHP 8.4**, older than the PHP OZone requires: `conf/docker/Dockerfile`'s
   `PHP_VERSION` defaults to `8.5`.
 - **The error page's "Go back" led to the home page, the address of its other button**: it now leads
