@@ -16,6 +16,7 @@ namespace OZONE\Tests\Integration\Cli;
 use Override;
 use OZONE\Core\App\InstanceLayout;
 use OZONE\Core\Cli\Deploy\ReleaseLayout;
+use OZONE\Core\Testing\DbTestConfig;
 use OZONE\Core\Testing\OZTestProject;
 use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\TestCase;
@@ -28,7 +29,7 @@ use Symfony\Component\Process\Process;
  * The project is a real OZone project, but `composer install` and the migrations are skipped
  * (`--skip-migrations`, and a `vendor/` the checkout already carries) so the test exercises the
  * release mechanics -- the layout, the shared state, the atomic swap, the pruning and the rollback
- * -- without a network or a database.
+ * -- without a network or a database server.
  *
  * @internal
  */
@@ -56,6 +57,11 @@ final class DeployRunTest extends TestCase
 		self::$proj = OZTestProject::create('deploy-run-test');
 
 		$base       = \dirname(self::$proj->getPath());
+
+		// A database a release reaches, as every real one does: the release checks itself on its
+		// server before it serves (`oz doctor check`), and a project whose database does not answer
+		// is one it refuses. A file, so the suite still needs no database server.
+		self::$proj->writeEnv(DbTestConfig::sqlite($base . \DIRECTORY_SEPARATOR . 'deploy-run.db')->toEnvArray());
 		self::$repo = $base . \DIRECTORY_SEPARATOR . 'deploy-run-repo.git';
 		self::$root = $base . \DIRECTORY_SEPARATOR . 'deploy-run-root';
 
@@ -87,6 +93,12 @@ final class DeployRunTest extends TestCase
 	{
 		self::rmdir(self::$root);
 		self::rmdir(self::$repo);
+		$db = \dirname(self::$proj->getPath()) . \DIRECTORY_SEPARATOR . 'deploy-run.db';
+
+		if (\is_file($db)) {
+			\unlink($db);
+		}
+
 		self::$proj->destroy();
 
 		parent::tearDownAfterClass();
@@ -379,6 +391,34 @@ final class DeployRunTest extends TestCase
 			ReleaseLayout::currentRelease(self::$root),
 			'current must be back on the release that was serving'
 		);
+	}
+
+	/**
+	 * Checked on its server before it serves: a release whose database does not answer there stops
+	 * at the doctor, never goes live, and the one serving keeps serving.
+	 */
+	public function testAReleaseTheDoctorFailsOnItsServerNeverGoesLive(): void
+	{
+		$live = (string) ReleaseLayout::currentRelease(self::$root);
+		$env  = self::$root . \DIRECTORY_SEPARATOR . '.env';
+		$kept = (string) \file_get_contents($env);
+
+		$moved = (string) \preg_replace('~^OZ_DB_HOST=.*$~m', 'OZ_DB_HOST=/nowhere/at/all/deploy-run.db', $kept);
+
+		self::assertNotSame($kept, $moved);
+
+		\file_put_contents($env, $moved);
+
+		try {
+			$proc = self::deploy(['--release=r5', '--skip-migrations']);
+			$proc->run();
+
+			self::assertNotSame(0, $proc->getExitCode());
+			self::assertStringContainsString('Deploy step "doctor" failed', $proc->getErrorOutput());
+			self::assertSame($live, ReleaseLayout::currentRelease(self::$root));
+		} finally {
+			\file_put_contents($env, $kept);
+		}
 	}
 
 	public function testMaintenanceHoldsTheDeployAndEndsWithIt(): void

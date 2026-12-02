@@ -18,6 +18,7 @@ use OZONE\Core\Cli\Server\Interfaces\HostInterface;
 use OZONE\Core\Cli\Server\LocalHost;
 use OZONE\Core\Cli\Server\ProvisionStep;
 use OZONE\Core\Exceptions\RuntimeException;
+use OZONE\Core\Hooks\Events\DoctorCheckHook;
 
 /**
  * Class Releaser.
@@ -25,9 +26,10 @@ use OZONE\Core\Exceptions\RuntimeException;
  * Builds the steps of `oz deploy run`: an atomic release.
  *
  * The order is the safety property, not an implementation detail. Everything that can fail happens
- * **before** the `current` symlink moves -- checkout, dependencies, ORM classes, migrations -- so a
- * failure leaves the running release untouched and serving. The swap itself is one `rename()`, then
- * the workers restart and the release is health-checked; a failed check moves the symlink back.
+ * **before** the `current` symlink moves -- checkout, dependencies, ORM classes, migrations, the
+ * doctor's checks on this server -- so a failure leaves the running release untouched and serving.
+ * The swap itself is one `rename()`, then the workers restart and the release is health-checked; a
+ * failed check moves the symlink back.
  *
  * Migrations are the one step a rollback cannot undo, which is why they run with a backup and why
  * `--skip-migrations` exists for a release that must not touch the schema.
@@ -69,6 +71,9 @@ final readonly class Releaser
 	public const string STEP_MAINTENANCE_ON = 'maintenance-on';
 
 	public const string STEP_MAINTENANCE_OFF = 'maintenance-off';
+
+	/** The step checking the release on its server before it goes live. */
+	public const string STEP_DOCTOR = 'doctor';
 
 	/**
 	 * @param string       $root       the deploy root, holding releases/, current, data/ and .ozone/
@@ -249,6 +254,16 @@ final readonly class Releaser
 					\escapeshellarg($oz)
 				),
 			],
+		);
+
+		// What the release is checked for on the server it serves from, before it serves: what a CI
+		// machine cannot answer -- a program the project runs that this server lacks, a `.env` that is
+		// not this one's -- stops it here with the live release untouched. Every plugin's checks
+		// with it ({@see DoctorCheckHook}). After the build, which the doctor reads.
+		$steps[] = new ProvisionStep(
+			self::STEP_DOCTOR,
+			'Check the release on this server (`oz doctor check`): a failed check stops it before it serves.',
+			[\sprintf('cd %s && %s %s doctor check', \escapeshellarg($release), $php, \escapeshellarg($oz))],
 		);
 
 		// Everything that can fail has run. The swap is one atomic rename: `ln -sfn` on a temporary

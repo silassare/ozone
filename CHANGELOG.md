@@ -2,6 +2,11 @@
 
 ### Breaking changes
 
+- **A release checks itself on its server before it serves**: `oz deploy run` runs `oz doctor check`
+  from the new release, after `build` and before `go-live` (`Releaser::STEP_DOCTOR`), and a failed
+  check stops it with the live release untouched. A check only CI ran before -- the database the
+  server's `.env` names, a plugin's program the server lacks -- now stops a deploy; a project whose
+  doctor fails on its server fixes that check before it can release.
 - **A message is drawn in a scope, and its links are built on that scope's address**:
   `Messenger::render()` runs inside `OZone::inScope()` of the message's scope -- the one
   `Message::scope()` names, else `OZ_MESSAGING_SCOPE`, else the scope it is sent from, resolved when it

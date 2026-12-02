@@ -1417,8 +1417,11 @@ they need a project. Each command documents its options (`oz <cmd> --help`): `pr
   it did not replace**. `run` is an atomic release from one source -- a git repository, URL, path or bundle file, at a branch, tag or
   full commit hash (fetched, then checked out: `git clone --branch` takes no commit), or a tar archive
   (`--archive`) -- whose `prepare`, `checkout`, `link-shared`,
-  `dependencies`, `link-public`, `orm`, `migrations` and `build` all run **before** `go-live` (a temporary
-  symlink plus `mv -T`), so a failure leaves the live release serving; a failed health check moves
+  `dependencies`, `link-public`, `orm`, `migrations`, `build` and `doctor` all run **before** `go-live` (a
+  temporary symlink plus `mv -T`), so a failure leaves the live release serving. `doctor` is `oz doctor
+  check` on the target server, so a plugin's check that fails there (a program the project runs and the
+  server lacks) stops the release: a check belongs in the doctor, never in a step of its own. A failed
+  health check moves
   `current` back; `prune` never removes what `current` resolves to. `.env`, `data/` and `.ozone/` live
   in the deploy root and are linked into each release. A rollback does **not** undo a migration.
 

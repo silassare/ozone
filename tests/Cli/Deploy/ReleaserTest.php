@@ -41,7 +41,18 @@ final class ReleaserTest extends TestCase
 
 		self::assertIsInt($live);
 
-		foreach (['checkout', 'link-shared', 'dependencies', 'link-public', 'orm', 'migrations', 'build'] as $before) {
+		$before_live = [
+			'checkout',
+			'link-shared',
+			'dependencies',
+			'link-public',
+			'orm',
+			'migrations',
+			'build',
+			Releaser::STEP_DOCTOR,
+		];
+
+		foreach ($before_live as $before) {
 			$at = \array_search($before, $names, true);
 
 			self::assertIsInt($at, $before . ' is missing');
@@ -57,7 +68,15 @@ final class ReleaserTest extends TestCase
 	{
 		$given    = '/opt/php 8/bin/php';
 		$releaser = new Releaser(self::ROOT, self::REPO, php: $given, maintenance: true);
-		$oz_steps = ['link-public', 'orm', Releaser::STEP_MAINTENANCE_ON, 'migrations', 'build', Releaser::STEP_MAINTENANCE_OFF];
+		$oz_steps = [
+			'link-public',
+			'orm',
+			Releaser::STEP_MAINTENANCE_ON,
+			'migrations',
+			'build',
+			Releaser::STEP_DOCTOR,
+			Releaser::STEP_MAINTENANCE_OFF,
+		];
 
 		self::assertSame($given, $releaser->php());
 
@@ -78,6 +97,21 @@ final class ReleaserTest extends TestCase
 			' && ' . \escapeshellarg(\PHP_BINARY) . ' ',
 			self::commandsOf($default, 'link-public')[0]
 		);
+	}
+
+	/**
+	 * The doctor checks the release on its own server, after the build it reads and before it
+	 * serves: what a CI machine cannot answer stops the release with the live one untouched.
+	 */
+	public function testTheDoctorChecksTheReleaseAfterItsBuildAndBeforeItServes(): void
+	{
+		$releaser = new Releaser(self::ROOT, self::REPO);
+		$names    = self::stepNames($releaser);
+		$doctor   = (int) \array_search(Releaser::STEP_DOCTOR, $names, true);
+
+		self::assertSame((int) \array_search('build', $names, true) + 1, $doctor);
+		self::assertSame((int) \array_search('go-live', $names, true) - 1, $doctor);
+		self::assertStringEndsWith(' doctor check', self::commandsOf($releaser, Releaser::STEP_DOCTOR)[0]);
 	}
 
 	public function testTheBuildComesAfterTheMigrations(): void
