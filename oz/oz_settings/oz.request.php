@@ -114,6 +114,15 @@ return [
 	'OZ_DEFAULT_ORIGIN'            => 'http://localhost',
 
 	/**
+	 * The scope that answers a link to a route only the API serves (a signed QR code's image) when
+	 * it is built outside the API, by name: in a web scope's page or in a message drawn there. Null
+	 * takes the project's one scope of kind `api`, and is an error where it has several.
+	 *
+	 * @default null
+	 */
+	'OZ_API_SCOPE'                 => null,
+
+	/**
 	 * Hosts, besides the current one, that a redirection may send a client to.
 	 *
 	 * Every redirection is checked against this list (`Navigator::redirect()`), so a destination a

@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace OZONE\Core\Messaging;
 
 use Gobl\DBAL\Exceptions\DBALUniqueViolationException;
+use InvalidArgumentException;
 use Override;
 use OZONE\Core\App\Context;
 use OZONE\Core\App\GarbageCollector;
@@ -38,6 +39,7 @@ use OZONE\Core\Queue\JobState;
 use OZONE\Core\Queue\Queue;
 use OZONE\Core\Stores\CacheRegistry;
 use OZONE\Core\Utils\JSONResult;
+use OZONE\Core\Web\BlatePlugin;
 use PHPUtils\Events\Event;
 use Throwable;
 
@@ -150,6 +152,7 @@ final class Messenger implements BootHookReceiverInterface
 			return [];
 		}
 
+		$scope     = self::scopeOf($message);
 		$transport = $channel->transport();
 		$available = $channel->enabled && $transport->isAvailable();
 		$locale    = $message->getLocale() ?? self::currentLocale();
@@ -193,13 +196,18 @@ final class Messenger implements BootHookReceiverInterface
 			}
 
 			if ($message->isSync() || !$channel->async) {
-				self::attempt($record, $message->getData(), $message->getSubject(), true);
+				self::attempt($record, $message->getData(), $message->getSubject(), true, $scope);
 
 				continue;
 			}
 
 			$job = Queue::get(self::queue())
-				->push(new MessageWorker((string) $record->getID(), $message->getData(), $message->getSubject()))
+				->push(new MessageWorker(
+					(string) $record->getID(),
+					$message->getData(),
+					$message->getSubject(),
+					$scope
+				))
 				->setRetryMax($channel->retry_max)
 				->setRetryDelay($channel->retry_delay)
 				->encrypted()
@@ -222,11 +230,18 @@ final class Messenger implements BootHookReceiverInterface
 	 * @param array<string, mixed> $data    the data the templates are rendered with
 	 * @param null|string          $subject the subject, a lang key or a text
 	 * @param bool                 $last    whether a failure is final (the message is then failed)
+	 * @param null|string          $scope   the scope it is drawn in ({@see self::scopeOf()}), null for
+	 *                                      the one in use
 	 *
 	 * @throws Throwable when the delivery fails, once recorded
 	 */
-	public static function attempt(OZMessage $record, array $data, ?string $subject, bool $last): void
-	{
+	public static function attempt(
+		OZMessage $record,
+		array $data,
+		?string $subject,
+		bool $last,
+		?string $scope = null
+	): void {
 		$channel   = Channel::get($record->getChannel());
 		$transport = $channel->transport();
 		$skipped   = match (true) {
@@ -248,7 +263,7 @@ final class Messenger implements BootHookReceiverInterface
 		$record->setAttempts($record->getAttempts() + 1);
 
 		try {
-			$transport->deliver($record, self::render($record, $channel, $data, $subject));
+			$transport->deliver($record, self::render($record, $channel, $data, $subject, $scope));
 		} catch (Throwable $t) {
 			$record->setLastError(\mb_substr($t->getMessage(), 0, self::ERROR_MAX));
 
@@ -268,13 +283,64 @@ final class Messenger implements BootHookReceiverInterface
 	}
 
 	/**
-	 * Renders a recorded message for its channel and locale: drawn by the first renderer of
-	 * `OZ_MESSAGING_RENDERERS` that takes it ({@see self::renderers()}), else from its templates
-	 * (see {@see Message} for the templates looked for).
+	 * Renders a recorded message for its channel and locale, in its scope: drawn by the first
+	 * renderer of `OZ_MESSAGING_RENDERERS` that takes it ({@see self::renderers()}), else from its
+	 * templates (see {@see Message} for the templates looked for).
+	 *
+	 * Drawn with its scope in use ({@see OZone::inScope()}): its settings, its templates and its
+	 * routers, which a renderer reads as `scope()`; and a template builds its links on the scope's
+	 * own address ({@see Context::atScopeOrigin()}), not on the request it is drawn in, which may be
+	 * another scope's or the console's.
+	 *
+	 * @param array<string, mixed> $data
+	 * @param null|string          $scope the scope it is drawn in, null for the one in use
+	 */
+	public static function render(
+		OZMessage $record,
+		Channel $channel,
+		array $data,
+		?string $subject,
+		?string $scope = null
+	): RenderedMessage {
+		return OZone::inScope(
+			app()->getScope($scope),
+			static fn (): RenderedMessage => self::draw($record, $channel, $data, $subject)
+		);
+	}
+
+	/**
+	 * The scope a message is drawn in, by name: the one it names ({@see Message::scope()}), else
+	 * `OZ_MESSAGING_SCOPE`, else the scope it is sent from.
+	 *
+	 * Resolved when it is sent, so a queued message is drawn where its sender meant, whichever
+	 * process delivers it.
+	 *
+	 * @throws InvalidArgumentException when what is named is no scope of the project
+	 */
+	public static function scopeOf(Message $message): string
+	{
+		$name = $message->getScope() ?? Settings::get('oz.messaging', 'OZ_MESSAGING_SCOPE');
+
+		if (null === $name || '' === $name) {
+			return scope()->getName();
+		}
+
+		if (!\is_string($name)) {
+			throw new InvalidArgumentException(\sprintf(
+				'oz.messaging.OZ_MESSAGING_SCOPE is a scope name or null, not %s.',
+				\get_debug_type($name)
+			));
+		}
+
+		return app()->getScope($name)->getName();
+	}
+
+	/**
+	 * Draws a message with its scope in use: {@see self::render()}.
 	 *
 	 * @param array<string, mixed> $data
 	 */
-	public static function render(OZMessage $record, Channel $channel, array $data, ?string $subject): RenderedMessage
+	private static function draw(OZMessage $record, Channel $channel, array $data, ?string $subject): RenderedMessage
 	{
 		$template = $record->getTemplate();
 		$locale   = $record->getLocale();
@@ -309,6 +375,8 @@ final class Messenger implements BootHookReceiverInterface
 		$html = $channel->html
 			? self::firstTemplate(self::candidates($template, $channel->name, '.html'))
 			: null;
+
+		$filled[BlatePlugin::CONTEXT_INJECT_KEY] = Context::atScopeOrigin();
 
 		$body = Templates::compile($text, $filled);
 

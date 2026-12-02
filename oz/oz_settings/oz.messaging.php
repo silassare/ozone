@@ -70,6 +70,14 @@ return [
 	],
 
 	/**
+	 * The scope a message is drawn in where its sender names none (`Message::scope()`), by name:
+	 * its settings, templates and routers, and the address its links are built on. Null draws a
+	 * message in the scope it is sent from. A project whose mails are sent from its API and link to
+	 * its site names the site's scope here.
+	 */
+	'OZ_MESSAGING_SCOPE'     => null,
+
+	/**
 	 * The queue of the messages delivered by a job.
 	 */
 	'OZ_MESSAGING_QUEUE'    => 'oz:messages',

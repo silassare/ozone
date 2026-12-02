@@ -2,6 +2,14 @@
 
 ### Breaking changes
 
+- **A message is drawn in a scope, and its links are built on that scope's address**:
+  `Messenger::render()` runs inside `OZone::inScope()` of the message's scope -- the one
+  `Message::scope()` names, else `OZ_MESSAGING_SCOPE`, else the scope it is sent from, resolved when it
+  is sent and carried with a queued message -- and its templates build links with a context at that
+  scope's `OZ_DEFAULT_ORIGIN` (`Context::atScopeOrigin()`). A queued message delivered by the console
+  was drawn in the root scope with links on `http://localhost`, the console's mock request; one drawn
+  in a request had links on that request's host. `Messenger::attempt()` and `render()` take the scope
+  as a last, optional argument.
 - **A message template is no longer looked for per language**: `Messenger::render()` reads
   `{template}.{channel}` then `{template}` (each with its `.html` part), and `{template}.{lang}[.{channel}]`
   is not looked for. A template holds logic and markup, its words catalog keys translated in the message's
@@ -443,6 +451,12 @@
 
 ### Added
 
+- **A message names the scope it is drawn in**: `Message::scope()`, and `oz.messaging.OZ_MESSAGING_SCOPE`
+  the default, so a mail sent from the API links to the site's pages on the site's address.
+- **A link to a route only the API serves is built on the project's API scope** where the context
+  asking does not serve it (`QRCode::buildSignedQrCodeUri()`, `$qr_code_uri` in a web scope's
+  template), the scope chosen by `oz.request.OZ_API_SCOPE` or the project's only one of that kind
+  (`ScopeKind::projectScope()`).
 - **A message can be drawn by something other than its `.blate` templates**: `oz.messaging.OZ_MESSAGING_RENDERERS`
   enables classes implementing `Messaging\Interfaces\MessageRendererInterface` (`class => true`), asked in
   order by `Messenger::render()`; the first to answer draws the message, and a template none takes is drawn
@@ -994,6 +1008,8 @@
 
 ### Fixed
 
+- **`$qr_code_uri` threw in a web scope's template**: the signed QR route is registered on the API
+  router alone, and the helper built the link on the context in use. It is built on the API scope.
 - **A time written by the `date` filter had a narrow no-break space before "AM"/"PM"** (ICU's,
   U+202F), where a client written in JavaScript writes a plain one: the same text came out as two
   strings. It is a plain space now.

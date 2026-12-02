@@ -39,6 +39,7 @@ use OZONE\Core\Router\Router;
 use OZONE\Core\Runtime\Exceptions\RequestFinished;
 use OZONE\Core\Runtime\Interfaces\ResponseSinkInterface;
 use OZONE\Core\Runtime\Runtime;
+use OZONE\Core\Scopes\ScopeKind;
 use PHPUtils\Store\StoreNotEditable;
 use Throwable;
 
@@ -230,6 +231,31 @@ final class Context
 		}
 
 		return self::$root_context;
+	}
+
+	/**
+	 * A context for building the addresses of the scope in use, on that scope's own address: a GET
+	 * of `/` at its `OZ_DEFAULT_ORIGIN`, served as its kind serves (its routers), with no header of
+	 * the request being served.
+	 *
+	 * What a link is built with when the request it is built in is not where it leads: a message's,
+	 * drawn in an API request for a reader of the site, or by a worker whose request is the console's
+	 * mock (`http://localhost`). A child of the root, never in use: it answers nothing, it addresses.
+	 *
+	 * @throws RuntimeException when no context was created
+	 */
+	public static function atScopeOrigin(): self
+	{
+		$origin = Uri::createFromString((string) Settings::get('oz.request', 'OZ_DEFAULT_ORIGIN'))
+			->withPath('/');
+		$env    = HTTPEnvironment::fromParts('GET', (string) $origin, [], ['REMOTE_ADDR' => '127.0.0.1']);
+
+		return new self(
+			$env,
+			null,
+			self::root(),
+			ScopeKind::API === ScopeKind::of(scope())
+		);
 	}
 
 	/**

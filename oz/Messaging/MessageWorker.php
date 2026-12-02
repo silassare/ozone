@@ -26,8 +26,8 @@ use OZONE\Core\Utils\JSONResult;
  * Delivers one queued message ({@see Messenger::send()}). A failed attempt throws, so the queue
  * retries the job (the channel's `retry_max` and `retry_delay`); the last one marks the message failed.
  *
- * The payload is `['message_id' => string, 'data' => array, 'subject' => ?string]`, encrypted in the
- * job store: the data may hold a code or a link.
+ * The payload is `['message_id' => string, 'data' => array, 'subject' => ?string, 'scope' => ?string]`,
+ * encrypted in the job store: the data may hold a code or a link.
  */
 final class MessageWorker implements WorkerInterface
 {
@@ -39,11 +39,15 @@ final class MessageWorker implements WorkerInterface
 	 * @param string               $message_id the `oz_messages` record
 	 * @param array<string, mixed> $data       the data the templates are rendered with
 	 * @param null|string          $subject    the subject, a lang key or a text
+	 * @param null|string          $scope      the scope it is drawn in, resolved when it was sent; null
+	 *                                         for the one in use, as a job queued before scopes were
+	 *                                         carried is drawn
 	 */
 	public function __construct(
 		private readonly string $message_id,
 		private readonly array $data,
 		private readonly ?string $subject,
+		private readonly ?string $scope = null,
 	) {
 		$this->result = new JSONResult();
 	}
@@ -78,7 +82,7 @@ final class MessageWorker implements WorkerInterface
 		// The try count includes this attempt (JobsManager counts it before work()).
 		$last = $job_contract->getTryCount() >= $job_contract->getRetryMax();
 
-		Messenger::attempt($record, $this->data, $this->subject, $last);
+		Messenger::attempt($record, $this->data, $this->subject, $last, $this->scope);
 
 		$this->result->setDone()->setData([
 			'message_id' => $this->message_id,
@@ -92,11 +96,13 @@ final class MessageWorker implements WorkerInterface
 	public static function fromPayload(array $payload): static
 	{
 		$subject = $payload['subject'] ?? null;
+		$scope   = $payload['scope'] ?? null;
 
 		return new self(
 			(string) $payload['message_id'],
 			(array) ($payload['data'] ?? []),
-			null === $subject ? null : (string) $subject
+			null === $subject ? null : (string) $subject,
+			null === $scope ? null : (string) $scope
 		);
 	}
 
@@ -107,6 +113,7 @@ final class MessageWorker implements WorkerInterface
 			'message_id' => $this->message_id,
 			'data'       => $this->data,
 			'subject'    => $this->subject,
+			'scope'      => $this->scope,
 		];
 	}
 

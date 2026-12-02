@@ -55,6 +55,7 @@ class Message
 	protected ?string $subject  = null;
 	protected ?string $locale   = null;
 	protected ?string $once_key = null;
+	protected ?string $scope    = null;
 	protected bool $sync        = false;
 
 	/**
@@ -193,6 +194,32 @@ class Message
 	public function getOnceKey(): ?string
 	{
 		return $this->once_key;
+	}
+
+	/**
+	 * Draws the message in this scope of the project, by name: its settings, its templates, its
+	 * routers, and the address its links are built on (its `OZ_DEFAULT_ORIGIN`). A mail sent from an
+	 * API request whose links lead to the site names the site's scope.
+	 *
+	 * Null takes `OZ_MESSAGING_SCOPE` (`oz.messaging`), and where that is null too the scope the
+	 * message is sent from. A queued message is drawn in the scope resolved when it was sent,
+	 * whichever process delivers it.
+	 *
+	 * @return $this
+	 */
+	public function scope(?string $scope): static
+	{
+		$this->scope = $scope;
+
+		return $this;
+	}
+
+	/**
+	 * Gets the scope set with {@see scope()}.
+	 */
+	public function getScope(): ?string
+	{
+		return $this->scope;
 	}
 
 	/**

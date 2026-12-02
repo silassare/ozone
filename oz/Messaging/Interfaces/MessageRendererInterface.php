@@ -26,6 +26,9 @@ use Throwable;
  * first to answer draws the message; a template none of them takes is drawn from its templates.
  * A plugin whose messages are drawn another way -- by a program, from a definition -- implements it.
  *
+ * It is asked with the message's scope in use: `scope()` is the scope the message is drawn in, its
+ * settings and routers are that scope's ({@see Messenger::render()}).
+ *
  * A renderer draws the words, never the subject: the sender sets that, and the Messenger translates
  * it. Nor does it fold an SMS to GSM 03.38: the Messenger does, as it does a template's text.
  */

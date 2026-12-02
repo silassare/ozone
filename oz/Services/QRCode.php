@@ -27,9 +27,11 @@ use OZONE\Core\Forms\Form;
 use OZONE\Core\Http\Body;
 use OZONE\Core\Http\Response;
 use OZONE\Core\Http\Uri;
+use OZONE\Core\OZone;
 use OZONE\Core\REST\ApiDoc;
 use OZONE\Core\Router\RouteInfo;
 use OZONE\Core\Router\Router;
+use OZONE\Core\Scopes\ScopeKind;
 use OZONE\Core\Services\QRCode\Interfaces\QRCodeEncoderInterface;
 
 /**
@@ -216,6 +218,10 @@ final class QRCode extends Service
 	 * The expiry has no default: a caller says how long the link lives, or `null` for a link that
 	 * never expires (a printed badge, a mail kept for years).
 	 *
+	 * The image is a route of the API alone, so a context that does not serve it -- a web scope's
+	 * page, a message drawn there -- has the link built on the project's API scope, at its address
+	 * (`OZ_API_SCOPE`, {@see ScopeKind::projectScope()}).
+	 *
 	 * @param string   $data      what the code holds; it is readable in the URL
 	 * @param null|int $expire_at a Unix time after which the link answers 404, or null for never
 	 * @param int      $size      the module size in pixels, `SIZE_MIN` to `SIZE_MAX`
@@ -232,16 +238,26 @@ final class QRCode extends Service
 	): Uri {
 		self::assertInBounds($size, $margin);
 
-		$exp = $expire_at ?? 0;
-
-		return $context->buildRouteUri(self::QR_CODE_SIGNED_ROUTE, [
+		$exp    = $expire_at ?? 0;
+		$params = [
 			self::QR_CODE_SIG => self::sign($data, $exp, $size, $margin),
 			self::QR_CODE_EXP => (string) $exp,
-		], [
+		];
+		$query  = [
 			self::QR_CODE_DATA   => \rtrim(\strtr(\base64_encode($data), '+/', '-_'), '='),
 			self::QR_CODE_SIZE   => (string) $size,
 			self::QR_CODE_MARGIN => (string) $margin,
-		]);
+		];
+
+		if (null !== $context->getRouter()->getRoute(self::QR_CODE_SIGNED_ROUTE)) {
+			return $context->buildRouteUri(self::QR_CODE_SIGNED_ROUTE, $params, $query);
+		}
+
+		return OZone::inScope(
+			ScopeKind::API->projectScope(Settings::get('oz.request', 'OZ_API_SCOPE'), 'oz.request.OZ_API_SCOPE'),
+			static fn (): Uri => Context::atScopeOrigin()
+				->buildRouteUri(self::QR_CODE_SIGNED_ROUTE, $params, $query)
+		);
 	}
 
 	/**
