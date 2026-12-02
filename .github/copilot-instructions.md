@@ -1116,6 +1116,10 @@ OZone's own verification and two-factor messages included, on the channels of `o
   Messenger's. `LogTransport` is the default and is unavailable in production on purpose.
 - Old records go with the `oz:messages` garbage collector; a record sent `once()` is the only memory of
   that send, hence its own retention (`OZ_MESSAGING_ONCE_RETENTION`, null by default).
+- **A message is drawn in its scope** (`Message::scope()`, else `OZ_MESSAGING_SCOPE`, else the sender's),
+  resolved at send and carried in the job: `render()` runs inside `OZone::inScope()`, and templates
+  build links with `Context::atScopeOrigin()`, never the request's context -- a worker's request is
+  a mock of `http://localhost`, an API request is not where the site's reader goes.
 
 ---
 
