@@ -269,12 +269,7 @@ final readonly class DeployInitializer
 
 			$plan->add(new DeployFile(
 				self::nginxVhostPath($first['scope']),
-				DeployTemplates::render('nginx.vhost.shared.conf', [
-					'project'       => $project_name,
-					'server_name'   => $server_name,
-					'max_body_size' => $this->max_body,
-					'locations'     => self::sharedLocations($served),
-				]),
+				self::sharedVhost($server_name, $project_name, $this->max_body, $served),
 				false,
 				\sprintf(
 					'nginx vhost for the scopes %s, each at its path',
@@ -484,6 +479,21 @@ final readonly class DeployInitializer
 	public static function scopePath(string $scope_name): string
 	{
 		return OZone::inScope(app()->getScope($scope_name), static fn (): string => Context::scopePath(), true);
+	}
+
+	/**
+	 * The nginx vhost of a host serving several scopes, or one below its root, each at its path.
+	 *
+	 * @param list<array{scope: string, path: string, document_root: string, pool: string}> $served
+	 */
+	public static function sharedVhost(string $server_name, string $project, string $max_body, array $served): string
+	{
+		return DeployTemplates::render('nginx.vhost.shared.conf', [
+			'project'       => $project,
+			'server_name'   => $server_name,
+			'max_body_size' => $max_body,
+			'locations'     => self::sharedLocations($served),
+		]);
 	}
 
 	/**

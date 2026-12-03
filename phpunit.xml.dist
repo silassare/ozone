@@ -61,6 +61,7 @@
             <group>frankenphp</group>
             <group>roadrunner</group>
             <group>swoole</group>
+            <group>nginx</group>
             <group>provision</group>
         </exclude>
     </groups>

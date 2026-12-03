@@ -463,6 +463,7 @@
   writes one nginx vhost per host: a scope alone at its host's root as before, and scopes sharing a
   host (or one below its root) each at its path, handed its own entry point with `SCRIPT_NAME` set
   there. Two scopes on one host used to write the same vhost file, the second over the first.
+  That vhost is read by a real nginx and PHP-FPM in `make test-nginx`, part of `make ci`.
 - **A package names the plugin it ships, and a plugin is added in one command**: a package marks
   itself with `"extra": { "ozone": true }` in its `composer.json` and declares, in an `ozone.json`
   beside it, `plugin` (the class `oz.plugins` enables) and, optionally, `afterCreate` (an `oz`

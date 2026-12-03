@@ -32,7 +32,7 @@
 # driver OZone supports (gd, imagick, vips) and only the image has all three. RUNNER=docker puts the
 # host-side targets back in the container too.
 
-.PHONY: docker-build install shell host-check down test test-unit test-services test-runtimes test-provision test-integration test-coverage ci benchmark check check-full cs orm lint fix clean
+.PHONY: docker-build install shell host-check down test test-unit test-services test-runtimes test-provision test-nginx test-integration test-coverage ci benchmark check check-full cs orm lint fix clean
 
 export RUNNER ?= host
 
@@ -122,6 +122,14 @@ test-provision:
 	OZ_TEST_PROVISION_REQUIRED=1 vendor/bin/phpunit -c phpunit.xml.dist --do-not-record-test-run-history \
 		--group provision --testdox
 
+## Read the nginx vhost `oz deploy init` generates with a real nginx and PHP-FPM (runs on the host: it drives Docker)
+#
+# The image is Debian's nginx and php-fpm over debian:13-slim (tests/Cli/Deploy/nginx/), built once and
+# kept; a run then takes seconds.
+test-nginx:
+	OZ_TEST_NGINX_REQUIRED=1 vendor/bin/phpunit -c phpunit.xml.dist --do-not-record-test-run-history \
+		--group nginx --testdox tests/Cli/Deploy/NginxVhostTest.php
+
 ## Run the integration test suite, on SQLite, MySQL and PostgreSQL (FILTER= and FILE= narrow it)
 test-integration:
 	$(RUN) $(PHPUNIT) --testsuite Integration --testdox $(NARROW)
@@ -134,6 +142,7 @@ test-coverage:
 ## then every suite that answers for the code (`test-provision` is run on its own)
 ci:
 	$(MAKE) RUNNER=docker install check-full test
+	$(MAKE) test-nginx
 
 # = Benchmarks
 

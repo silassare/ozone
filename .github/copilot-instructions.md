@@ -1449,7 +1449,9 @@ answers for the code), `test-unit`, `test-services`, `test-runtimes`, `test-inte
 CI runs), `test-provision` (**not** part of `test` or `ci`: it builds containers and drives them over
 SSH, so an unreachable package mirror or a container the kernel kills fails it with nothing wrong in
 `oz/`, and as a prerequisite it stopped the run before `test-integration`; run it when the
-provisioning code changes, and before a release), `lint`, `cs`, `fix`, `shell`, `down`, ...
+provisioning code changes, and before a release), `test-nginx` (in `ci`, on the host: the vhost
+`oz deploy init` writes for scopes sharing a host, read by a real nginx and PHP-FPM, Debian's own over
+`debian:13-slim`, built once), `lint`, `cs`, `fix`, `shell`, `down`, ...
 
 **Three tiers of re-running**, the cadence of every repository of the suite, with the same words
 everywhere (the `Makefile`'s own comments say what each one skips):
@@ -1473,7 +1475,8 @@ A failure in a narrowed run is repeated with the full target before it is believ
   runs them without the server: `redis`, `minio`, `clamav` (`make test-services`), `frankenphp`,
   `roadrunner`, `swoole` (`make test-runtimes`, which recreates the server containers so they run the
   current code), `provision` (`make test-provision`, on the host: it drives Docker itself, and the system
-  `ssh` client for the sshd containers of `ServerOverSshTest`).
+  `ssh` client for the sshd containers of `ServerOverSshTest`), `nginx` (`make test-nginx`, on the
+  host as well).
 - **The test kit is part of OZone** (`oz/Testing/`, `OZONE\Core\Testing`), so a plugin or an app tests
   the way OZone does: `Sandbox`, `SandboxApp`, `OZTestProject`, `DbTestConfig`, `ServiceEnv`,
   `IntegrationTestCase` and the `Requires*Trait`s. It is never preloaded (`ScopeBuilder`), and only
