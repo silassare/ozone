@@ -456,6 +456,16 @@
 
 ### Added
 
+- **A package names the plugin it ships, and a plugin is added in one command**: a package marks
+  itself with `"extra": { "ozone": true }` in its `composer.json` and declares, in an `ozone.json`
+  beside it, `plugin` (the class `oz.plugins` enables) and, optionally, `afterCreate` (an `oz`
+  command line run in the project once the plugin is enabled), read by `Plugins\PluginPackage`, which
+  refuses a key the format does not have. `schemas/ozone.schema.json` is the format for an editor
+  (`"$schema": "./vendor/silassare/ozone/schemas/ozone.schema.json"`). `oz plugins add <package> [-- ...]`
+  installs the package with Composer where it is not installed, enables its plugin in the project's
+  source settings, and runs its after-create step in a new process, given what follows `--`.
+  `oz project create --require=<package>,...` does that for each package after creating the project,
+  a package after every listed package it requires, with the project's own OZone.
 - **A message names the scope it is drawn in**: `Message::scope()`, and `oz.messaging.OZ_MESSAGING_SCOPE`
   the default, so a mail sent from the API links to the site's pages on the site's address.
 - **A link to a route only the API serves is built on the project's API scope** where the context

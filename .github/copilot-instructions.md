@@ -1011,6 +1011,12 @@ them without booting it; prefer naming them to adding them from code. A plugin t
 of file other plugins ship says what the described one ships by listening to `PluginDescribeHook`.
 What only a plugin can check goes into `oz doctor check` through `DoctorCheckHook`, never a command
 of its own that a deploy would have to know to run.
+**A package names the plugin it ships in an `ozone.json` beside its `composer.json`**, which says
+only `"extra": { "ozone": true }` (`plugin`, and an optional `afterCreate`, an `oz` command line;
+the format is `schemas/ozone.schema.json`, and the reader and the schema are tested to agree), read
+by `Plugins\PluginPackage` without loading the package: `oz plugins add` and
+`oz project create --require` enable it and run the step in a new process inside the project, since
+only there is the plugin loaded. Never a second list of a package's plugin elsewhere.
 **Seeders** (`oz.seeders`, `oz db seed [--demo]`) write what is missing and never update a row: use
 `Seeders::insertMissing()`, keyed by a stable value, so a re-run on every deploy keeps every edit.
 **Resources edited in production with history** go through `Revisions::of($namespace)`: append-only

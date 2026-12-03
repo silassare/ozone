@@ -267,4 +267,17 @@ final class Utils
 
 		return $options;
 	}
+
+	/**
+	 * A comma-separated option value as a list, each item trimmed and the blank ones dropped.
+	 *
+	 * @return list<string>
+	 */
+	public static function parseList(string $value): array
+	{
+		return \array_values(\array_filter(
+			\array_map('trim', \explode(',', $value)),
+			static fn (string $v): bool => '' !== $v
+		));
+	}
 }

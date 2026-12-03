@@ -48,7 +48,7 @@ final class DeployCmd extends Command
 		$initializer = new DeployInitializer(
 			(string) $args->get('target'),
 			(string) $args->get('ci'),
-			self::parseList((string) $args->get('scopes')),
+			Utils::parseList((string) $args->get('scopes')),
 			(string) $args->get('user'),
 			(string) $args->get('web-user'),
 			(string) $args->get('branch'),
@@ -145,7 +145,7 @@ final class DeployCmd extends Command
 			(int) $args->get('keep'),
 			!$args->get('skip-migrations'),
 			($url = (string) $args->get('health-url')) === '' ? null : $url,
-			self::parseList((string) $args->get('restart')),
+			Utils::parseList((string) $args->get('restart')),
 			php: Process::hostPhpBinary($host, (string) $args->get('php')),
 			archive: $source((string) $args->get('archive')),
 			maintenance: (bool) $args->get('maintenance'),
@@ -226,7 +226,7 @@ final class DeployCmd extends Command
 			5,
 			false,
 			null,
-			self::parseList((string) $args->get('restart'))
+			Utils::parseList((string) $args->get('restart'))
 		);
 		$steps    = $releaser->rollbackSteps($to, $host);
 
@@ -451,18 +451,5 @@ final class DeployCmd extends Command
 			->description('The deploy root: it holds releases/, current, data/ and .ozone/.')
 			->string()
 			->def(\dirname(OZ_PROJECT_DIR, 2));
-	}
-
-	/**
-	 * A comma-separated option as a list, empty entries dropped.
-	 *
-	 * @return list<string>
-	 */
-	private static function parseList(string $value): array
-	{
-		return \array_values(\array_filter(
-			\array_map('trim', \explode(',', $value)),
-			static fn (string $v): bool => '' !== $v
-		));
 	}
 }

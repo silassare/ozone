@@ -1,0 +1,5 @@
+{
+	"$schema": "../../../../../schemas/ozone.schema.json",
+	"plugin": "OZTest\\AfterCreate\\AfterCreatePlugin",
+	"afterCreate": ["after-create-fixture", "record"]
+}

@@ -1,0 +1,14 @@
+{
+	"name": "oz-test/after-create",
+	"description": "A plugin whose package declares its plugin and an after-create step, for the tests of oz plugins add.",
+	"type": "library",
+	"license": "MIT",
+	"autoload": {
+		"psr-4": {
+			"OZTest\\AfterCreate\\": "src/"
+		}
+	},
+	"extra": {
+		"ozone": true
+	}
+}

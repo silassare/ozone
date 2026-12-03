@@ -46,7 +46,8 @@
 		"oliup/oliup-cs-php": "dev-main",
 		"phpunit/phpunit": "^13.4",
 		"vimeo/psalm": "^6.0",
-		"intervention/image-driver-vips": "^4.1"
+		"intervention/image-driver-vips": "^4.1",
+		"opis/json-schema": "^2.6"
 	},
 	"suggest": {
 		"ext-pdo_mysql": "Required to use the MySQL driver.",

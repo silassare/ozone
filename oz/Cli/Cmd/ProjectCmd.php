@@ -32,6 +32,7 @@ use OZONE\Core\FS\FilesManager;
 use OZONE\Core\FS\FS;
 use OZONE\Core\FS\Templates;
 use OZONE\Core\OZone;
+use OZONE\Core\Plugins\PluginPackage;
 use OZONE\Core\Scopes\Interfaces\ScopeInterface;
 use OZONE\Core\Scopes\ScopeKind;
 use OZONE\Core\Scopes\StateLayout;
@@ -88,6 +89,12 @@ final class ProjectCmd extends Command
 			->string(2, 2)
 			->pattern($project_prefix_reg)
 			->def('SA');
+		$create->option('require')
+			->description(
+				'Comma-separated Composer packages shipping OZone plugins: installed, their plugins enabled, '
+				. 'their after-create steps run, each given what follows --.'
+			)
+			->string();
 
 		self::withJsonSupport($create);
 
@@ -752,17 +759,66 @@ final class ProjectCmd extends Command
 			'app_class'    => $class_name,
 		]);
 
+		$required = Utils::parseList((string) $args->get('require'));
+
+		if ([] !== $required) {
+			self::addPlugins($root, $required, PluginsCmd::passedOn($args));
+		}
+
 		if ($args->get('json')) {
 			$cli->writeJson([
 				'root'       => $root,
 				'name'       => $name,
 				'namespace'  => $namespace,
 				'class_name' => $class_name,
-				'next'       => ['composer update'],
+				'next'       => [] === $required ? ['composer update'] : [],
 			]);
 		}
 
-		$cli->info('You need to run:')
-			->writeLn("\tcomposer update");
+		if ([] === $required) {
+			$cli->info('You need to run:')
+				->writeLn("\tcomposer update");
+		}
+	}
+
+	/**
+	 * Installs the packages in the project just created, then adds each one's plugin with the
+	 * project's own `oz plugins add` -- its own OZone, which may be another version than the one
+	 * creating it -- a package after every listed package it requires.
+	 *
+	 * @param list<string> $packages
+	 * @param list<string> $passed   what followed `--`, handed to each after-create step
+	 */
+	private static function addPlugins(string $root, array $packages, array $passed): void
+	{
+		foreach ($packages as $package) {
+			if (1 !== \preg_match(PluginsCmd::PACKAGE_NAME_PATTERN, $package)) {
+				throw new KliInputException(\sprintf('"%s" is not a Composer package name.', $package));
+			}
+		}
+
+		$root = \rtrim($root, '/\\') . DS;
+
+		PluginsCmd::runStep(
+			new Process(['composer', 'require', ...$packages, '--no-interaction'], $root),
+			\sprintf('Installing %s with Composer', \implode(', ', $packages))
+		);
+
+		$ordered = PluginPackage::order(\array_map(
+			static fn (string $package): PluginPackage => PluginPackage::fromDir(
+				$root . 'vendor' . DS . \str_replace('/', DS, $package)
+			),
+			$packages
+		));
+
+		foreach ($ordered as $package) {
+			PluginsCmd::runStep(
+				Process::php(
+					[$root . 'vendor' . DS . 'bin' . DS . 'oz', 'plugins', 'add', $package->name, '--', ...$passed],
+					$root
+				),
+				\sprintf('Adding the plugin of "%s"', $package->name)
+			);
+		}
 	}
 }

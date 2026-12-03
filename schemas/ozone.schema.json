@@ -1,0 +1,27 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"title": "ozone.json",
+	"description": "What an OZone package declares, in the ozone.json beside its composer.json, whose \"extra\" holds \"ozone\": true.",
+	"type": "object",
+	"properties": {
+		"$schema": {
+			"description": "The schema this file is written against, for an editor.",
+			"type": "string"
+		},
+		"plugin": {
+			"description": "The plugin class the package ships, the one oz.plugins enables.",
+			"type": "string",
+			"minLength": 1
+		},
+		"afterCreate": {
+			"description": "An oz command line, one word per entry, run inside a project once the plugin is enabled in it.",
+			"type": "array",
+			"items": {
+				"type": "string",
+				"minLength": 1
+			}
+		}
+	},
+	"required": ["plugin"],
+	"additionalProperties": false
+}

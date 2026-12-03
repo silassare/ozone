@@ -13,14 +13,17 @@ declare(strict_types=1);
 
 namespace OZONE\Core\Cli\Cmd;
 
+use Kli\Exceptions\KliException;
 use Kli\Exceptions\KliInputException;
 use Kli\KliArgs;
 use Kli\Table\KliTable;
 use Override;
 use OZONE\Core\App\Settings;
 use OZONE\Core\Cli\Command;
+use OZONE\Core\Cli\Process;
 use OZONE\Core\Cli\Utils\Utils;
 use OZONE\Core\Plugins\Interfaces\PluginInterface;
+use OZONE\Core\Plugins\PluginPackage;
 use OZONE\Core\Plugins\Plugins;
 
 /**
@@ -31,6 +34,12 @@ use OZONE\Core\Plugins\Plugins;
  */
 final class PluginsCmd extends Command
 {
+	/**
+	 * A Composer package name, as Composer validates one: `vendor/name`, lowercase. Checked before
+	 * the name becomes a path under `vendor/`.
+	 */
+	public const string PACKAGE_NAME_PATTERN = '~^[a-z0-9]([_.-]?[a-z0-9]+)*/[a-z0-9](([_.]|-{1,2})?[a-z0-9]+)*$~';
+
 	/**
 	 * Lists the plugins the project lists, enabled ones in the order they boot, then the others.
 	 */
@@ -131,6 +140,50 @@ final class PluginsCmd extends Command
 		}
 	}
 
+	/**
+	 * Adds a plugin to the project: installs its package where it is not installed yet, enables the
+	 * plugin the package declares ({@see PluginPackage}) in the project's own settings, then runs the
+	 * package's after-create step, if it has one, in a new process, which is where the plugin is
+	 * loaded. What follows `--` on the command line is handed to that step.
+	 */
+	public function add(KliArgs $args): void
+	{
+		Utils::assertProjectLoaded();
+
+		$cli  = $this->getCli();
+		$name = (string) $args->get('package');
+		$dir  = OZ_PROJECT_DIR . 'vendor' . DS . \str_replace('/', DS, $name);
+
+		if (!\is_file($dir . DS . 'composer.json')) {
+			$cli->info(\sprintf('Installing %s.', $name));
+			self::runStep(
+				new Process(['composer', 'require', $name, '--no-interaction'], OZ_PROJECT_DIR),
+				\sprintf('Installing "%s" with Composer', $name)
+			);
+		}
+
+		$package = PluginPackage::fromDir($dir);
+
+		Settings::set('oz.plugins', $package->plugin, true, null, false);
+
+		$cli->success(\sprintf('Plugin %s of %s enabled.', $package->plugin, $package->name));
+
+		if ([] === $package->afterCreate) {
+			return;
+		}
+
+		$step = \implode(' ', $package->afterCreate);
+
+		$cli->info(\sprintf('Running oz %s.', $step));
+		self::runStep(
+			Process::php(
+				[\dirname(OZ_OZONE_DIR) . DS . 'bin' . DS . 'oz', ...$package->afterCreate, ...self::passedOn($args)],
+				OZ_PROJECT_DIR
+			),
+			\sprintf('The after-create step of "%s" (oz %s)', $package->name, $step)
+		);
+	}
+
 	#[Override]
 	protected function describe(): void
 	{
@@ -147,6 +200,49 @@ final class PluginsCmd extends Command
 			->string();
 		self::withJsonSupport($describe);
 		$describe->handler($this->describePlugin(...));
+
+		$add = $this->action(
+			'add',
+			'Add a plugin: install its package, enable the plugin it declares, run its after-create step.'
+		);
+		$add->option('package', 'p', [], 1)
+			->required()
+			->description('The Composer package that ships the plugin; what follows -- goes to its after-create step.')
+			->string()
+			->pattern(self::PACKAGE_NAME_PATTERN, '"%s" is not a Composer package name.');
+		$add->handler($this->add(...));
+	}
+
+	/**
+	 * Runs a step of {@see add()}, its output shown as it comes.
+	 *
+	 * @throws KliException naming the step when it fails
+	 */
+	public static function runStep(Process $process, string $step): void
+	{
+		$process->enableTtyIfSupported();
+
+		$code = $process->run(static function (string $type, string $data): void {
+			echo $data;
+		});
+
+		if (0 !== $code) {
+			throw new KliException(\sprintf(
+				'%s failed%s.',
+				$step,
+				null === $process->killedPhrase() ? \sprintf(' (exit code %d)', $code) : ', ' . $process->killedPhrase()
+			));
+		}
+	}
+
+	/**
+	 * What follows `--` on the command line, handed on as given.
+	 *
+	 * @return list<string>
+	 */
+	public static function passedOn(KliArgs $args): array
+	{
+		return \array_values(\array_map('strval', $args->getAnonymousArgs()));
 	}
 
 	/**

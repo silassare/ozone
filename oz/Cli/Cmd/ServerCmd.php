@@ -24,6 +24,7 @@ use OZONE\Core\Cli\Server\Provisioner;
 use OZONE\Core\Cli\Server\ProvisionManifest;
 use OZONE\Core\Cli\Server\ProvisionPlan;
 use OZONE\Core\Cli\Server\ProvisionStep;
+use OZONE\Core\Cli\Utils\Utils;
 
 /**
  * Class ServerCmd.
@@ -54,7 +55,7 @@ final class ServerCmd extends Command
 			(string) $args->get('db'),
 			(bool) $args->get('redis'),
 			(int) $args->get('ssh-port'),
-			self::parseList((string) $args->get('domains')),
+			Utils::parseList((string) $args->get('domains')),
 			(string) $args->get('tls-email'),
 			!$args->get('no-firewall'),
 			self::nodeMajor($args->get('node')),
@@ -287,18 +288,5 @@ final class ServerCmd extends Command
 		}
 
 		return (int) $value;
-	}
-
-	/**
-	 * A comma-separated option as a list, empty entries dropped.
-	 *
-	 * @return list<string>
-	 */
-	private static function parseList(string $value): array
-	{
-		return \array_values(\array_filter(
-			\array_map('trim', \explode(',', $value)),
-			static fn (string $v): bool => '' !== $v
-		));
 	}
 }
