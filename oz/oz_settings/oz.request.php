@@ -114,6 +114,20 @@ return [
 	'OZ_DEFAULT_ORIGIN'            => 'http://localhost',
 
 	/**
+	 * The path this scope is served at on its origin: `''` for the origin's root, `/api` for a scope
+	 * a web server serves at `https://example.com/api/` -- a scope's `public/<scope>/` under a
+	 * document root that is `public/`, or a location handing it its entry point.
+	 *
+	 * A request served there knows it already: its base path is read off `SCRIPT_NAME`. This is for
+	 * what is built with no such request: a link drawn in a message, by a worker, or by another
+	 * scope ({@see \OZONE\Core\App\Context::atScopeOrigin()}), and the server configuration
+	 * `oz deploy init` generates, which mounts each scope at its path.
+	 *
+	 * @default ''
+	 */
+	'OZ_SCOPE_PATH'                => '',
+
+	/**
 	 * The scope that answers a link to a route only the API serves (a signed QR code's image) when
 	 * it is built outside the API, by name: in a web scope's page or in a message drawn there. Null
 	 * takes the project's one scope of kind `api`, and is an error where it has several.

@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace OZONE\Core\Cli\Deploy;
 
 use InvalidArgumentException;
+use OZONE\Core\App\Context;
 use OZONE\Core\App\InstanceLayout;
 use OZONE\Core\App\Settings;
 use OZONE\Core\Cli\Process;
@@ -233,24 +234,57 @@ final readonly class DeployInitializer
 		$logs         = $app->getLogsDir()->getRoot();
 		$php_version  = \PHP_MAJOR_VERSION . '.' . \PHP_MINOR_VERSION;
 
+		// The scopes by the host they are served on: one vhost per host, each scope at its path.
+		$sites = [];
+
 		foreach ($this->scopes() as $scope_name) {
-			$scope       = $app->getScope($scope_name);
-			$server_name = self::serverName($scope_name);
-			$pool        = $slug . '-' . $scope_name;
+			$sites[self::serverName($scope_name)][] = [
+				'scope'         => $scope_name,
+				'path'          => self::scopePath($scope_name),
+				'document_root' => $app->getScope($scope_name)->getDocumentRootDir()->getRoot(),
+				'pool'          => $slug . '-' . $scope_name,
+			];
+		}
+
+		foreach ($sites as $server_name => $served) {
+			[$first] = $served;
+
+			if (1 === \count($served) && '' === $first['path']) {
+				$plan->add(new DeployFile(
+					self::nginxVhostPath($first['scope']),
+					DeployTemplates::render('nginx.vhost.conf', [
+						'scope'         => $first['scope'],
+						'project'       => $project_name,
+						'server_name'   => $server_name,
+						'document_root' => $first['document_root'],
+						'pool_name'     => $first['pool'],
+						'max_body_size' => $this->max_body,
+					]),
+					false,
+					\sprintf('nginx vhost for the "%s" scope', $first['scope'])
+				));
+
+				continue;
+			}
 
 			$plan->add(new DeployFile(
-				self::nginxVhostPath($scope_name),
-				DeployTemplates::render('nginx.vhost.conf', [
-					'scope'         => $scope_name,
+				self::nginxVhostPath($first['scope']),
+				DeployTemplates::render('nginx.vhost.shared.conf', [
 					'project'       => $project_name,
 					'server_name'   => $server_name,
-					'document_root' => $scope->getDocumentRootDir()->getRoot(),
-					'pool_name'     => $pool,
 					'max_body_size' => $this->max_body,
+					'locations'     => self::sharedLocations($served),
 				]),
 				false,
-				\sprintf('nginx vhost for the "%s" scope', $scope_name)
+				\sprintf(
+					'nginx vhost for the scopes %s, each at its path',
+					\implode(', ', \array_map(static fn (array $one): string => '"' . $one['scope'] . '"', $served))
+				)
 			));
+		}
+
+		foreach ($this->scopes() as $scope_name) {
+			$pool = $slug . '-' . $scope_name;
 
 			$plan->add(new DeployFile(
 				'deploy' . DS . 'php-fpm' . DS . $pool . '.conf',
@@ -441,6 +475,102 @@ final readonly class DeployInitializer
 	public static function nginxVhostPath(string $scope_name): string
 	{
 		return 'deploy' . DS . 'nginx' . DS . self::serverName($scope_name) . '.conf';
+	}
+
+	/**
+	 * The path a scope is served at on its host (`oz.request.OZ_SCOPE_PATH`, {@see Context::scopePath()}):
+	 * empty for its root, `/api` for a scope a web server mounts at `https://example.com/api/`.
+	 */
+	public static function scopePath(string $scope_name): string
+	{
+		return OZone::inScope(app()->getScope($scope_name), static fn (): string => Context::scopePath(), true);
+	}
+
+	/**
+	 * The locations of a host serving several scopes, or one below its root: each scope below the
+	 * root as a prefix that hands every request to its own entry point, `SCRIPT_NAME` set to its
+	 * path, and the scope at the root, if one is, as a scope alone on its host is served.
+	 *
+	 * @param list<array{scope: string, path: string, document_root: string, pool: string}> $served
+	 */
+	private static function sharedLocations(array $served): string
+	{
+		\usort($served, static fn (array $a, array $b): int => \strcmp($b['path'], $a['path']));
+
+		$text = '';
+
+		foreach ($served as $one) {
+			$root = \rtrim($one['document_root'], '/');
+			$sock = 'unix:/run/php/' . $one['pool'] . '.sock';
+
+			if ('' === $one['path']) {
+				$text .= <<<NGINX
+						# The "{$one['scope']}" scope, at the root.
+						root {$root};
+						index index.php;
+
+						# /robots.txt is OZone's route, even where a file of that name was left in the document root.
+						location = /robots.txt {
+							rewrite ^ /index.php last;
+						}
+
+						location /static/ {
+							disable_symlinks off;
+							add_header Cache-Control "public, max-age=2592000";
+							try_files \$uri =404;
+						}
+
+						location / {
+							try_files \$uri \$uri/ /index.php?\$query_string;
+						}
+
+						location ~ \\.php\$ {
+							include fastcgi_params;
+							fastcgi_param SCRIPT_FILENAME \$realpath_root\$fastcgi_script_name;
+							fastcgi_param DOCUMENT_ROOT \$realpath_root;
+							fastcgi_pass {$sock};
+							fastcgi_index index.php;
+							fastcgi_hide_header X-Powered-By;
+						}
+
+
+					NGINX;
+
+				continue;
+			}
+
+			$path = $one['path'];
+
+			$text .= <<<NGINX
+					# The "{$one['scope']}" scope, at {$path}/.
+					location = {$path} {
+						return 301 {$path}/;
+					}
+
+					location ^~ {$path}/static/ {
+						alias {$root}/static/;
+						disable_symlinks off;
+						add_header Cache-Control "public, max-age=2592000";
+					}
+
+					location ^~ {$path}/ {
+						location ~ /\\. {
+							deny all;
+						}
+
+						include fastcgi_params;
+						fastcgi_param SCRIPT_FILENAME {$root}/index.php;
+						fastcgi_param SCRIPT_NAME {$path}/index.php;
+						fastcgi_param DOCUMENT_ROOT {$root};
+						fastcgi_pass {$sock};
+						fastcgi_hide_header X-Powered-By;
+					}
+
+
+				NGINX;
+		}
+
+		return $text;
 	}
 
 	/**

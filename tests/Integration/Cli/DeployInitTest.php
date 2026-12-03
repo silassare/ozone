@@ -103,6 +103,64 @@ final class DeployInitTest extends TestCase
 	}
 
 	/**
+	 * Scopes on one host share its vhost, each at its path: the one at the root as a scope alone
+	 * is served, the one below it handed its own entry point with `SCRIPT_NAME` at its path, which
+	 * is how OZone tells the path it is served at from the path a route reads.
+	 */
+	public function testScopesOnOneHostShareItsVhostEachAtItsPath(): void
+	{
+		$host  = 'shared.example.com';
+		$added = ['shared-site' => '', 'shared-api' => '/api'];
+
+		foreach ($added as $name => $path) {
+			self::$proj->oz(
+				'scopes',
+				'add',
+				'--name=' . $name,
+				'--origin=http://' . $host,
+				'--path=' . $path,
+				'--api=true'
+			)->mustRun();
+		}
+
+		self::assertMatchesRegularExpression(
+			"~'OZ_SCOPE_PATH'\\s*=> '/api'~",
+			(string) \file_get_contents(self::path('scopes/shared-api/settings/oz.request.php'))
+		);
+
+		try {
+			$proc = self::$proj->oz('deploy', 'init', '--target=bare', '--force', '--user=deploy', '--web-user=nginx');
+			$proc->run();
+
+			self::assertSame(0, $proc->getExitCode(), $proc->getOutput() . $proc->getErrorOutput());
+
+			$vhost = (string) \file_get_contents(self::path('deploy/nginx/' . $host . '.conf'));
+
+			self::assertSame(1, \substr_count($vhost, 'server_name ' . $host . ';'));
+			self::assertStringContainsString('root ' . self::path('public/shared-site') . ';', $vhost);
+			self::assertStringContainsString("location = /robots.txt {\n\t\trewrite ^ /index.php last;\n\t}", $vhost);
+			self::assertStringContainsString('location ^~ /api/ {', $vhost);
+			self::assertStringContainsString(
+				'fastcgi_param SCRIPT_FILENAME ' . self::path('public/shared-api') . '/index.php;',
+				$vhost
+			);
+			self::assertStringContainsString('fastcgi_param SCRIPT_NAME /api/index.php;', $vhost);
+			self::assertStringContainsString('alias ' . self::path('public/shared-api') . '/static/;', $vhost);
+			self::assertStringContainsString('fastcgi_pass unix:/run/php/', $vhost);
+			self::assertDoesNotMatchRegularExpression('~__[A-Z][A-Z0-9_]*__~', $vhost);
+
+			foreach (\array_keys($added) as $name) {
+				self::assertFileExists(self::path('deploy/php-fpm/deploy-init-test-' . $name . '.conf'));
+			}
+		} finally {
+			// As the other tests of this class expect the project.
+			foreach (\array_keys($added) as $name) {
+				new Process(['rm', '-rf', self::path('scopes/' . $name), self::path('public/' . $name)])->mustRun();
+			}
+		}
+	}
+
+	/**
 	 * A scope with logs of its own cannot be served by a process serving another scope, which wired
 	 * its logs once; a deploy only reads its server name, which wires nothing, and generates its
 	 * vhost like any other's.

@@ -1126,6 +1126,12 @@ OZone's own verification and two-factor messages included, on the channels of `o
   resolved at send and carried in the job: `render()` runs inside `OZone::inScope()`, and templates
   build links with `Context::atScopeOrigin()`, never the request's context -- a worker's request is
   a mock of `http://localhost`, an API request is not where the site's reader goes.
+- **A scope may be served at a path of its origin** (`example.com/api`): a request served there
+  reads its base path off `SCRIPT_NAME`; what is built with no such request (`atScopeOrigin()`,
+  `oz deploy init`) reads `oz.request.OZ_SCOPE_PATH` (`Context::scopePath()`), set by
+  `oz scopes add --path`. `oz deploy init` writes one vhost per host: a scope alone at its host's
+  root as before, scopes sharing a host each mounted at its path, handed its own entry point with
+  `SCRIPT_NAME` at that path.
 
 ---
 

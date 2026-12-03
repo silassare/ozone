@@ -64,6 +64,12 @@ final class Context
 
 	public const int CONTEXT_TYPE_WEB = 2;
 
+	/**
+	 * A path a scope may be served at ({@see self::scopePath()}): plain segments, each led by a slash,
+	 * or nothing for the origin's root.
+	 */
+	public const string SCOPE_PATH_PATTERN = '#^(?:/[A-Za-z0-9._~-]+)*$#';
+
 	private bool $handle_called = false;
 
 	private bool $is_sub_request;
@@ -246,9 +252,15 @@ final class Context
 	 */
 	public static function atScopeOrigin(): self
 	{
+		$path   = self::scopePath();
 		$origin = Uri::createFromString((string) Settings::get('oz.request', 'OZ_DEFAULT_ORIGIN'))
-			->withPath('/');
-		$env    = HTTPEnvironment::fromParts('GET', (string) $origin, [], ['REMOTE_ADDR' => '127.0.0.1']);
+			->withPath($path . '/');
+		// The scope's entry point at its path, as a web server mounting it there reports it: what a
+		// request's base path is read off ({@see Uri::createFromEnvironment()}).
+		$env    = HTTPEnvironment::fromParts('GET', (string) $origin, [], [
+			'REMOTE_ADDR' => '127.0.0.1',
+			'SCRIPT_NAME' => $path . '/index.php',
+		]);
 
 		return new self(
 			$env,
@@ -256,6 +268,30 @@ final class Context
 			self::root(),
 			ScopeKind::API === ScopeKind::of(scope())
 		);
+	}
+
+	/**
+	 * The path the scope in use is served at on its origin (`oz.request.OZ_SCOPE_PATH`), as `''` for
+	 * the root or `/segment/...` with no trailing slash.
+	 *
+	 * @throws RuntimeException when the setting is not a path of plain segments
+	 */
+	public static function scopePath(): string
+	{
+		$path = \trim((string) Settings::get('oz.request', 'OZ_SCOPE_PATH', ''), '/');
+
+		if ('' === $path) {
+			return '';
+		}
+
+		if (!\preg_match(self::SCOPE_PATH_PATTERN, '/' . $path)) {
+			throw new RuntimeException(\sprintf(
+				'oz.request.OZ_SCOPE_PATH is "%s", not a path of plain segments such as "/api".',
+				$path
+			));
+		}
+
+		return '/' . $path;
 	}
 
 	/**

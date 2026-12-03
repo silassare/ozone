@@ -16,6 +16,7 @@ namespace OZONE\Core\Cli\Cmd;
 use Kli\Kli;
 use Kli\KliArgs;
 use Override;
+use OZONE\Core\App\Context;
 use OZONE\Core\App\Settings;
 use OZONE\Core\Cli\Command;
 use OZONE\Core\Cli\Utils\Utils;
@@ -33,7 +34,8 @@ final class ScopesCmd extends Command
 	/**
 	 * Adds new scope.
 	 *
-	 * @param array $options keys: api (bool), name, origin, project_name, namespace, app_class
+	 * @param array $options keys: api (bool), name, origin, path (optional, '' for the origin's root),
+	 *                       project_name, namespace, app_class
 	 */
 	public static function addScope(
 		Kli $cli,
@@ -86,8 +88,10 @@ final class ScopesCmd extends Command
 			}
 		}
 
+		$path            = (string) ($options['path'] ?? '');
 		$settings_inject = Settings::genExportInfo('oz.request', [
 			'OZ_DEFAULT_ORIGIN' => $origin,
+			...('' === $path ? [] : ['OZ_SCOPE_PATH' => $path]),
 		]);
 
 		$inject = [
@@ -206,6 +210,11 @@ final class ScopesCmd extends Command
 			->string()
 			->pattern($origin_reg, '"%s" is not a valid origin.')
 			->def('http://localhost');
+		$add->option('path', 'p')
+			->description('The path the scope is served at on its origin, such as /api; its root by default.')
+			->string()
+			->pattern(Context::SCOPE_PATH_PATTERN, '"%s" is not a path of plain segments such as /api.')
+			->def('');
 		$add->option('api', 'a')
 			->required()
 			->prompt(true, 'Use api context?')
@@ -237,6 +246,7 @@ final class ScopesCmd extends Command
 		Utils::assertProjectLoaded();
 
 		$origin          = $args->get('origin');
+		$path            = (string) $args->get('path');
 		$scope_name      = $args->get('name');
 		$use_api_context = $args->get('api');
 
@@ -253,6 +263,7 @@ final class ScopesCmd extends Command
 				'api'          => $use_api_context,
 				'name'         => $scope_name,
 				'origin'       => $origin,
+				'path'         => $path,
 				'project_name' => $project_name,
 				'namespace'    => $namespace,
 				'app_class'    => $class_name,
@@ -266,6 +277,7 @@ final class ScopesCmd extends Command
 			$this->getCli()->writeJson([
 				'scope'   => $scope_name,
 				'origin'  => $origin,
+				'path'    => $path,
 				'api'     => (bool) $use_api_context,
 				'private' => $project->resolve('scopes' . DS . $scope_name),
 				'public'  => $project->resolve('public' . DS . $scope_name),
