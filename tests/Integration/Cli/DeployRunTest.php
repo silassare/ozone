@@ -437,6 +437,9 @@ final class DeployRunTest extends TestCase
 
 	public function testAFailureWhileHeldLeavesMaintenanceOnAndSaysSo(): void
 	{
+		// A live release the failed one is rolled back to, whatever ran before this test.
+		self::deploy(['--release=m2-live'])->mustRun();
+
 		$live = (string) ReleaseLayout::currentRelease(self::$root);
 
 		// No such unit: the restart fails after the swap, while the maintenance holds.
