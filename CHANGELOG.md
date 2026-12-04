@@ -1041,6 +1041,9 @@
 
 ### Fixed
 
+- **Two edits of another scope's settings group in a row keep both**: `Settings::set()` on a scope
+  other than the one in use started from the group as that scope had first read it, so a second
+  edit dropped the first (`OZ_SCOPE_PATH`, then `OZ_DEFAULT_ORIGIN` of the API scope, lost the path).
 - **A refused deploy says why**: a failed deploy step's error ends with the last 30 lines of what
   its command printed, so a release the doctor refuses names the check it failed on.
 - **`$qr_code_uri` threw in a web scope's template**: the signed QR route is registered on the API

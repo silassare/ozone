@@ -799,6 +799,11 @@ final class Settings
 			@\touch($root, \max(\time(), false === $root_mtime ? 0 : $root_mtime + 1));
 		}
 
+		// What the file holds now is what was just written: recorded here, since the reload below
+		// reads the scope in use, and a file of another scope would keep what it held before, the
+		// next edit of it starting from that and losing this one.
+		self::$as_loaded[$abs_path] = $current->toArray();
+
 		// updates settings
 		self::loadAll($group, true);
 

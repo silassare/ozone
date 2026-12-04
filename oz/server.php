@@ -37,6 +37,7 @@ $cli_server_router = (new class {
 	 */
 	public function run(): bool
 	{
+		// ProjectCmd::SERVER_ROUTES_ENV: no autoloader runs yet to read it from there.
 		$table = \getenv('OZ_SERVER_ROUTES');
 
 		if (\is_string($table) && '' !== $table) {
@@ -120,16 +121,19 @@ $cli_server_router = (new class {
 			));
 		}
 
-		$root  = $route['root'];
-		$below = (string) \substr($path, \strlen($route['path']));
-		$file  = \realpath($root . \rawurldecode($below));
+		$root    = $route['root'];
+		$below   = (string) \substr($path, \strlen($route['path']));
+		$decoded = \rawurldecode($below);
+		$file    = $root . $decoded;
 
-		// A file of the scope's public directory, never one outside it, nor the entry itself, nor
-		// /robots.txt, which is OZone's route.
+		// A file of the scope's public directory, never one above it, nor the entry itself, nor
+		// /robots.txt, which is OZone's route. Above is told by the path, as a web server normalising
+		// it does, and not by where the file resolves: the public files are links into the state
+		// directory (`oz project link`), and are the scope's all the same.
 		if (
-			false !== $file
+			!\in_array('..', \explode('/', \str_replace('\\', '/', $decoded)), true)
+			&& !\str_contains($decoded, "\0")
 			&& \is_file($file)
-			&& \str_starts_with($file, \rtrim((string) \realpath($root), \DIRECTORY_SEPARATOR) . \DIRECTORY_SEPARATOR)
 			&& !self::blacklisted($file)
 			&& '/robots.txt' !== $below
 			&& 'php' !== \strtolower(\pathinfo($file, \PATHINFO_EXTENSION))

@@ -47,6 +47,12 @@ use Throwable;
  */
 final class ProjectCmd extends Command
 {
+	/**
+	 * The environment variable naming the routing table `oz project serve` hands the built-in
+	 * server's router (`oz/server.php`, which runs before any autoloader and spells it itself).
+	 */
+	public const string SERVER_ROUTES_ENV = 'OZ_SERVER_ROUTES';
+
 	private const string NAMESPACE_PLACEHOLDER = '_Default_';
 
 	#[Override]
@@ -403,7 +409,7 @@ final class ProjectCmd extends Command
 		$sc->getCacheDir()->wf('./server.json', \json_encode($server_info, \JSON_THROW_ON_ERROR | \JSON_PRETTY_PRINT));
 
 		$process = Process::php($cmd, null, [
-			'OZ_SERVER_ROUTES' => $sc->getCacheDir()->resolve('server.routes.json'),
+			self::SERVER_ROUTES_ENV => $sc->getCacheDir()->resolve('server.routes.json'),
 		]);
 
 		$process->enableTtyIfSupported();
