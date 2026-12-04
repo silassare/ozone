@@ -14,6 +14,7 @@ declare(strict_types=1);
 use Gobl\DBAL\Interfaces\RDBMSInterface;
 use OZONE\Core\App\Context;
 use OZONE\Core\App\Db;
+use OZONE\Core\App\EnvSetting;
 use OZONE\Core\App\Interfaces\AppInterface;
 use OZONE\Core\Auth\AuthUsers;
 use OZONE\Core\Auth\Interfaces\AuthenticationMethodInterface;
@@ -101,6 +102,15 @@ if (!\function_exists('oz_logger')) {
 	function env(string $key, mixed $default = null): bool|float|int|string|null
 	{
 		return OZone::env()->get($key, $default);
+	}
+
+	/**
+	 * A setting read from an environment variable, which a settings file keeps as written: read
+	 * when its group is read, written back as this call when the group is ({@see EnvSetting}).
+	 */
+	function env_setting(string $name, null|bool|float|int|string $default = null): EnvSetting
+	{
+		return new EnvSetting($name, $default);
 	}
 
 	/**

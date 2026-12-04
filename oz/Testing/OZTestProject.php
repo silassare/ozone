@@ -16,6 +16,7 @@ namespace OZONE\Core\Testing;
 use Composer\InstalledVersions;
 use JsonException;
 use OZONE\Core\Cli\Process;
+use OZONE\Core\Scopes\Interfaces\ScopeInterface;
 use OZONE\Core\Utils\Env;
 use PDO;
 use RuntimeException;
@@ -567,15 +568,32 @@ final class OZTestProject
 	 * @param string $host    the host to bind to (default '127.0.0.1')
 	 * @param int    $workers how many requests it answers at once (`PHP_CLI_SERVER_WORKERS`): one by
 	 *                        default, more to test what concurrent requests do
+	 * @param bool   $all     one server for every scope (`--all`), each at its origin's host and its
+	 *                        path; `$scope` is then not read
 	 *
 	 * @return array{0: Process, 1: string, 2: int} [$server_process, $host, $port]
 	 *
 	 * @throws RuntimeException when the server does not start within the timeout
 	 */
-	public function startServer(string $scope = 'api', string $host = '127.0.0.1', int $workers = 1): array
-	{
+	public function startServer(
+		string $scope = 'api',
+		string $host = '127.0.0.1',
+		int $workers = 1,
+		bool $all = false,
+	): array {
 		$port   = self::freePort($host);
-		$server = $this->oz('project', 'serve', "--scope={$scope}", "--host={$host}", "--port={$port}");
+		$server = $this->oz(
+			'project',
+			'serve',
+			$all ? '--all' : "--scope={$scope}",
+			"--host={$host}",
+			"--port={$port}",
+		);
+
+		// One server for every scope writes where the project's root scope keeps its cache.
+		if ($all) {
+			$scope = ScopeInterface::ROOT_SCOPE;
+		}
 
 		if ($workers > 1) {
 			// Passed explicitly: a child process only inherits what is in $_SERVER or $_ENV.

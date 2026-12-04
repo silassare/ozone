@@ -501,7 +501,11 @@ final class Settings
 			return self::$values[$group];
 		}
 
-		return self::$values[$group] = self::requireGroupStore($group, $reload)->toArray();
+		// Read from the environment now, where a value is one: the store keeps it as written, so a
+		// group written back holds the call and not the value it read.
+		$resolved = EnvSetting::resolve(self::requireGroupStore($group, $reload)->toArray());
+
+		return self::$values[$group] = \is_array($resolved) ? $resolved : [];
 	}
 
 	/**
@@ -524,7 +528,7 @@ final class Settings
 		$s = self::requireGroupStore($group, $reload);
 
 		if ($s->has($key)) {
-			return $s->get($key);
+			return EnvSetting::resolve($s->get($key));
 		}
 
 		return $def;
@@ -1260,7 +1264,7 @@ final class Settings
 			return \array_all($value, self::isExportable(...));
 		}
 
-		return !\is_object($value) || $value instanceof UnitEnum;
+		return !\is_object($value) || $value instanceof UnitEnum || $value instanceof EnvSetting;
 	}
 
 	/**
@@ -1360,6 +1364,10 @@ final class Settings
 
 		if (null === $data) {
 			return 'null';
+		}
+
+		if ($data instanceof EnvSetting) {
+			return $data->export();
 		}
 
 		return \var_export($data, true);

@@ -390,6 +390,11 @@ return [
   for runtime overrides that must not touch version-controlled files; `$stateful = false` writes the
   **source** directory (`app/settings/`, `scopes/{name}/settings/`), for dev-time scaffolding
   (`oz services generate`, `oz settings set --source`).
+- **A value read from the environment is `env_setting('NAME', default)`** (`App\EnvSetting`), never
+  `env()` in a settings file: the group keeps the call, resolves it when read (`load()`, `get()`)
+  and writes it back as the same call when another key is set, where an `env()` call was frozen into
+  the literal it read. In a project the environment is its `.env` (`Env` reads the process's
+  variables only where there is no project).
 - In production outside the console, each **source** directory is read from a compiled bundle
   (`.ozone/build/{release}/settings/`) named after the directory, OZone's version, the `.env`
   signature and the directory's mtime; stateful ones (`Settings::addSource($dir, true)`) are always
@@ -1132,6 +1137,11 @@ OZone's own verification and two-factor messages included, on the channels of `o
   `oz scopes add --path`. `oz deploy init` writes one vhost per host: a scope alone at its host's
   root as before, scopes sharing a host each mounted at its path, handed its own entry point with
   `SCRIPT_NAME` at that path.
+  `oz project serve` does the same for PHP's built-in server: it writes a routing table
+  (`server.routes.json` in the cache dir, named by `OZ_SERVER_ROUTES`) that `oz/server.php` reads,
+  so the scope at a path gets `SCRIPT_NAME` at that path, and a scope's files come from its own
+  public directory. `--all` serves every scope in one server, chosen by its origin's host and its
+  path.
 
 ---
 

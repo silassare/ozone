@@ -456,6 +456,16 @@
 
 ### Added
 
+- **One built-in server for every scope**: `oz project serve --all` answers each scope at its
+  origin's host and its path (`OZ_SCOPE_PATH`), as a web server mounting each one there does:
+  `SCRIPT_NAME` at the scope's path, its files from its own public directory. `--scope` goes through
+  the same routing, so a scope served at a path reads its base path right under PHP's server too
+  (it used to see the whole path, `SCRIPT_NAME` being `/index.php`). `OZTestProject::startServer()`
+  takes `all: true`.
+- **A setting read from the environment, kept as written**: `env_setting('APP_ORIGIN', 'http://localhost')`
+  in a settings file (`App\EnvSetting`) is resolved when its group is read and written back as the
+  same call when another key of the group is set; an `env()` call there used to be frozen into the
+  value it read by the next `Settings::set()`. Compiled settings bundles keep it too.
 - **A scope served at a path of its origin** (`example.com/api`), as a web server already could
   serve one, now known where no request says it: `oz.request.OZ_SCOPE_PATH` (`''` the root,
   `/api`), `Context::scopePath()`, `oz scopes add --path=/api`. A link built at a scope's origin

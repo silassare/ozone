@@ -20,6 +20,7 @@ use Kli\KliArgs;
 use OLIUP\CG\PHPClass;
 use OLIUP\CG\PHPNamespace;
 use Override;
+use OZONE\Core\App\Context;
 use OZONE\Core\App\Keys;
 use OZONE\Core\App\Settings;
 use OZONE\Core\Cli\Build\ProjectBuilder;
@@ -28,6 +29,7 @@ use OZONE\Core\Cli\Command;
 use OZONE\Core\Cli\Process;
 use OZONE\Core\Cli\Utils\Requirements;
 use OZONE\Core\Cli\Utils\Utils;
+use OZONE\Core\Exceptions\RuntimeException;
 use OZONE\Core\FS\FilesManager;
 use OZONE\Core\FS\FS;
 use OZONE\Core\FS\Templates;
@@ -143,6 +145,10 @@ final class ProjectCmd extends Command
 			->prompt(true, 'The scope to use')
 			->string(1, 255)
 			->def('api');
+		$serve->option('all', 'a')
+			->description('Serve every scope in one server, each at its origin\'s host and its path.')
+			->bool()
+			->def(false);
 		$serve->handler($this->serve(...));
 
 		// action: project build
@@ -334,6 +340,7 @@ final class ProjectCmd extends Command
 		$port          = $args->get('port');
 		$scope_name    = $args->get('scope');
 		$doc_root      = $args->get('doc-root');
+		$all           = (bool) $args->get('all');
 		$cli           = $this->getCli();
 
 		if (null === $port) {
@@ -345,9 +352,27 @@ final class ProjectCmd extends Command
 			], $host);
 		}
 
-		$sc = scope($scope_name);
+		$sc = $all ? app() : scope($scope_name);
 		if (empty($doc_root)) {
 			$doc_root = $sc->getDocumentRootDir()->getRoot();
+		}
+
+		$names  = $all ? self::scopeNames(app()->getProjectDir()) : [$scope_name];
+		$routes = self::serverRoutes($names, $all, $all ? null : $doc_root);
+
+		$sc->getCacheDir()->wf('./server.routes.json', \json_encode([
+			'routes' => $routes,
+			'mimes'  => Settings::load('oz.map.ext.to.mime'),
+		], \JSON_THROW_ON_ERROR | \JSON_PRETTY_PRINT | \JSON_UNESCAPED_SLASHES));
+
+		foreach ($routes as $route) {
+			$cli->info(\sprintf(
+				'Scope "%s": %s%s/ from %s',
+				$route['scope'],
+				$route['host'] ?? '',
+				$route['path'],
+				$route['root'],
+			));
 		}
 
 		$cli->info("Serving project on {$host}:{$port} ...");
@@ -377,7 +402,9 @@ final class ProjectCmd extends Command
 		];
 		$sc->getCacheDir()->wf('./server.json', \json_encode($server_info, \JSON_THROW_ON_ERROR | \JSON_PRETTY_PRINT));
 
-		$process = Process::php($cmd);
+		$process = Process::php($cmd, null, [
+			'OZ_SERVER_ROUTES' => $sc->getCacheDir()->resolve('server.routes.json'),
+		]);
 
 		$process->enableTtyIfSupported();
 
@@ -535,6 +562,60 @@ final class ProjectCmd extends Command
 			ScopeKind::API === $kind ? 'API' : 'web',
 			ScopeKind::recordPath($project_dir, $name)
 		));
+	}
+
+	/**
+	 * What the built-in server's router (`oz/server.php`) routes by: each scope at its path
+	 * (`OZ_SCOPE_PATH`), and with `$by_host` at its origin's host, so one server answers them all.
+	 *
+	 * @param list<string> $names
+	 * @param null|string  $root  the document root of a single scope, given on the command line
+	 *
+	 * @return list<array{scope: string, host: null|string, path: string, root: string}>
+	 *
+	 * @throws RuntimeException when two scopes would answer at the same host and path
+	 */
+	private static function serverRoutes(array $names, bool $by_host, ?string $root): array
+	{
+		$routes = [];
+		$seen   = [];
+
+		foreach ($names as $name) {
+			$scope = scope($name);
+
+			/** @var array{0: string, 1: string} $read */
+			$read = OZone::inScope(
+				$scope,
+				static fn (): array => [
+					(string) Settings::get('oz.request', 'OZ_DEFAULT_ORIGIN'),
+					Context::scopePath(),
+				],
+				true,
+			);
+
+			[$origin, $path] = $read;
+			$host            = $by_host ? \strtolower((string) \parse_url($origin, \PHP_URL_HOST)) : null;
+			$key             = ($host ?? '*') . $path;
+
+			if (isset($seen[$key])) {
+				throw new RuntimeException(\sprintf(
+					'The scopes "%s" and "%s" are both at %s/: one server cannot tell them apart.',
+					$seen[$key],
+					$name,
+					$key,
+				));
+			}
+
+			$seen[$key] = $name;
+			$routes[]   = [
+				'scope' => $name,
+				'host'  => $host,
+				'path'  => $path,
+				'root'  => \rtrim($root ?? $scope->getDocumentRootDir()->getRoot(), '/\\'),
+			];
+		}
+
+		return $routes;
 	}
 
 	/**
