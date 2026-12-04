@@ -101,7 +101,10 @@ final class Settings
 	private static array $settings_groups = [];
 
 	/**
-	 * List of not editable settings at runtime.
+	 * The groups a running application never edits: what they name is run (`oz.programs`) or is the
+	 * project itself (`oz.config`). Refused for the stateful directory, which is what an
+	 * application writes; the source directory (`$stateful = false`) is a developer's scaffolding
+	 * from the console, committed files a reviewer reads, and stays open.
 	 *
 	 * @var array<string, null>
 	 */
@@ -741,6 +744,31 @@ final class Settings
 	}
 
 	/**
+	 * Reads a group's file as written, recorded as what it holds.
+	 *
+	 * @return array<array-key, mixed>
+	 *
+	 * @throws RuntimeException when the file returns something else than an array
+	 */
+	private static function readGroupFile(string $group, string $abs_path): array
+	{
+		$result = require $abs_path;
+
+		if (!\is_array($result)) {
+			throw new RuntimeException(\sprintf(
+				'Settings "%s" returned from "%s" should be of type "array" not "%s"',
+				$group,
+				$abs_path,
+				\get_debug_type($result)
+			));
+		}
+
+		self::$as_loaded[$abs_path] = $result;
+
+		return $result;
+	}
+
+	/**
 	 * Modifies settings group data with a modifier callback function.
 	 *
 	 * @param string                       $group    the setting group name
@@ -756,7 +784,7 @@ final class Settings
 	): void {
 		self::requireGroupStore($group, true);
 
-		if (\array_key_exists($group, self::$settings_blacklist)) {
+		if ($stateful && \array_key_exists($group, self::$settings_blacklist)) {
 			throw new RuntimeException(
 				\sprintf(
 					'Runtime settings edit is disabled for "%s". Try manually.',
@@ -770,7 +798,11 @@ final class Settings
 		// from an empty group and write back only the edited key.
 		$abs_path      = self::groupFile($source_dir_fm->getRoot(), $group);
 
-		$current = new SettingsGroup(self::$as_loaded[$abs_path] ?? []);
+		// A file this process never read -- written since by another one, such as the command that
+		// created the scope -- is read now: starting from nothing would write back the edited key alone.
+		$current = new SettingsGroup(
+			self::$as_loaded[$abs_path] ?? (\is_file($abs_path) ? self::readGroupFile($group, $abs_path) : [])
+		);
 
 		$modifier($current);
 
@@ -882,20 +914,7 @@ final class Settings
 				$abs_path = self::groupFile($source, $group);
 
 				if (\is_file($abs_path)) {
-					$result = require $abs_path;
-
-					if (!\is_array($result)) {
-						throw new RuntimeException(\sprintf(
-							'Settings "%s" returned from "%s" should be of type "array" not "%s"',
-							$group,
-							$abs_path,
-							\get_debug_type($result)
-						));
-					}
-
-					self::$as_loaded[$abs_path] = $result;
-
-					self::mergeGroup($group, $result, $abs_path);
+					self::mergeGroup($group, self::readGroupFile($group, $abs_path), $abs_path);
 				}
 			}
 		} finally {

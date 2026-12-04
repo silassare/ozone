@@ -1043,7 +1043,13 @@
 
 - **Two edits of another scope's settings group in a row keep both**: `Settings::set()` on a scope
   other than the one in use started from the group as that scope had first read it, so a second
-  edit dropped the first (`OZ_SCOPE_PATH`, then `OZ_DEFAULT_ORIGIN` of the API scope, lost the path).
+  edit dropped the first (`OZ_SCOPE_PATH`, then `OZ_DEFAULT_ORIGIN` of the API scope, lost the path);
+  and an edit of a file this process never read -- one another process wrote, such as a scope
+  `oz scopes add` just created -- started from nothing, keeping only the edited key.
+- **`oz.programs` and `oz.config` are closed to runtime edits only**: `Settings::set()` refuses them
+  in the stateful directory, which is what an application writes, and writes them in the source
+  directory (`$stateful = false`), a developer's scaffolding from the console, such as a plugin's
+  setup declaring the programs it adds.
 - **A refused deploy says why**: a failed deploy step's error ends with the last 30 lines of what
   its command printed, so a release the doctor refuses names the check it failed on.
 - **`$qr_code_uri` threw in a web scope's template**: the signed QR route is registered on the API

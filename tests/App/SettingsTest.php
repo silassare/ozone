@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace OZONE\Tests\App;
 
 use OZONE\Core\App\Settings;
+use OZONE\Core\Exceptions\RuntimeException;
 use OZONE\Core\OZone;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
@@ -61,6 +62,62 @@ final class SettingsTest extends TestCase
 			@\unlink($file);
 			@\rmdir($dir);
 			@\rmdir($home);
+		}
+	}
+
+	/**
+	 * A group file this process never read -- written by another, as `oz scopes add` writes a new
+	 * scope's -- is edited from what it holds, and not from nothing.
+	 */
+	public function testAnEditOfAFileThisProcessNeverReadKeepsWhatItHolds(): void
+	{
+		$home = app()->getProjectDir()->getRoot() . 'scopes' . \DIRECTORY_SEPARATOR . 'oztest-unread';
+		$dir  = $home . \DIRECTORY_SEPARATOR . 'settings';
+		$file = $dir . \DIRECTORY_SEPARATOR . 'oz.request.php';
+
+		\mkdir($dir, 0o775, true);
+
+		try {
+			$scope = scope('oztest-unread');
+
+			\file_put_contents($file, "<?php return ['OZ_DEFAULT_ORIGIN' => 'http://localhost', 'OZ_SCOPE_PATH' => '/shop'];");
+
+			Settings::set('oz.request', 'OZ_DEFAULT_ORIGIN', 'http://web.localhost', $scope, false);
+
+			self::assertSame(
+				['OZ_DEFAULT_ORIGIN' => 'http://web.localhost', 'OZ_SCOPE_PATH' => '/shop'],
+				require $file,
+			);
+		} finally {
+			@\unlink($file);
+			@\rmdir($dir);
+			@\rmdir($home);
+		}
+	}
+
+	/**
+	 * A group naming what runs is never edited by the application (its stateful directory), and is
+	 * by a developer scaffolding the project's source from the console.
+	 */
+	public function testAGroupClosedToRuntimeEditsIsOpenToTheSource(): void
+	{
+		$file = app()->getSettingsDir()->getRoot() . \DIRECTORY_SEPARATOR . 'oz.programs.php';
+		$kept = \is_file($file) ? (string) \file_get_contents($file) : null;
+
+		try {
+			Settings::set('oz.programs', 'OZ_PROGRAMS_TIMEOUT', 90, null, false);
+
+			self::assertSame(90, (require $file)['OZ_PROGRAMS_TIMEOUT'] ?? null);
+
+			$this->expectException(RuntimeException::class);
+			$this->expectExceptionMessage('Runtime settings edit is disabled for "oz.programs"');
+
+			Settings::set('oz.programs', 'OZ_PROGRAMS_TIMEOUT', 120);
+		} finally {
+			// Undone through the settings too, so what this process holds is the group as it was.
+			Settings::unset('oz.programs', 'OZ_PROGRAMS_TIMEOUT', null, false);
+			null === $kept ? @\unlink($file) : \file_put_contents($file, $kept);
+			Settings::load('oz.programs', true);
 		}
 	}
 
