@@ -75,6 +75,9 @@ final readonly class Releaser
 	/** The step checking the release on its server before it goes live. */
 	public const string STEP_DOCTOR = 'doctor';
 
+	/** How many of a failed command's last output lines its error carries: the reason, not the log. */
+	public const int FAILED_OUTPUT_LINES = 30;
+
 	/**
 	 * @param string       $root       the deploy root, holding releases/, current, data/ and .ozone/
 	 * @param string       $repository the git repository to check out
@@ -421,9 +424,10 @@ final readonly class Releaser
 					}
 
 					throw new RuntimeException(\sprintf(
-						'Deploy step "%s" failed on: %s%s',
+						'Deploy step "%s" failed on: %s%s%s',
 						$step->name,
 						$command,
+						self::tailOf($output),
 						$held ? \PHP_EOL . 'MAINTENANCE IS STILL ON: the database may be half migrated. Check'
 							. ' the live release, then run "oz maintenance off" in it.' : ''
 					), [
@@ -553,5 +557,21 @@ final readonly class Releaser
 			\max(1, $this->keep),
 			\escapeshellarg(ReleaseLayout::currentLink($this->root))
 		);
+	}
+
+	/**
+	 * The last lines of what a failed command printed, introduced, or nothing where it printed
+	 * nothing: what says why it failed, such as the check the doctor refused a release on.
+	 */
+	private static function tailOf(string $output): string
+	{
+		$lines = \explode("\n", \rtrim(\str_replace("\r\n", "\n", $output)));
+
+		if ([''] === $lines) {
+			return '';
+		}
+
+		return \PHP_EOL . 'Its output ended with:' . \PHP_EOL
+			. \implode(\PHP_EOL, \array_slice($lines, -self::FAILED_OUTPUT_LINES));
 	}
 }

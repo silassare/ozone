@@ -1041,6 +1041,8 @@
 
 ### Fixed
 
+- **A refused deploy says why**: a failed deploy step's error ends with the last 30 lines of what
+  its command printed, so a release the doctor refuses names the check it failed on.
 - **`$qr_code_uri` threw in a web scope's template**: the signed QR route is registered on the API
   router alone, and the helper built the link on the context in use. It is built on the API scope.
 - **A time written by the `date` filter had a narrow no-break space before "AM"/"PM"** (ICU's,

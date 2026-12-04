@@ -415,6 +415,8 @@ final class DeployRunTest extends TestCase
 
 			self::assertNotSame(0, $proc->getExitCode());
 			self::assertStringContainsString('Deploy step "doctor" failed', $proc->getErrorOutput());
+			// And why: the check it was refused on, as the doctor said it.
+			self::assertStringContainsString('Database: Check the OZ_DB_* values', $proc->getErrorOutput());
 			self::assertSame($live, ReleaseLayout::currentRelease(self::$root));
 		} finally {
 			\file_put_contents($env, $kept);

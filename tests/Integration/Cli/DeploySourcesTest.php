@@ -15,6 +15,7 @@ namespace OZONE\Tests\Integration\Cli;
 
 use Override;
 use OZONE\Core\Cli\Deploy\ReleaseLayout;
+use OZONE\Core\Testing\DbTestConfig;
 use OZONE\Core\Testing\OZTestProject;
 use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\TestCase;
@@ -52,6 +53,11 @@ final class DeploySourcesTest extends TestCase
 		self::rmdir(self::$base);
 		self::rmdir($project . \DIRECTORY_SEPARATOR . '.git');
 		\mkdir(self::$root, 0o775, true);
+
+		// A database a release reaches: the release checks itself on its server before it serves
+		// (`oz doctor check`), and a project whose database does not answer is one it refuses. A
+		// file, so the suite still needs no database server; written before `.env` is copied below.
+		self::$proj->writeEnv(DbTestConfig::sqlite(self::$base . \DIRECTORY_SEPARATOR . 'deploy-sources.db')->toEnvArray());
 
 		// Two commits, each with its own marker file content, so a release shows which one it holds.
 		self::git(['init', '--quiet', '--initial-branch=main'], $project);
