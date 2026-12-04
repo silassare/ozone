@@ -618,12 +618,12 @@
             "source": {
                 "type": "git",
                 "url": "https://github.com/silassare/php-utils.git",
-                "reference": "1ba439da4df0d33410bb25682e28c13ea2bf0ffa"
+                "reference": "1c1c2b72a6b452e6e294ef190049678e34021490"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/silassare/php-utils/zipball/1ba439da4df0d33410bb25682e28c13ea2bf0ffa",
-                "reference": "1ba439da4df0d33410bb25682e28c13ea2bf0ffa",
+                "url": "https://api.github.com/repos/silassare/php-utils/zipball/1c1c2b72a6b452e6e294ef190049678e34021490",
+                "reference": "1c1c2b72a6b452e6e294ef190049678e34021490",
                 "shasum": ""
             },
             "require": {
@@ -671,7 +671,8 @@
                 "issues": "https://github.com/silassare/php-utils/issues",
                 "source": "https://github.com/silassare/php-utils/tree/main"
             },
-            "time": "2026-12-01T08:01:47+00:00"
+            "time": "2026-12-04T12:26:53+00:00",
+            "published-time": "2026-12-04T12:27:01+00:00"
         },
         {
             "name": "symfony/deprecation-contracts",
@@ -9282,5 +9283,5 @@
     "platform-overrides": {
         "php": "8.5.13"
     },
-    "plugin-api-version": "2.9.0"
+    "plugin-api-version": "2.11.0"
 }

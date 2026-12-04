@@ -19,6 +19,7 @@ use Override;
 use OZONE\Core\App\Settings;
 use OZONE\Core\App\SettingsSchema;
 use OZONE\Core\Cli\Command;
+use PHPUtils\Json;
 
 /**
  * Class SettingsCmd.
@@ -145,7 +146,13 @@ final class SettingsCmd extends Command
 		$failed = [] !== $export['errors'];
 
 		if ($args->get('json')) {
-			$cli->writeJson($export, !$failed, $failed ? 1 : 0, $failed ? 'OZ_SETTINGS_CLIENT_FROM_ENV' : '');
+			// The groups and each group's keys are maps: objects even where empty.
+			$cli->writeJson(
+				['settings' => Json::maps($export['settings']), 'errors' => $export['errors']],
+				!$failed,
+				$failed ? 1 : 0,
+				$failed ? 'OZ_SETTINGS_CLIENT_FROM_ENV' : '',
+			);
 		}
 
 		foreach ($export['errors'] as $error) {

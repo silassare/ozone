@@ -46,8 +46,11 @@ final class SettingsSchema
 	 */
 	public const string CLIENT_TAG = 'client';
 
-	/** What a value's source text must not call for the value to be answered. */
-	private const string ENV_CALL = 'env(';
+	/**
+	 * A value's source text reading the environment, which it must not for the value to be
+	 * answered: `env(...)`, and `env_setting(...)`, the same read kept as written.
+	 */
+	private const string ENV_CALL = '~\benv(?:_setting)?\s*\(~';
 
 	/**
 	 * The schema of the settings OZone itself declares.
@@ -97,7 +100,7 @@ final class SettingsSchema
 				}
 
 				foreach ($declared['keys'] as $key => $about) {
-					$from_env = \str_contains($about['source'], self::ENV_CALL);
+					$from_env = 1 === \preg_match(self::ENV_CALL, $about['source']);
 					$value    = $values[$key] ?? null;
 
 					$settings[] = [
@@ -150,7 +153,7 @@ final class SettingsSchema
 						continue;
 					}
 
-					if (\str_contains($about['source'], self::ENV_CALL)) {
+					if (1 === \preg_match(self::ENV_CALL, $about['source'])) {
 						$errors[] = [
 							'group'  => $group,
 							'reason' => \sprintf(

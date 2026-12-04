@@ -1041,6 +1041,11 @@
 
 ### Fixed
 
+- **A setting marked for the client and written `env_setting()` is refused like one written
+  `env()`**: the export to browsers looked for `env(` in a value's source, which `env_setting(`
+  does not contain, so such a value -- a deployment's secret, marked by mistake -- was exported.
+- **The client settings export writes its groups as objects even empty** (`Json::maps()` of
+  php-utils), as a reader of a map reads them.
 - **Two edits of another scope's settings group in a row keep both**: `Settings::set()` on a scope
   other than the one in use started from the group as that scope had first read it, so a second
   edit dropped the first (`OZ_SCOPE_PATH`, then `OZ_DEFAULT_ORIGIN` of the API scope, lost the path);

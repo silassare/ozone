@@ -171,6 +171,12 @@ final class SettingsSchemaTest extends TestCase
 				 * @client
 				 */
 				'OZTEST_SECRET' => env('OZTEST_SECRET', 'shh'),
+				/**
+				 * The same, written as the setting that stays read from the environment.
+				 *
+				 * @client
+				 */
+				'OZTEST_SECRET_SETTING' => env_setting('OZTEST_SECRET_SETTING', 'shh'),
 			];
 			PHP);
 
@@ -181,11 +187,13 @@ final class SettingsSchemaTest extends TestCase
 
 			self::assertSame('yes', $export['settings']['oztest.client']['OZTEST_PUBLIC'] ?? null);
 			self::assertArrayNotHasKey('OZTEST_SECRET', $export['settings']['oztest.client'] ?? []);
+			self::assertArrayNotHasKey('OZTEST_SECRET_SETTING', $export['settings']['oztest.client'] ?? []);
 
 			$reasons = \array_column($export['errors'], 'reason');
 
 			self::assertNotEmpty($reasons);
-			self::assertStringContainsString('OZTEST_SECRET', \implode("\n", $reasons));
+			self::assertStringContainsString('"OZTEST_SECRET"', \implode("\n", $reasons));
+			self::assertStringContainsString('"OZTEST_SECRET_SETTING"', \implode("\n", $reasons));
 		} finally {
 			\unlink($dir . \DIRECTORY_SEPARATOR . 'oztest.client.php');
 			\rmdir($dir);
