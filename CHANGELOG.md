@@ -1041,6 +1041,12 @@
 
 ### Fixed
 
+- **A created project installs with Composer**: `oz project create` wrote the project's namespace as
+  a PSR-4 prefix with no trailing `\`, which Composer refuses ("A non-empty PSR-4 prefix must end
+  with a namespace separator") for every project, and a nested namespace with its `\` doubled. The
+  prefix is now passed to the template whole (a key path cannot end a segment with `\`). The test
+  kit's `OZTestProject`, which added the missing `\` itself, no longer does, so its projects go
+  through the generator as written.
 - **An answer's `data` is an object even empty**: every JSON answer with no data was
   `"data":[]`, a list where a reader reads a map. The envelope (`JSONResponse::toEnvelope()`), the
   CLI's `--json` output and a `JSONResult` encoded as itself write it with `Json::map()`;

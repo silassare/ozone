@@ -183,17 +183,6 @@ final class OZTestProject
 			$composer['require']['silassare/ozone'] = '*';
 		}
 
-		// Composer requires PSR-4 namespace prefixes to end with '\'.
-		// The project generator omits the trailing backslash, so add it here.
-		if (isset($composer['autoload']['psr-4'])) {
-			$psr4 = [];
-			foreach ($composer['autoload']['psr-4'] as $prefix => $paths) {
-				$key        = \str_ends_with($prefix, '\\') ? $prefix : $prefix . '\\';
-				$psr4[$key] = $paths;
-			}
-			$composer['autoload']['psr-4'] = $psr4;
-		}
-
 		// The running repository's graph at the versions its composer.lock records. Left to the
 		// constraints, a `dev-main` dependency resolves to wherever the branch is when the cache is
 		// built, and a cache built earlier keeps an older commit than the lock under the same key.

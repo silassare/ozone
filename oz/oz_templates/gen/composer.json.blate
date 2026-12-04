@@ -5,7 +5,7 @@
     "config.platform.php", oz_php_platform,
     "require.php", oz_php_constraint,
     "require['silassare/ozone']", $concat("^", $global.oz_version),
-    $concat("autoload.['psr-4'].['", oz_project_namespace_escaped, "'].0"), "app",
+    "autoload.['psr-4']", oz_project_psr4,
     "['minimum-stability']", "dev",
     "['prefer-stable']", true
   ),

@@ -18,6 +18,7 @@ use OZONE\Core\Testing\OZTestProject;
 use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Process\Process;
 
 /**
  * Verifies that `oz project create` scaffolds the expected file/directory
@@ -175,6 +176,55 @@ final class ProjectCreateTest extends TestCase
 	{
 		$composer = \json_decode(\file_get_contents(self::path('composer.json')), true);
 		self::assertArrayHasKey('silassare/ozone', $composer['require']);
+	}
+
+	/**
+	 * Composer reads the project's classes under its namespace, a prefix it accepts only ending with
+	 * the namespace separator.
+	 */
+	public function testComposerJsonMapsTheNamespaceToApp(): void
+	{
+		$composer = \json_decode(\file_get_contents(self::path('composer.json')), true);
+		$config   = require self::path('app/settings/oz.config.php');
+
+		self::assertSame([$config['OZ_PROJECT_NAMESPACE'] . '\\' => ['app']], $composer['autoload']['psr-4']);
+	}
+
+	/**
+	 * A nested namespace is written with its separators as they are, and Composer builds the
+	 * project's autoloader from it.
+	 */
+	public function testANestedNamespaceIsReadByComposer(): void
+	{
+		$dir = \sys_get_temp_dir() . '/oz-create-namespace-' . \bin2hex(\random_bytes(4));
+
+		\mkdir($dir);
+
+		try {
+			$create = new Process([
+				\PHP_BINARY,
+				\dirname(__DIR__, 3) . '/bin/oz',
+				'project',
+				'create',
+				'--root-dir=' . $dir,
+				'--name=nested',
+				'--namespace=Acme\\Shop',
+				'--class-name=SampleApp',
+				'--prefix=SA',
+			], $dir);
+			$create->mustRun();
+
+			$composer = \json_decode((string) \file_get_contents($dir . '/composer.json'), true);
+
+			self::assertSame(['Acme\\Shop\\' => ['app']], $composer['autoload']['psr-4']);
+
+			$dump = new Process(['composer', 'dump-autoload', '--no-interaction'], $dir);
+			$dump->run();
+
+			self::assertSame(0, $dump->getExitCode(), $dump->getErrorOutput() . $dump->getOutput());
+		} finally {
+			new Process(['rm', '-rf', $dir])->run();
+		}
 	}
 
 	public function testApiScopePrivateDirectoryExists(): void

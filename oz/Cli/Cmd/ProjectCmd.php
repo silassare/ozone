@@ -714,7 +714,9 @@ final class ProjectCmd extends Command
 
 		$inject = [
 			'oz_project_namespace'         => $namespace,
-			'oz_project_namespace_escaped' => \str_replace('\\', '\\\\', $namespace),
+			// Whole, not as a key path of the template: a path cannot end a segment with the `\`
+			// Composer requires a prefix to end with.
+			'oz_project_psr4'              => [$namespace . '\\' => ['app']],
 			'oz_project_app_class_name'    => $class_name,
 			'oz_install_path'              => \dirname(OZ_OZONE_DIR),
 			// OZone's own PHP requirement and platform: a new project resolves what OZone does.
