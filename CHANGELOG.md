@@ -1041,6 +1041,10 @@
 
 ### Fixed
 
+- **An answer's `data` is an object even empty**: every JSON answer with no data was
+  `"data":[]`, a list where a reader reads a map. The envelope (`JSONResponse::toEnvelope()`), the
+  CLI's `--json` output and a `JSONResult` encoded as itself write it with `Json::map()`;
+  `toArray()` keeps PHP's array.
 - **A setting marked for the client and written `env_setting()` is refused like one written
   `env()`**: the export to browsers looked for `env(` in a value's source, which `env_setting(`
   does not contain, so such a value -- a deployment's secret, marked by mistake -- was exported.

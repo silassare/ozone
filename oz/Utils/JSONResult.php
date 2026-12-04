@@ -16,6 +16,7 @@ namespace OZONE\Core\Utils;
 use Gobl\DBAL\Types\Utils\JsonOfInterface;
 use Override;
 use PHPUtils\Interfaces\ArrayCapableInterface;
+use PHPUtils\Json;
 use PHPUtils\Traits\ArrayCapableTrait;
 
 /**
@@ -166,6 +167,21 @@ class JSONResult implements ArrayCapableInterface, JsonOfInterface
 			'msg'   => $this->msg,
 			'data'  => $this->data,
 		];
+	}
+
+	/**
+	 * The result as JSON reads it: its `data` an object even when empty, which a PHP array alone
+	 * writes as `[]` -- every answer with no data was a list where a reader reads a map.
+	 *
+	 * @return array<string, mixed>
+	 */
+	#[Override]
+	public function jsonSerialize(): array
+	{
+		$result         = $this->toArray();
+		$result['data'] = Json::map($this->data);
+
+		return $result;
 	}
 
 	#[Override]

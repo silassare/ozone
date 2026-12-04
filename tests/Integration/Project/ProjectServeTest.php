@@ -134,6 +134,18 @@ final class ProjectServeTest extends TestCase
 		self::assertIsArray($data, 'Response body should be valid JSON.');
 	}
 
+	/**
+	 * An answer with no data says so with an empty object, as every reader of `data` reads it.
+	 */
+	public function testDataIsAnObjectEvenEmpty(): void
+	{
+		$body = (string) $this->get('/nonexistent-route-xyz');
+		$data = \json_decode($body, false);
+
+		self::assertIsObject($data, $body);
+		self::assertInstanceOf(\stdClass::class, $data->data ?? null, $body);
+	}
+
 	public function testNotFoundRouteReturnsErrorJson(): void
 	{
 		$body = $this->get('/nonexistent-route-xyz');

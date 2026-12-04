@@ -35,6 +35,23 @@ final class JSONResponseTest extends TestCase
 		self::assertSame([], $a['data']);
 	}
 
+	/**
+	 * What a client reads: `data` an object even empty, where `toArray()` keeps PHP's array. Every
+	 * answer with no data was `"data":[]`, a list where a reader reads a map.
+	 */
+	public function testDataIsAnObjectOnTheWireEvenEmpty(): void
+	{
+		$empty = new JSONResponse();
+
+		self::assertSame('{}', \json_encode($empty->toEnvelope()['data']));
+		self::assertStringContainsString('"data":{}', (string) \json_encode($empty));
+
+		$full = new JSONResponse()->setData(['a' => 1]);
+
+		self::assertSame('{"a":1}', \json_encode($full->toEnvelope()['data']));
+		self::assertSame([], $empty->toArray()['data']);
+	}
+
 	public function testSetErrorFlagAndMessage(): void
 	{
 		$r = new JSONResponse()->setError('SOMETHING_WENT_WRONG');

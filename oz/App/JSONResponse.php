@@ -18,6 +18,7 @@ use Override;
 use OZONE\Core\Exceptions\BaseException;
 use OZONE\Core\Forms\Form;
 use OZONE\Core\Utils\JSONResult;
+use PHPUtils\Json;
 
 /**
  * Class JSONResponse.
@@ -43,6 +44,7 @@ final class JSONResponse extends JSONResult
 	{
 		$data          = $this->toArray();
 		$now           = \time();
+		$data['data']  = Json::map($data['data']);
 		$data['utime'] = $now;
 
 		if (null !== $context && $context->hasAuthenticatedUser() && $context->hasStatefulAuth()) {

@@ -25,6 +25,7 @@ use OZONE\Core\Exceptions\Utils\ErrorUtils;
 use OZONE\Core\FS\Assets;
 use OZONE\Core\OZone;
 use OZONE\Core\Web\BlatePlugin;
+use PHPUtils\Json;
 use PHPUtils\Str;
 
 /**
@@ -176,6 +177,7 @@ final class Cli extends Kli
 		}
 
 		$payload          = $json->setData($data)->toArray();
+		$payload['data']  = Json::map($payload['data']);
 		$payload['utime'] = \time();
 
 		// Never wrapped: Kli word-wraps by default, which would break long JSON strings.
