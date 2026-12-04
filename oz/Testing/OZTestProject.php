@@ -69,6 +69,12 @@ final class OZTestProject
 	private const string SETTINGS_LOADER_MARK
 		= "<?php\n\n// A settings group a test set keys of (OZTestProject::setSetting()).";
 
+	/**
+	 * What {@see fromProject()} leaves out of the copy at the project's root: its dependencies, its
+	 * state, its secrets, and what its tools write.
+	 */
+	private const array NOT_COPIED = ['vendor', 'data', '.ozone', '.env', 'node_modules', '.git'];
+
 	/** The directory of the suite's stubs ({@see writeFileFromStub()}). */
 	private static ?string $stubs_dir = null;
 
@@ -298,6 +304,62 @@ final class OZTestProject
 		}
 
 		return new self($project_dir);
+	}
+
+	/**
+	 * Copies an existing project into /tmp/_oz_tests_/projects/{name}/ and returns a handle: how an
+	 * application's own suite tests its code, settings and schema, where {@see create()} makes a
+	 * fresh project for a package's.
+	 *
+	 * The copy holds the project's sources and settings and never its state or its secrets: its
+	 * `vendor/` is linked to the project's own, its `.env` is its `.env.example` (and the services
+	 * this environment provides, as {@see create()} writes them), and its state directories and
+	 * public links are made by its own `oz project link` in an empty `data/`, as in a volume. Symbolic links inside it are not copied:
+	 * they point at the state the copy makes its own.
+	 *
+	 * @param string $source the project's root, holding its `composer.json` and an installed `vendor/`
+	 * @param string $name   the test project's directory name
+	 *
+	 * @throws RuntimeException when the source is not an installed project
+	 */
+	public static function fromProject(string $source, string $name, bool $fresh = true): static
+	{
+		$source      = \rtrim($source, '/\\');
+		$vendor      = $source . \DIRECTORY_SEPARATOR . 'vendor';
+		$project_dir = self::projectsDir() . \DIRECTORY_SEPARATOR . $name;
+
+		if (!\is_file($source . \DIRECTORY_SEPARATOR . 'composer.json') || !\is_dir($vendor)) {
+			throw new RuntimeException(\sprintf('"%s" is not a project with its dependencies installed.', $source));
+		}
+
+		if ($fresh && \is_dir($project_dir)) {
+			new self($project_dir)->destroy();
+		}
+
+		if (!\is_dir($project_dir)) {
+			self::copyTree($source, $project_dir, self::NOT_COPIED);
+			\symlink(self::realDir($vendor), $project_dir . \DIRECTORY_SEPARATOR . 'vendor');
+			// Empty, as a volume is mounted: OZone makes what is inside it and never `data/` itself.
+			\mkdir($project_dir . \DIRECTORY_SEPARATOR . 'data');
+
+			$example = $source . \DIRECTORY_SEPARATOR . '.env.example';
+
+			\file_put_contents(
+				$project_dir . \DIRECTORY_SEPARATOR . '.env',
+				\is_file($example) ? (string) \file_get_contents($example) : '',
+			);
+		}
+
+		$proj     = new self($project_dir);
+		$services = ServiceEnv::fromEnvironment();
+
+		if ($services) {
+			$proj->writeEnv($services);
+		}
+
+		$proj->oz('project', 'link')->mustRun();
+
+		return $proj;
 	}
 
 	/**
@@ -959,6 +1021,34 @@ final class OZTestProject
 	private static function projectsDir(): string
 	{
 		return '/tmp/_oz_tests_/projects';
+	}
+
+	/**
+	 * Copies a directory's files and directories, symbolic links left out, and the names in `$skip`
+	 * left out at its top level.
+	 *
+	 * @param list<string> $skip
+	 */
+	private static function copyTree(string $from, string $to, array $skip = []): void
+	{
+		if (!\is_dir($to) && !\mkdir($to, 0o775, true) && !\is_dir($to)) {
+			throw new RuntimeException(\sprintf('Unable to create the directory "%s".', $to));
+		}
+
+		foreach (\array_diff((array) \scandir($from), ['.', '..', ...$skip]) as $entry) {
+			$path   = $from . \DIRECTORY_SEPARATOR . $entry;
+			$target = $to . \DIRECTORY_SEPARATOR . $entry;
+
+			if (\is_link($path)) {
+				continue;
+			}
+
+			if (\is_dir($path)) {
+				self::copyTree($path, $target);
+			} elseif (!\copy($path, $target)) {
+				throw new RuntimeException(\sprintf('Unable to copy "%s" to "%s".', $path, $target));
+			}
+		}
 	}
 
 	/**

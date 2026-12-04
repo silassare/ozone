@@ -42,6 +42,40 @@ final class OZTestProjectTest extends TestCase
 		parent::tearDownAfterClass();
 	}
 
+	/**
+	 * An application tests its own code on a copy of itself: its sources and settings, its own
+	 * dependencies, and none of its state or secrets; the copy's removal leaves them be.
+	 */
+	public function testAProjectIsCopiedWithoutItsStateOrSecrets(): void
+	{
+		$source = OZTestProject::create(self::NAME);
+		$root   = $source->getPath();
+
+		$source->writeFile('app/Marker.php', "<?php\n// the application's own code\n");
+		$source->writeFile('data/marker.txt', 'state');
+		$source->writeEnv(['OW_SOURCE_SECRET' => 'kept-at-home']);
+
+		$copy = OZTestProject::fromProject($root, self::NAME . '-copy');
+
+		try {
+			$path = $copy->getPath();
+
+			self::assertFileExists($path . '/app/Marker.php');
+			self::assertFileExists($path . '/app/settings/oz.config.php');
+			self::assertFileDoesNotExist($path . '/data/marker.txt');
+			self::assertStringNotContainsString('kept-at-home', (string) \file_get_contents($path . '/.env'));
+			self::assertStringContainsString('OZ_APP_SECRET=', (string) \file_get_contents($path . '/.env'));
+			self::assertSame(\realpath($root . '/vendor'), \realpath($path . '/vendor'));
+			// Its own state, made by its own `oz project link`.
+			self::assertDirectoryExists($path . '/data');
+		} finally {
+			$copy->destroy();
+		}
+
+		self::assertDirectoryExists($root . '/vendor/silassare/ozone');
+		self::assertFileExists($root . '/data/marker.txt');
+	}
+
 	public function testAReusedProjectFollowsTheCurrentDependencySet(): void
 	{
 		$vendor  = OZTestProject::create(self::NAME)->getPath() . '/vendor';

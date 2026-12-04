@@ -456,6 +456,11 @@
 
 ### Added
 
+- **`OZTestProject::fromProject()`: an application tests itself**: the test kit copies an existing
+  project -- its sources and settings, never its `vendor/`, `data/`, `.env` or what its tools
+  write -- links its `vendor/`, gives it its `.env.example` and the environment's services, and runs
+  its own `oz project link`. Where `create()` makes a fresh project for a package's suite, this is
+  how an OZone application runs its own code, settings and schema under test.
 - **One built-in server for every scope**: `oz project serve --all` answers each scope at its
   origin's host and its path (`OZ_SCOPE_PATH`), as a web server mounting each one there does:
   `SCRIPT_NAME` at the scope's path, its files from its own public directory. `--scope` goes through
