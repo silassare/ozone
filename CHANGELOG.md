@@ -456,6 +456,13 @@
 
 ### Added
 
+- **OZone seeds the countries, so a fresh project can make its first user**: `oz auth-users add`
+  needs a `cc2` naming an enabled row of `oz_countries`, which nothing filled, so it could make
+  nobody on a new project (a project seeded its own country to get past it). `CountriesSeeder`, in
+  OZone's own `oz.seeders`, writes every country of `oz/oz_default/oz_countries.php` -- code,
+  calling code, English name -- enabled, and never touches one already there; a project disables
+  what it does not serve. The file is written by `tools/countries.php` (`make countries`) from
+  libphonenumber's regions and ICU's names, neither a dependency of OZone.
 - **`OZTestProject::fromProject()`: an application tests itself**: the test kit copies an existing
   project -- its sources and settings, never its `vendor/`, `data/`, `.env` or what its tools
   write -- links its `vendor/`, gives it its `.env.example` and the environment's services, and runs

@@ -3,6 +3,7 @@
     <!-- Files or folders to sniff -->
     <file>oz</file>
     <file>tests</file>
+    <file>tools</file>
 
 	<exclude-pattern>*/oz/oz_templates/*</exclude-pattern>
 

@@ -16,6 +16,11 @@
             a class the factory is never called with. Neither could run without raising.
         -->
         <directory name="tests"/>
+        <!--
+            Not `tools/`: development scripts loading packages OZone does not require (countries.php
+            reads libphonenumber from a directory of its own), which no analysis of OZone can resolve.
+            phpcs reads them.
+        -->
         <ignoreFiles>
             <directory name="oz/oz_templates"/>
             <directory name="vendor"/>

@@ -18,6 +18,7 @@ use OZONE\Core\Testing\OZTestProject;
 use PDO;
 use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Process\Process;
 
 /**
  * `oz db seed` in a real project: reference data written once and never again over an edit, and
@@ -83,13 +84,14 @@ final class DbSeedTest extends TestCase
 
 	public function testReferenceDataIsWrittenAndDemoDataIsNot(): void
 	{
-		self::assertSame(['TermsSeeder' => 2], self::seed());
+		// OZone's own countries first, every one of its data file.
+		self::assertSame(['CountriesSeeder' => self::countries(), 'TermsSeeder' => 2], self::seed());
 		self::assertSame(['a' => 'Alpha', 'b' => 'Beta'], self::terms());
 	}
 
 	public function testASecondRunWritesNothing(): void
 	{
-		self::assertSame(['TermsSeeder' => 0], self::seed());
+		self::assertSame(['CountriesSeeder' => 0, 'TermsSeeder' => 0], self::seed());
 	}
 
 	public function testAnEditIsNeverOverwritten(): void
@@ -99,14 +101,63 @@ final class DbSeedTest extends TestCase
 			self::table()
 		));
 
-		self::assertSame(['TermsSeeder' => 0], self::seed());
+		self::assertSame(['CountriesSeeder' => 0, 'TermsSeeder' => 0], self::seed());
 		self::assertSame(['a' => 'Edited', 'b' => 'Beta'], self::terms());
 	}
 
 	public function testDemoDataIsWrittenOnlyWhenAskedFor(): void
 	{
-		self::assertSame(['TermsSeeder' => 0, 'DemoTermsSeeder' => 1], self::seed('--demo'));
+		self::assertSame(['CountriesSeeder' => 0, 'TermsSeeder' => 0, 'DemoTermsSeeder' => 1], self::seed('--demo'));
 		self::assertSame('Invented', self::terms()['demo'] ?? null);
+	}
+
+	/**
+	 * A project's first user is made from the CLI once it is seeded: every country is there, and
+	 * enabled. One a project disabled stays disabled, and is refused.
+	 */
+	public function testTheFirstUserIsMadeFromTheCliOnceSeeded(): void
+	{
+		$proj = self::project();
+		$add  = static fn (string $cc2): Process => $proj->oz(
+			'auth-users',
+			'add',
+			'--civility=Mx',
+			'--display_name=First',
+			'--first_name=First',
+			'--last_name=User',
+			'--email=first-' . \strtolower($cc2) . '@example.com',
+			'--gender=None',
+			'--birth_date=1990-01-01',
+			'--pass=a-strong-password',
+			'--cc2=' . $cc2,
+		);
+
+		$made = $add('BJ');
+		$made->run();
+
+		self::assertSame(0, $made->getExitCode(), $made->getErrorOutput() . $made->getOutput());
+
+		$prefix = self::project()->tablePrefix();
+
+		self::pdo()->exec(\sprintf(
+			"UPDATE %s SET country_is_valid = 0 WHERE country_cc2 = 'FR'",
+			null === $prefix || '' === $prefix ? 'oz_countries' : $prefix . '_oz_countries',
+		));
+		self::seed();
+
+		$refused = $add('FR');
+		$refused->run();
+
+		self::assertNotSame(0, $refused->getExitCode());
+		self::assertStringContainsString('OZ_FIELD_COUNTRY_NOT_ALLOWED', $refused->getErrorOutput() . $refused->getOutput());
+	}
+
+	/**
+	 * How many countries OZone's data file holds.
+	 */
+	private static function countries(): int
+	{
+		return \count(require \dirname(__DIR__, 3) . '/oz/oz_default/oz_countries.php');
 	}
 
 	/**

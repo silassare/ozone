@@ -11,6 +11,10 @@
 
 declare(strict_types=1);
 
+use OZONE\Core\Seeders\CountriesSeeder;
+
 // The seeders `oz db seed` runs (`OZONE\Core\Seeders\Interfaces\SeederInterface`), class => enabled:
-// a project's and its plugins', each declared in the settings it ships.
-return [];
+// OZone's own, then a project's and its plugins', each declared in the settings it ships.
+return [
+	CountriesSeeder::class => true,
+];

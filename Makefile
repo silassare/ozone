@@ -32,7 +32,7 @@
 # driver OZone supports (gd, imagick, vips) and only the image has all three. RUNNER=docker puts the
 # host-side targets back in the container too.
 
-.PHONY: docker-build install shell host-check down test test-unit test-services test-runtimes test-provision test-nginx test-integration test-coverage ci benchmark check check-full cs orm lint fix clean
+.PHONY: countries docker-build install shell host-check down test test-unit test-services test-runtimes test-provision test-nginx test-integration test-coverage ci benchmark check check-full cs orm lint fix clean
 
 export RUNNER ?= host
 
@@ -157,6 +157,13 @@ benchmark-http:
 # = Code quality
 
 ## Code style and static analysis: the gate for every change
+## Write oz/oz_default/oz_countries.php again, from libphonenumber and ICU (tools/countries.php): libphonenumber
+## is installed apart, in .ozone/tools/libphonenumber (ignored), so OZone never depends on it
+countries:
+	$(RUN_NODEPS) sh -c 'mkdir -p .ozone/tools/libphonenumber \
+		&& composer --working-dir=.ozone/tools/libphonenumber require giggsey/libphonenumber-for-php --no-interaction --quiet \
+		&& php tools/countries.php .ozone/tools/libphonenumber/vendor/autoload.php'
+
 check: cs lint
 
 ## The same two with their caches ignored: what a handover and CI run
