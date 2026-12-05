@@ -217,34 +217,16 @@ final class AuthLinkView extends WebView
 
 	/**
 	 * The link onward of the pages that end a flow: the URI of the project's sign-in route
-	 * (`OZ_AUTH_SIGN_IN_ROUTE`), an empty string when the project named none.
-	 *
-	 * A name the router of this scope does not know, or a route that takes parameters, gives no link
-	 * and is logged: the page of a recovery is reached once the password is already changed, so a
-	 * mistake in the settings must not be what the owner sees instead of it.
+	 * (`OZ_AUTH_SIGN_IN_ROUTE`), an empty string when the project named none or names a route this
+	 * scope cannot link to: the page of a recovery is reached once the password is already changed,
+	 * so a mistake in the settings must not be what the owner sees instead of it.
 	 */
 	private function signInUri(): string
 	{
-		$name = (string) Settings::get('oz.auth', 'OZ_AUTH_SIGN_IN_ROUTE', '');
-
-		if ('' === $name) {
-			return '';
-		}
-
 		$context = $this->getContext();
-		$route   = $context->getRouter()
-			->getRoute($name);
+		$name    = AuthUsers::signInRoute($context);
 
-		if (null === $route || $route->isDynamic()) {
-			oz_logger()->warning(
-				'OZ_AUTH_SIGN_IN_ROUTE names no parameterless route of this scope: no link is shown.',
-				['_route' => $name]
-			);
-
-			return '';
-		}
-
-		return (string) $context->buildRouteUri($name);
+		return null === $name ? '' : (string) $context->buildRouteUri($name);
 	}
 
 	/**

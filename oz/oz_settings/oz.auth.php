@@ -46,10 +46,12 @@ return [
 	],
 
 	/**
-	 * Name of the project's sign-in route, linked by the pages that end an authorization link: the
-	 * one that confirms a link, and the one that confirms a new password after an account recovery.
-	 * Left empty, those pages say what happened and stop there, leaving the person to find their own
-	 * way back.
+	 * Name of the project's sign-in route. A page request refused because nobody is signed in is
+	 * redirected there, with the address it asked for in `next`, unless its route names its own
+	 * (`signInRoute()`); and the pages that end an authorization link link to it: the one that confirms
+	 * a link, and the one that confirms a new password after an account recovery. Left empty, a
+	 * refused page answers 401, and those pages say what happened and stop there, leaving the person
+	 * to find their own way back.
 	 *
 	 * A route name, never a URL: the link is built with the project's own router
 	 * (`Context::buildRouteUri()`), so nothing a request carries can send these pages elsewhere. The

@@ -52,6 +52,12 @@ final class AuthUsers
 	public const string FIELD_AUTH_USER_PASSWORD         = 'auth_user_password';
 
 	/**
+	 * The query parameter a sign-in route is handed the address it is to return to in: a path of the
+	 * same origin, its query included.
+	 */
+	public const string SIGN_IN_NEXT_PARAM = 'next';
+
+	/**
 	 * @var array<string, AuthUsersRepositoryInterface>
 	 */
 	public static array $repositories = [];
@@ -196,6 +202,39 @@ final class AuthUsers
 			->required();
 
 		return $form;
+	}
+
+	/**
+	 * The sign-in route of the scope being served: the one named, or the project's
+	 * (`OZ_AUTH_SIGN_IN_ROUTE`); null when there is none.
+	 *
+	 * A name the router of that scope does not know, or a route that takes parameters, gives null and
+	 * is logged: it is a mistake in the settings or the routes, and what reads this is a page answering
+	 * something else, which must not fail because of it.
+	 *
+	 * @param null|string $route_name the route, the project's when null
+	 */
+	public static function signInRoute(Context $context, ?string $route_name = null): ?string
+	{
+		$name = $route_name ?? (string) Settings::get('oz.auth', 'OZ_AUTH_SIGN_IN_ROUTE', '');
+
+		if ('' === $name) {
+			return null;
+		}
+
+		$route = $context->getRouter()
+			->getRoute($name);
+
+		if (null === $route || $route->isDynamic()) {
+			oz_logger()->warning(\sprintf(
+				'%s names no parameterless route of this scope: no sign-in is offered.',
+				null === $route_name ? 'OZ_AUTH_SIGN_IN_ROUTE' : 'The route\'s sign-in route'
+			), ['_route' => $name]);
+
+			return null;
+		}
+
+		return $name;
 	}
 
 	/**

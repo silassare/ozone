@@ -314,6 +314,26 @@ final class RouteSharedOptionsTest extends TestCase
 		self::assertNotSame($first, $options->resolved());
 		self::assertSame(3, $options->getPriority(true));
 	}
+
+	public function testASignInRouteIsTheInnermostLevelsThatNamesOne(): void
+	{
+		$router = new Router();
+
+		$router->group('/members', static function (Router $router): void {
+			$router->get('/profile', static fn () => null)->name('profile');
+			$router->get('/billing', static fn () => null)
+				->name('billing')
+				->signInRoute('billing:sign-in');
+		})
+			->name('members')
+			->signInRoute('members:sign-in');
+		$router->get('/public', static fn () => null)->name('public');
+
+		self::assertSame('members:sign-in', TestUtils::route($router, 'members.profile')->getOptions()->getSignInRoute());
+		self::assertSame('billing:sign-in', TestUtils::route($router, 'members.billing')->getOptions()->getSignInRoute());
+		// None named: the project's, which the guard reads from its settings.
+		self::assertNull(TestUtils::route($router, 'public')->getOptions()->getSignInRoute());
+	}
 }
 
 /**

@@ -35,7 +35,7 @@ use OZONE\Core\Router\Interfaces\RouteMiddlewareInterface;
  *
  * Inheritance: lists (auth methods, guards, middlewares, forms) are the parents' entries
  * followed by the route's own; params and interceptors are merged by name; CSRF, resume,
- * form declaration and host settings come from the innermost level that sets them.
+ * form declaration, host and sign-in route come from the innermost level that sets them.
  */
 final readonly class ResolvedRouteOptions
 {
@@ -44,8 +44,9 @@ final readonly class ResolvedRouteOptions
 	 *
 	 * `$guard_entries` holds guards or guard factories, `$form_declarations` is outermost first,
 	 * `$csrf_scope` is the scope of an explicit CSRF check, `$csrf_disabled` tells whether the
-	 * default check is off, `$resume_config` holds the `resumable()` scope and TTL, and `$host` is the
-	 * host template a request must name (null: any host).
+	 * default check is off, `$resume_config` holds the `resumable()` scope and TTL, `$host` is the
+	 * host template a request must name (null: any host), and `$sign_in_route` the route a signed-out
+	 * visitor is sent to (null: the project's).
 	 *
 	 * @param list<class-string<AuthenticationMethodInterface>>                    $authentication_methods
 	 * @param list<array{type: string, ...}>                                       $guard_descriptors
@@ -68,6 +69,7 @@ final readonly class ResolvedRouteOptions
 		public bool $csrf_disabled,
 		public ?array $resume_config,
 		public ?string $host = null,
+		public ?string $sign_in_route = null,
 	) {}
 
 	/**

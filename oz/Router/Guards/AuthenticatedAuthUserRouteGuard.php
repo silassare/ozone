@@ -50,6 +50,9 @@ final class AuthenticatedAuthUserRouteGuard extends AbstractRouteGuard
 	}
 
 	/**
+	 * A page request with nobody signed in is redirected to the route's sign-in route, or the
+	 * project's ({@see self::sendToSignIn()}); any other refusal is thrown.
+	 *
 	 * @throws UnauthenticatedException|UnauthorizedException
 	 */
 	#[Override]
@@ -57,7 +60,13 @@ final class AuthenticatedAuthUserRouteGuard extends AbstractRouteGuard
 	{
 		$context  = $ri->getContext();
 
-		authUsers($context)->assertUserIsAuthenticated();
+		try {
+			authUsers($context)->assertUserIsAuthenticated();
+		} catch (UnauthenticatedException $e) {
+			self::sendToSignIn($ri);
+
+			throw $e;
+		}
 
 		$u = user();
 
@@ -72,5 +81,40 @@ final class AuthenticatedAuthUserRouteGuard extends AbstractRouteGuard
 		}
 
 		return true;
+	}
+
+	/**
+	 * Redirects a page request (one not answered in JSON, read with GET or HEAD) to the sign-in route
+	 * this route names, or the project's (`OZ_AUTH_SIGN_IN_ROUTE`), with the address it asked for in
+	 * {@see AuthUsers::SIGN_IN_NEXT_PARAM}: a path of this origin and its query. Returns where there is
+	 * none to send it to, or where the route refusing is that sign-in route itself, so the caller
+	 * answers 401 as before.
+	 */
+	private static function sendToSignIn(RouteInfo $ri): void
+	{
+		$context = $ri->getContext();
+		$request = $context->getRequest();
+
+		if ($context->shouldReturnJSON() || !\in_array(\strtoupper($request->getMethod()), ['GET', 'HEAD'], true)) {
+			return;
+		}
+
+		$route = $ri->route();
+		$name  = AuthUsers::signInRoute($context, $route->getOptions()->getSignInRoute());
+
+		if (null === $name || $name === $route->getName()) {
+			return;
+		}
+
+		$uri   = $request->getUri();
+		$query = $uri->getQuery();
+
+		$context->redirectRoute(
+			$name,
+			[],
+			[AuthUsers::SIGN_IN_NEXT_PARAM => $uri->getPath() . ('' === $query ? '' : '?' . $query)],
+			true,
+			303
+		);
 	}
 }

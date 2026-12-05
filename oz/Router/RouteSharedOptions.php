@@ -66,6 +66,12 @@ class RouteSharedOptions
 	protected ?string $host = null;
 
 	/**
+	 * The route a signed-out visitor is sent to that this level names, null when it names none: see
+	 * {@see self::signInRoute()}.
+	 */
+	protected ?string $sign_in_route = null;
+
+	/**
 	 * @var array<string,string>
 	 */
 	protected array $route_params = [];
@@ -307,6 +313,30 @@ class RouteSharedOptions
 	public function isCSRFDisabled(): bool
 	{
 		return $this->resolved()->csrf_disabled;
+	}
+
+	/**
+	 * Names the route a page request refused for want of a signed-in user is redirected to, with the
+	 * address it asked for: this route's (or group's) own, in place of the project's
+	 * (`OZ_AUTH_SIGN_IN_ROUTE`). A route of the same scope that takes no parameter.
+	 *
+	 * @return $this
+	 */
+	public function signInRoute(string $route_name): static
+	{
+		$this->sign_in_route = $route_name;
+
+		self::changed();
+
+		return $this;
+	}
+
+	/**
+	 * The sign-in route this route or its parent names, null when none does.
+	 */
+	public function getSignInRoute(): ?string
+	{
+		return $this->resolved()->sign_in_route;
 	}
 
 	/**
@@ -933,6 +963,7 @@ class RouteSharedOptions
 				? [$this->route_resume_scope, $this->route_resume_ttl]
 				: $parent?->resume_config,
 			host: $this->host ?? $parent?->host,
+			sign_in_route: $this->sign_in_route ?? $parent?->sign_in_route,
 		);
 	}
 

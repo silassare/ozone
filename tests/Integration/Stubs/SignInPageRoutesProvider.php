@@ -19,10 +19,12 @@ use OZONE\Core\Router\RouteInfo;
 use OZONE\Core\Router\Router;
 
 /**
- * The sign-in page of a project, as `OZ_AUTH_SIGN_IN_ROUTE` names one.
+ * The sign-in page of a project, as `OZ_AUTH_SIGN_IN_ROUTE` names one, and pages a signed-out visitor
+ * is sent from: one sent to it, one sent to a sign-in page of its own, and one that is its own sign-in
+ * page.
  *
- * Only its name and its path are of interest: the pages of an authorization link link to it, and the
- * test reads the link rather than following it.
+ * Only their names and their paths are of interest: the pages of an authorization link link to the
+ * sign-in page, and the test reads the links and the redirects rather than following them.
  */
 final class SignInPageRoutesProvider extends BaseService
 {
@@ -34,6 +36,29 @@ final class SignInPageRoutesProvider extends BaseService
 
 			return $s->respond();
 		})->name('app:sign-in');
+
+		$page = static function (RouteInfo $ri) {
+			$s = new self($ri);
+			$s->json()->setDone();
+
+			return $s->respond();
+		};
+
+		$router->get('/account', $page)
+			->name('app:account')
+			->withAuthenticatedUser();
+		$router->post('/account', $page)
+			->name('app:account-write')
+			->withAuthenticatedUser();
+		$router->get('/staff/sign-in', $page)->name('app:staff-sign-in');
+		$router->get('/staff', $page)
+			->name('app:staff')
+			->withAuthenticatedUser()
+			->signInRoute('app:staff-sign-in');
+		$router->get('/vault', $page)
+			->name('app:vault')
+			->withAuthenticatedUser()
+			->signInRoute('app:vault');
 	}
 
 	public static function apiDoc(ApiDoc $doc): void {}

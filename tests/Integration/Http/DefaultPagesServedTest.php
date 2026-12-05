@@ -175,7 +175,48 @@ final class DefaultPagesServedTest extends TestCase
 			self::assertStringContainsString('OZ_AUTH_SIGN_IN_ROUTE names no parameterless route', self::logs());
 		} finally {
 			self::project()->setSetting('oz.auth', 'OZ_AUTH_SIGN_IN_ROUTE', 'app:sign-in');
+			self::serveAgain();
 		}
+	}
+
+	/**
+	 * A page asked for with nobody signed in sends the browser to the project's sign-in page, with
+	 * the address it asked for; a request answered in JSON, or one that writes, is still refused.
+	 */
+	public function testASignedOutVisitorIsSentToSignInWithTheAddressAsked(): void
+	{
+		[$status, $page, $headers] = self::request('GET', '/account?tab=2', [], ['Accept: text/html']);
+
+		self::assertSame(303, $status, $page);
+		self::assertSame('/sign-in?next=' . \rawurlencode('/account?tab=2'), self::location($headers));
+
+		[$status, , $headers] = self::request('GET', '/account', [], ['Accept: application/json']);
+
+		self::assertSame(401, $status);
+		self::assertNull(self::location($headers));
+
+		[$status, , $headers] = self::request('POST', '/account', ['a' => 'b'], ['Accept: text/html']);
+
+		self::assertSame(401, $status);
+		self::assertNull(self::location($headers));
+	}
+
+	/**
+	 * A route naming its own sign-in route sends there rather than to the project's; one that names
+	 * itself answers its refusal, since sending a visitor to the page that refused them is a loop.
+	 */
+	public function testARouteSendsToItsOwnSignInRouteAndNeverToItself(): void
+	{
+		[$status, $page, $headers] = self::request('GET', '/staff', [], ['Accept: text/html']);
+
+		self::assertSame(303, $status, $page);
+		self::assertSame('/staff/sign-in?next=' . \rawurlencode('/staff'), self::location($headers));
+
+		[$status, $page, $headers] = self::request('GET', '/vault', [], ['Accept: text/html']);
+
+		self::assertSame(401, $status, $page);
+		self::assertNull(self::location($headers));
+		self::assertStringContainsString('<title>Sign-in required</title>', $page);
 	}
 
 	/**
@@ -309,6 +350,25 @@ final class DefaultPagesServedTest extends TestCase
 		$status = (int) \explode(' ', (\http_get_last_response_headers() ?? [])[0] ?? 'HTTP/1.1 0')[1];
 
 		return [$status, (string) $body, \http_get_last_response_headers() ?? []];
+	}
+
+	/**
+	 * Where a response redirects to, its path and query (the host is the server's), or null.
+	 *
+	 * @param list<string> $headers
+	 */
+	private static function location(array $headers): ?string
+	{
+		foreach ($headers as $header) {
+			if (\preg_match('~^Location:\s*(\S+)~i', $header, $m)) {
+				$url   = \parse_url($m[1]);
+				$query = $url['query'] ?? '';
+
+				return ($url['path'] ?? '') . ('' === $query ? '' : '?' . $query);
+			}
+		}
+
+		return null;
 	}
 
 	/**

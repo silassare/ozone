@@ -456,6 +456,15 @@
 
 ### Added
 
+- **A signed-out visitor is sent to sign in**: a page request refused by `withAuthenticatedUser()`
+  because nobody is signed in -- read with GET or HEAD, not answered in JSON -- is redirected (303) to
+  the project's sign-in route, `OZ_AUTH_SIGN_IN_ROUTE`, with the address it asked for (its path and
+  query) in `next` (`AuthUsers::SIGN_IN_NEXT_PARAM`). It answered the 401 page, whose one link led back
+  to the page that refused. A route or a group names its own with `->signInRoute($name)`, read through
+  `getSignInRoute()` and inherited like its host. An API request, a write, a project naming no sign-in
+  route, and a route that is its own sign-in route are still answered 401; a visitor signed in but
+  refused is never redirected. `AuthUsers::signInRoute($context, $name)` answers the route it sends
+  to, the one the pages ending an authorization link link to as well.
 - **OZone seeds the countries, so a fresh project can make its first user**: `oz auth-users add`
   needs a `cc2` naming an enabled row of `oz_countries`, which nothing filled, so it could make
   nobody on a new project (a project seeded its own country to get past it). `CountriesSeeder`, in
