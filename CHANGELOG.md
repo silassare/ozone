@@ -456,6 +456,11 @@
 
 ### Added
 
+- **`oz routes export` and `oz services export` read a scope**: `--scope <name>` exports the API
+  routes and the REST services as that scope's own settings register them, so a front calling an
+  API scope types the services that scope alone serves. Without it they read the root scope, as
+  before. The option and the helper running an action in it are `Command::withScopeOption()` and
+  `Command::inScopeFromArgs()`, for any other command that reads a scope.
 - **A signed-out visitor is sent to sign in**: a page request refused by `withAuthenticatedUser()`
   because nobody is signed in -- read with GET or HEAD, not answered in JSON -- is redirected (303) to
   the project's sign-in route, `OZ_AUTH_SIGN_IN_ROUTE`, with the address it asked for (its path and

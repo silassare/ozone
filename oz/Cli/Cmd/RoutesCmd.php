@@ -30,13 +30,13 @@ use OZONE\Core\Router\RouteExport;
 final class RoutesCmd extends Command
 {
 	/**
-	 * Exports the named routes of the API router.
+	 * Exports the named routes of the API router: the root scope's, or the one `--scope` names.
 	 */
 	public function export(KliArgs $args): void
 	{
 		Utils::assertProjectLoaded();
 
-		$routes = RouteExport::of(OZone::getApiRouter());
+		$routes = self::inScopeFromArgs($args, static fn (): array => RouteExport::of(OZone::getApiRouter()));
 		$cli    = $this->getCli();
 
 		if ($args->get('json')) {
@@ -67,6 +67,7 @@ final class RoutesCmd extends Command
 
 		$export = $this->action('export', 'Export the named routes of the API, for clients to call them by name.');
 		self::withJsonSupport($export);
+		self::withScopeOption($export);
 		$export->handler($this->export(...));
 	}
 }

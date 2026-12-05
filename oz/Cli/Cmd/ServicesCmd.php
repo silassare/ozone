@@ -104,6 +104,7 @@ final class ServicesCmd extends Command
 			'Export what each REST service of the API answers, for clients to type it.'
 		);
 		self::withJsonSupport($export);
+		self::withScopeOption($export);
 		$export->handler($this->export(...));
 	}
 
@@ -165,13 +166,13 @@ final class ServicesCmd extends Command
 	}
 
 	/**
-	 * Exports what each REST service of the API answers.
+	 * Exports what each REST service of the API answers: the root scope's, or the one `--scope` names.
 	 */
 	private function export(KliArgs $args): void
 	{
 		Utils::assertProjectLoaded();
 
-		$services = ServiceExport::of();
+		$services = self::inScopeFromArgs($args, static fn (): array => ServiceExport::of());
 		$cli      = $this->getCli();
 
 		if ($args->get('json')) {

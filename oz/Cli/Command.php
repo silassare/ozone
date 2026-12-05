@@ -21,6 +21,7 @@ use OZONE\Core\Cli\Server\Interfaces\HostInterface;
 use OZONE\Core\Cli\Server\LocalHost;
 use OZONE\Core\Cli\Server\SshHost;
 use OZONE\Core\Exceptions\RuntimeException;
+use OZONE\Core\OZone;
 
 /**
  * Class Command.
@@ -102,6 +103,34 @@ abstract class Command extends KliCommand
 		$identity = (string) $args->get('identity');
 
 		return SshHost::fromTarget($target, '' === $identity ? null : $identity);
+	}
+
+	/**
+	 * Adds a `--scope` option to the action: what it reads, it reads as that scope of the project
+	 * has it -- its routes, its settings -- and as the root scope where none is named.
+	 */
+	protected static function withScopeOption(KliAction $action): void
+	{
+		$action->option('scope', 's')
+			->description('The scope to read, as its settings and routes make it; the root scope by default.')
+			->string()
+			->def('');
+	}
+
+	/**
+	 * Runs `$fn` in the scope chosen by {@see withScopeOption()}, or where the command already is.
+	 *
+	 * @template T
+	 *
+	 * @param callable():T $fn
+	 *
+	 * @return T
+	 */
+	protected static function inScopeFromArgs(KliArgs $args, callable $fn): mixed
+	{
+		$name = (string) $args->get('scope');
+
+		return '' === $name ? $fn() : OZone::inScope(app()->getScope($name), $fn);
 	}
 
 	/**

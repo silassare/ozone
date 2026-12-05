@@ -247,6 +247,43 @@ final class ServicesGenerateTest extends TestCase
 	// -------------------------------------------------------------------------
 
 	/**
+	 * A service a scope registers alone is in that scope's exports and nowhere else: the routes and
+	 * the services are read as the scope `--scope` names has them, the root scope's otherwise.
+	 */
+	#[DataProvider('provideDbConfig')]
+	public function testExportsReadTheScopeNamed(DbTestConfig $config): void
+	{
+		$proj     = self::getProject($config);
+		$settings = require $proj->getPath() . '/app/settings/oz.routes.api.php';
+		$class    = '';
+
+		foreach (\array_keys($settings) as $key) {
+			if (\str_ends_with((string) $key, self::SERVICE_CLASS)) {
+				$class = (string) $key;
+			}
+		}
+
+		self::assertNotSame('', $class);
+
+		// Moved from the project's settings to the `api` scope's alone.
+		$proj->oz('settings', 'unset', '--group=oz.routes.api', '--key=' . $class, '--source')->mustRun();
+		$proj->oz('settings', 'set', '--scope=api', '--group=oz.routes.api', '--key=' . $class, '--value=true', '--source')
+			->mustRun();
+
+		try {
+			self::assertNotContains('countries.get_all', self::exported($proj, 'routes', 'name'));
+			self::assertNotContains('countries', self::exported($proj, 'services', 'name'));
+			self::assertContains('countries.get_all', self::exported($proj, 'routes', 'name', '--scope=api'));
+			self::assertContains('countries', self::exported($proj, 'services', 'name', '--scope=api'));
+		} finally {
+			$proj->oz('settings', 'unset', '--scope=api', '--group=oz.routes.api', '--key=' . $class, '--source')
+				->mustRun();
+			$proj->oz('settings', 'set', '--group=oz.routes.api', '--key=' . $class, '--value=true', '--source')
+				->mustRun();
+		}
+	}
+
+	/**
 	 * Provides one entry per DB type that is currently configured.
 	 * The 'svcgen' tag ensures the SQLite file path is unique to this
 	 * test class and does not collide with other DB test classes.
@@ -261,6 +298,32 @@ final class ServicesGenerateTest extends TestCase
 	// -------------------------------------------------------------------------
 	// Helpers
 	// -------------------------------------------------------------------------
+
+	/**
+	 * One column of what `oz <what> export --json` lists, with the options given.
+	 *
+	 * @return list<mixed>
+	 */
+	private static function exported(
+		OZTestProject $proj,
+		string $what,
+		string $column,
+		string ...$options
+	): array
+	{
+		$proc = $proj->oz($what, 'export', '--json', ...$options);
+		$proc->mustRun();
+
+		$answer = \json_decode($proc->getOutput(), true);
+
+		self::assertIsArray($answer, $proc->getOutput());
+
+		$list = $answer['data'][$what] ?? null;
+
+		self::assertIsArray($list, $proc->getOutput());
+
+		return \array_column($list, $column);
+	}
 
 	/**
 	 * Returns the project for the given RDBMS.
