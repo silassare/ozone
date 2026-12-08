@@ -55,6 +55,12 @@ final class SignInPageRoutesProvider extends BaseService
 			->name('app:staff')
 			->withAuthenticatedUser()
 			->signInRoute('app:staff-sign-in');
+		// A page of an app served at `/staff`, whose sign-in page reads `next` as its own path.
+		$router->get('/staff/reports', $page)
+			->name('app:staff-reports')
+			->withAuthenticatedUser()
+			->signInRoute('app:staff-sign-in')
+			->signInBase('/staff');
 		$router->get('/vault', $page)
 			->name('app:vault')
 			->withAuthenticatedUser()

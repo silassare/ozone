@@ -456,6 +456,12 @@
 
 ### Added
 
+- **A signed-out visitor's address is written relative to its app**: the sign-in redirect's `next`
+  leaves out the scope's path, and the base a route names with `signInBase()` (an app served at
+  `/admin` of its scope), so the page that reads it reads a path of its own; a scope served on a
+  path wrote that path into `next` before. `RouteSharedOptions::signInBase()` and
+  `getSignInBase()`, inherited as `signInRoute()` is.
+
 - **`oz routes export` and `oz services export` read a scope**: `--scope <name>` exports the API
   routes and the REST services as that scope's own settings register them, so a front calling an
   API scope types the services that scope alone serves. Without it they read the root scope, as

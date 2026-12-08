@@ -334,6 +334,25 @@ final class RouteSharedOptionsTest extends TestCase
 		// None named: the project's, which the guard reads from its settings.
 		self::assertNull(TestUtils::route($router, 'public')->getOptions()->getSignInRoute());
 	}
+
+	public function testASignInBaseIsTheInnermostLevelsThatNamesOne(): void
+	{
+		$router = new Router();
+
+		$router->group('/admin', static function (Router $router): void {
+			$router->get('/orders', static fn () => null)->name('orders');
+			$router->get('/tools', static fn () => null)->name('tools')->signInBase('/admin/tools/');
+		})
+			->name('admin')
+			->signInBase('/admin');
+		$router->get('/public', static fn () => null)->name('public');
+
+		self::assertSame('/admin', TestUtils::route($router, 'admin.orders')->getOptions()->getSignInBase());
+		// Written without its trailing slash.
+		self::assertSame('/admin/tools', TestUtils::route($router, 'admin.tools')->getOptions()->getSignInBase());
+		// None named: the scope's own path alone is left out.
+		self::assertSame('', TestUtils::route($router, 'public')->getOptions()->getSignInBase());
+	}
 }
 
 /**

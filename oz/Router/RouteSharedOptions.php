@@ -72,6 +72,12 @@ class RouteSharedOptions
 	protected ?string $sign_in_route = null;
 
 	/**
+	 * The path under the scope's that a signed-out visitor's address is written relative to, null
+	 * when this level names none: see {@see self::signInBase()}.
+	 */
+	protected ?string $sign_in_base = null;
+
+	/**
 	 * @var array<string,string>
 	 */
 	protected array $route_params = [];
@@ -337,6 +343,34 @@ class RouteSharedOptions
 	public function getSignInRoute(): ?string
 	{
 		return $this->resolved()->sign_in_route;
+	}
+
+	/**
+	 * Names the path, under the scope's, that the address a signed-out visitor asked for is written
+	 * relative to when they are sent to sign in (`AuthUsers::SIGN_IN_NEXT_PARAM`): an app served at
+	 * `/admin` of its scope names `/admin`, so the sign-in page reads `next` as a path of its own.
+	 * The scope's own path is always left out of it; `''` leaves out nothing more.
+	 *
+	 * @param string $path `''`, or plain segments each after a `/`, as `/admin`
+	 *
+	 * @return $this
+	 */
+	public function signInBase(string $path): static
+	{
+		$this->sign_in_base = \rtrim($path, '/');
+
+		self::changed();
+
+		return $this;
+	}
+
+	/**
+	 * The path under the scope's this route or its parent names for {@see self::signInBase()},
+	 * `''` when none does.
+	 */
+	public function getSignInBase(): string
+	{
+		return $this->resolved()->sign_in_base;
 	}
 
 	/**
@@ -964,6 +998,7 @@ class RouteSharedOptions
 				: $parent?->resume_config,
 			host: $this->host ?? $parent?->host,
 			sign_in_route: $this->sign_in_route ?? $parent?->sign_in_route,
+			sign_in_base: $this->sign_in_base ?? $parent->sign_in_base ?? '',
 		);
 	}
 

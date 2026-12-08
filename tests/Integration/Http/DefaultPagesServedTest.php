@@ -202,6 +202,18 @@ final class DefaultPagesServedTest extends TestCase
 	}
 
 	/**
+	 * A route naming the base its app is served at writes the address asked for relative to it, so
+	 * that app's sign-in page reads a path of its own.
+	 */
+	public function testTheAddressAskedForIsWrittenUnderTheBaseTheRouteNames(): void
+	{
+		[$status, $page, $headers] = self::request('GET', '/staff/reports?week=2', [], ['Accept: text/html']);
+
+		self::assertSame(303, $status, $page);
+		self::assertSame('/staff/sign-in?next=' . \rawurlencode('/reports?week=2'), self::location($headers));
+	}
+
+	/**
 	 * A route naming its own sign-in route sends there rather than to the project's; one that names
 	 * itself answers its refusal, since sending a visitor to the page that refused them is a loop.
 	 */

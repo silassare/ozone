@@ -45,8 +45,9 @@ final readonly class ResolvedRouteOptions
 	 * `$guard_entries` holds guards or guard factories, `$form_declarations` is outermost first,
 	 * `$csrf_scope` is the scope of an explicit CSRF check, `$csrf_disabled` tells whether the
 	 * default check is off, `$resume_config` holds the `resumable()` scope and TTL, `$host` is the
-	 * host template a request must name (null: any host), and `$sign_in_route` the route a signed-out
-	 * visitor is sent to (null: the project's).
+	 * host template a request must name (null: any host), `$sign_in_route` the route a signed-out
+	 * visitor is sent to (null: the project's), and `$sign_in_base` the path under the scope's that
+	 * the address it asked for is written relative to (`''`: the scope's own).
 	 *
 	 * @param list<class-string<AuthenticationMethodInterface>>                    $authentication_methods
 	 * @param list<array{type: string, ...}>                                       $guard_descriptors
@@ -70,6 +71,7 @@ final readonly class ResolvedRouteOptions
 		public ?array $resume_config,
 		public ?string $host = null,
 		public ?string $sign_in_route = null,
+		public string $sign_in_base = '',
 	) {}
 
 	/**
