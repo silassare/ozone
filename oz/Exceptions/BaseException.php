@@ -15,6 +15,7 @@ namespace OZONE\Core\Exceptions;
 
 use Exception;
 use Gobl\CRUD\Exceptions\CRUDException;
+use Gobl\DBAL\Exceptions\DBALUniqueViolationException;
 use Gobl\DBAL\Types\Exceptions\TypesInvalidValueException;
 use Gobl\ORM\Exceptions\ORMQueryException;
 use OZONE\Core\App\Context;
@@ -418,6 +419,21 @@ abstract class BaseException extends Exception implements RichExceptionInterface
 			return new InvalidFormException(null, [
 				'type' => $msg,
 				'data' => $throwable->getData(),
+			], $throwable);
+		}
+
+		// A write meeting a unique key is a value already held by another row: the client's to
+		// change, so it is said on the field the form sent it in, by the name the form uses.
+		if ($throwable instanceof DBALUniqueViolationException) {
+			$table  = $throwable->getTable();
+			$fields = \array_map(
+				static fn (string $column): string => $table->getColumn($column)?->getName() ?? $column,
+				$throwable->getColumns()
+			);
+
+			return new InvalidFormException($throwable->getMessage(), [
+				'field'  => $fields[0] ?? null,
+				'fields' => $fields,
 			], $throwable);
 		}
 

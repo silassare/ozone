@@ -162,6 +162,7 @@ return [
 	'GOBL_ORM_RELATION_ATTACH_HELD_ELSEWHERE'                                  => 'Cet élément appartient déjà à un autre enregistrement.',
 	'GOBL_ORM_RELATION_REFUSES_WRITES'                                         => 'Cette relation ne peut pas être écrite.',
 	'GOBL_ORM_RELATION_NOT_A_CANDIDATE'                                        => "Ce choix n'est pas permis ici.",
+	'GOBL_UNIQUE_KEY_VIOLATION'                                                => 'Cette valeur est déjà utilisée par un autre enregistrement.',
 
 	// used in views templates
 	'OZ_VIEW_GO_HOME_BTN'                   => "Aller à l'accueil",

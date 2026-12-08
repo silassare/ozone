@@ -1073,6 +1073,12 @@
 
 ### Fixed
 
+- **A value another row already holds under a unique key is a 400 on its field, not a 500**: gobl's
+  `DBALUniqueViolationException` (a create or an update meeting a unique or primary key) is
+  converted by `BaseException::tryConvert()` into an `InvalidFormException`
+  `GOBL_UNIQUE_KEY_VIOLATION`, with `field` the first of the key's columns and `fields` all of
+  them, by the names the form uses. It fell through to `OZ_ERROR_INTERNAL`.
+
 - **A logged exception no longer holds a request for a minute**: `LogWriter` described a context
   array with `var_export()`, so an exception in it was exported with its whole trace and every
   argument down to it -- the request, the app -- writing tens of thousands of lines per entry and

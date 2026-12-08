@@ -85,7 +85,10 @@ final class RESTRelationWritesTest extends TestCase
 			'singular_name' => 'client',
 			'column_prefix' => 'client',
 			'columns'       => ['id' => $id, 'name' => ['type' => 'string', 'max' => 60]],
-			'constraints'   => [['type' => 'primary_key', 'columns' => ['id']]],
+			'constraints'   => [
+				['type' => 'primary_key', 'columns' => ['id']],
+				['type' => 'unique_key', 'columns' => ['name']],
+			],
 		]);
 		$proj->setSetting('oz.db.schema', 'accounts', [
 			'plural_name'   => 'accounts',
@@ -197,6 +200,21 @@ final class RESTRelationWritesTest extends TestCase
 		[, $list] = self::send($config, 'GET', "/accounts/{$id}/transactions");
 
 		self::assertSame(['one', 'two'], \array_column($list['data']['items'] ?? [], 'transaction_state'));
+	}
+
+	/**
+	 * A value another row already holds under a unique key is the client's to change: refused as a
+	 * form error on the field it was sent in, never as a server failure.
+	 */
+	#[DataProvider('provideDbConfig')]
+	public function testAValueAnotherRowHoldsIsRefusedOnItsField(DbTestConfig $config): void
+	{
+		[$status, $json] = self::send($config, 'POST', '/clients', ['name' => 'open']);
+
+		self::assertSame(400, $status, \json_encode($json));
+		self::assertSame('GOBL_UNIQUE_KEY_VIOLATION', $json['msg'], \json_encode($json));
+		self::assertSame('name', $json['data']['field'] ?? null, \json_encode($json));
+		self::assertSame(['name'], $json['data']['fields'] ?? null, \json_encode($json));
 	}
 
 	/**
