@@ -456,6 +456,10 @@
 
 ### Added
 
+- **`oz db ts-bundle --shapes-only`**: writes the shapes of the tables under `gobl/db/shapes/` and
+  nothing else, no entity, enum or bundle, for a build that reads the tables' structure without
+  taking the entities' runtime.
+
 - **A signed-out visitor's address is written relative to its app**: the sign-in redirect's `next`
   leaves out the scope's path, and the base a route names with `signInBase()` (an app served at
   `/admin` of its scope), so the page that reads it reads a path of its own; a scope served on a

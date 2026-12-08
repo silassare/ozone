@@ -476,12 +476,12 @@
             "source": {
                 "type": "git",
                 "url": "https://github.com/silassare/gobl.git",
-                "reference": "18a822291f9e70e578759f8ba177d9026a49b240"
+                "reference": "d6d2b0a5feb3307d2cdaee03b457290a741d23cd"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/silassare/gobl/zipball/18a822291f9e70e578759f8ba177d9026a49b240",
-                "reference": "18a822291f9e70e578759f8ba177d9026a49b240",
+                "url": "https://api.github.com/repos/silassare/gobl/zipball/d6d2b0a5feb3307d2cdaee03b457290a741d23cd",
+                "reference": "d6d2b0a5feb3307d2cdaee03b457290a741d23cd",
                 "shasum": ""
             },
             "require": {
@@ -546,7 +546,7 @@
                 "issues": "https://github.com/silassare/gobl/issues",
                 "source": "https://github.com/silassare/gobl/tree/main"
             },
-            "time": "2026-12-01T08:03:44+00:00"
+            "time": "2026-12-08T18:27:07+00:00"
         },
         {
             "name": "silassare/kli",
@@ -671,8 +671,7 @@
                 "issues": "https://github.com/silassare/php-utils/issues",
                 "source": "https://github.com/silassare/php-utils/tree/main"
             },
-            "time": "2026-12-04T12:26:53+00:00",
-            "published-time": "2026-12-04T12:27:01+00:00"
+            "time": "2026-12-04T12:26:53+00:00"
         },
         {
             "name": "symfony/deprecation-contracts",
@@ -9283,5 +9282,5 @@
     "platform-overrides": {
         "php": "8.5.13"
     },
-    "plugin-api-version": "2.11.0"
+    "plugin-api-version": "2.9.0"
 }

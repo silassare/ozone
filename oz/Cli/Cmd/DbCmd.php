@@ -115,6 +115,14 @@ final class DbCmd extends Command
 			)
 			->bool()
 			->def(false);
+		$ts_bundle->option('shapes-only', '', [], 3)
+			->description(
+				'Write the shapes and nothing else, under gobl/db/shapes: no entity, no enum, no bundle.'
+					. ' For a build reading the tables\' structure, which then needs "@oweb-io/schema"'
+					. ' and not the entities\' runtime.'
+			)
+			->bool()
+			->def(false);
 		$ts_bundle->handler($this->tsBundle(...));
 
 		// action: dart bundle
@@ -387,10 +395,13 @@ final class DbCmd extends Command
 		$tables = $db->getTables();
 		$gen    = new CSGeneratorTS($db);
 
+		$only = (bool) $args->get('shapes-only');
+
 		$gen->generateShapes((bool) $args->get('shapes'));
+		$gen->generateShapesOnly($only);
 		$gen->generate($tables, $dir);
-		$cli->success('TypeScript entities bundle generated.')
-			->info(PathUtils::resolve($dir, 'gobl'));
+		$cli->success($only ? 'TypeScript shapes generated.' : 'TypeScript entities bundle generated.')
+			->info(PathUtils::resolve($dir, $only ? 'gobl/db/shapes' : 'gobl'));
 
 		$this->warnTablesNotInstalled(self::tablesNotInstalled());
 	}

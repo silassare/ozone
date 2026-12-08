@@ -303,6 +303,26 @@ final class DbBuildTest extends TestCase
 		self::assertSame($php, (string) \file_get_contents($base));
 	}
 
+	/**
+	 * `--shapes-only`: the shapes a build reads the tables' structure from, and none of the entities
+	 * or the bundle a page would import.
+	 */
+	#[DataProvider('provideDbConfig')]
+	public function testTheShapesAreWrittenAloneWhereAskedForAlone(DbTestConfig $config): void
+	{
+		$proj = self::getProject($config);
+		$dir  = $proj->getPath() . '/shapes-only';
+
+		\is_dir($dir) || \mkdir($dir, 0o755, true);
+
+		$proj->oz('db', 'ts-bundle', '--dir=' . $dir, '--shapes-only')->mustRun();
+
+		self::assertFileExists($dir . '/gobl/db/shapes/index.ts');
+		self::assertNotEmpty(\glob($dir . '/gobl/db/shapes/*Shape.ts'));
+		self::assertFileDoesNotExist($dir . '/gobl/index.ts');
+		self::assertDirectoryDoesNotExist($dir . '/gobl/db/base');
+	}
+
 	// -------------------------------------------------------------------------
 	// Data provider
 	// -------------------------------------------------------------------------
