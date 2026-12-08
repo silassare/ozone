@@ -1,5 +1,11 @@
 ## Unreleased
 
+- **A logged exception no longer holds a request for a minute**: `LogWriter` described a context
+  array with `var_export()`, so an exception in it was exported with its whole trace and every
+  argument down to it -- the request, the app -- writing tens of thousands of lines per entry and
+  logging each circular reference it met; a page that logged a warning did not answer. An array is
+  now described entry by entry, an exception as its text (message, file, line, trace without
+  arguments), any other object by its type or its JSON, nesting bounded.
 ### Breaking changes
 
 - **A release checks itself on its server before it serves**: `oz deploy run` runs `oz doctor check`

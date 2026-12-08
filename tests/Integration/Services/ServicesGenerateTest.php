@@ -309,8 +309,7 @@ final class ServicesGenerateTest extends TestCase
 		string $what,
 		string $column,
 		string ...$options
-	): array
-	{
+	): array {
 		$proc = $proj->oz($what, 'export', '--json', ...$options);
 		$proc->mustRun();
 

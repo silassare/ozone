@@ -169,17 +169,31 @@ class LogWriter implements LogWriterInterface
 		return (string) \preg_replace('~(\.log)?$~', '.' . $index . '$1', $this->log_file, 1);
 	}
 
+	/** How deep a logged array is described: what lies further is said as `[...]`. */
+	protected const int DESCRIBE_DEPTH = 6;
+
 	/**
 	 * Returns a string representation of a value to be logged.
+	 *
+	 * An array is described entry by entry, never through `var_export()`: a context names an
+	 * exception, whose trace holds the arguments of every call down to it -- the request, the app --
+	 * and exporting that graph wrote tens of thousands of lines per entry, warned of each circular
+	 * reference it met (each warning logged in turn), and held a request for most of a minute. An
+	 * exception is its text, which names its trace without the arguments; any other object, its
+	 * type, or its JSON where it says how it is written.
 	 */
-	protected static function describe(mixed $value): string
+	protected static function describe(mixed $value, int $depth = 0): string
 	{
 		$prev_sep = "\n========previous========\n";
 
-		if (\is_scalar($value)) {
+		if (null === $value) {
+			$log = 'null';
+		} elseif (\is_bool($value)) {
+			$log = $value ? 'true' : 'false';
+		} elseif (\is_scalar($value)) {
 			$log = (string) $value;
 		} elseif (\is_array($value)) {
-			$log = \var_export($value, true);
+			$log = self::describeArray($value, $depth);
 		} elseif ($value instanceof Throwable) {
 			$e   = $value;
 			$log = BaseException::throwableToString($e);
@@ -195,5 +209,32 @@ class LogWriter implements LogWriterInterface
 		}
 
 		return \str_replace(['\n', '\t', '\/'], ["\n", "\t", '/'], $log);
+	}
+
+	/**
+	 * An array as `key => value` lines, each value described as {@see self::describe()} describes
+	 * it, nested arrays indented, and nothing below {@see self::DESCRIBE_DEPTH}.
+	 *
+	 * @param array<mixed> $value
+	 */
+	protected static function describeArray(array $value, int $depth): string
+	{
+		if ([] === $value) {
+			return '[]';
+		}
+
+		if ($depth >= self::DESCRIBE_DEPTH) {
+			return '[...]';
+		}
+
+		$indent = \str_repeat('  ', $depth + 1);
+		$lines  = [];
+
+		foreach ($value as $key => $item) {
+			$said    = self::describe($item, $depth + 1);
+			$lines[] = $indent . $key . ' => ' . \str_replace("\n", "\n" . $indent, $said);
+		}
+
+		return "[\n" . \implode("\n", $lines) . "\n" . \str_repeat('  ', $depth) . ']';
 	}
 }
