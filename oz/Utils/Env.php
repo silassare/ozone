@@ -140,7 +140,13 @@ class Env
 						break;
 
 					case 'number':
-						$editor->upset($key, $options['value']);
+						if (!\is_numeric($options['value'])) {
+							throw new RuntimeException('Invalid number value.')
+								->suspectObject((object) $patch_envs, $key . '.value');
+						}
+
+						// Written as its text: the editor writes strings.
+						$editor->upset($key, (string) $options['value']);
 
 						break;
 

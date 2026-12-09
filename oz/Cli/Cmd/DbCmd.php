@@ -644,15 +644,14 @@ final class DbCmd extends Command
 	 *
 	 * @param array{rdbms: string, host: string, port: int, name: string, user: string} $made
 	 *
-	 * @return array<string, array{type: string, value: string}|int>
+	 * @return array<string, array{type: string, value: int|string}>
 	 */
 	private static function envOf(array $made, #[SensitiveParameter] string $pass): array
 	{
 		return [
 			'OZ_DB_RDBMS' => ['type' => 'string', 'value' => $made['rdbms']],
 			'OZ_DB_HOST'  => ['type' => 'string', 'value' => $made['host']],
-			// A number as it is: the `number` type of a patch hands an int to an editor of strings.
-			'OZ_DB_PORT'  => $made['port'],
+			'OZ_DB_PORT'  => ['type' => 'number', 'value' => $made['port']],
 			'OZ_DB_NAME'  => ['type' => 'string', 'value' => $made['name']],
 			'OZ_DB_USER'  => ['type' => 'string', 'value' => $made['user']],
 			'OZ_DB_PASS'  => ['type' => 'string', 'value' => $pass],

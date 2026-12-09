@@ -157,6 +157,38 @@ final class EnvWithoutAppTest extends TestCase
 		$env->patch(['OZ_PROBE_VALUE' => 'written']);
 	}
 
+	/**
+	 * Each type of a patch is written and read back as that type: a number as a number, a text
+	 * quoted, a boolean as a word.
+	 */
+	public function testAPatchWritesEachTypeAndReadsItBack(): void
+	{
+		$file = \tempnam(\sys_get_temp_dir(), 'oz_env_patch_');
+
+		try {
+			new Env($file)->patch([
+				'OZ_PROBE_PORT'  => ['type' => 'number', 'value' => 5432],
+				'OZ_PROBE_RATIO' => ['type' => 'number', 'value' => 1.5],
+				'OZ_PROBE_NAME'  => ['type' => 'string', 'value' => 'a name # with a hash'],
+				'OZ_PROBE_ON'    => ['type' => 'bool', 'value' => true],
+			]);
+
+			$read = new Env($file);
+
+			self::assertSame(5432, $read->get('OZ_PROBE_PORT'));
+			self::assertSame(1.5, $read->get('OZ_PROBE_RATIO'));
+			self::assertSame('a name # with a hash', $read->get('OZ_PROBE_NAME'));
+			self::assertTrue($read->get('OZ_PROBE_ON'));
+
+			$this->expectException(RuntimeException::class);
+			$this->expectExceptionMessageIsOrContains('Invalid number value.');
+
+			new Env($file)->patch(['OZ_PROBE_PORT' => ['type' => 'number', 'value' => 'many']]);
+		} finally {
+			\unlink($file);
+		}
+	}
+
 	private function export(array $values): void
 	{
 		foreach ($values as $key => $value) {
