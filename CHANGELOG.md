@@ -2,6 +2,14 @@
 
 ### Breaking changes
 
+- **`DoCrypt` authenticates what it encrypts**: encrypt-then-MAC, an HMAC-SHA256 tag over the
+  cypher's name, the IV and the ciphertext, under a key apart from the encryption key, checked in
+  constant time before anything is decrypted. A message altered, cut, made under another pass
+  phrase or with another cypher is refused (`false`); before, a bit flipped in the IV flipped the
+  same bit of the plaintext, and a padding error could tell an attacker about it. Text encrypted
+  before cannot be read now: a job queued with an encrypted payload before the upgrade fails, and
+  is queued again.
+
 - **A release checks itself on its server before it serves**: `oz deploy run` runs `oz doctor check`
   from the new release, after `build` and before `go-live` (`Releaser::STEP_DOCTOR`), and a failed
   check stops it with the live release untouched. A check only CI ran before -- the database the
@@ -1097,6 +1105,10 @@
 - `REST\Enums\RESTFulAction`, the action table driving `RESTFulService` routes and docs (`REST\RESTFulApiDoc`); `RESTFulService::beforeAction()` / `afterAction()` hooks and `configureRoute()` for per-action guards, forms or middlewares; `RESTFulService::routeName()` accepts a `RESTFulAction`.
 
 ### Fixed
+
+- **`Env::patch()` writes a `number`**: its `number` type handed an int to an editor taking only
+  strings, so every such patch threw a `TypeError`; it is written as its text now, and a value that
+  is not a number is refused saying so.
 
 - **A value another row already holds under a unique key is a 400 on its field, not a 500**: gobl's
   `DBALUniqueViolationException` (a create or an update meeting a unique or primary key) is
