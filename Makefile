@@ -100,11 +100,15 @@ test-unit:
 	$(RUN_NODEPS) $(PHPUNIT) --testsuite Unit --testdox $(NARROW)
 
 ## Run the Redis, Memcached, MinIO and ClamAV tests against their servers; a missing server fails
+#
+# ClamAV runs last and alone, and is stopped after: clamd holds about 3 GB, and beside it a Docker VM
+# of 6 GB stalls on memory until MinIO answers nothing for 30 s and the multipart tests time out.
 test-services:
-	$(DOCKER_COMPOSE) --profile clamav up -d --wait clamav
 	$(RUN) env OZ_TEST_REDIS_REQUIRED=1 OZ_TEST_MEMCACHED_REQUIRED=1 OZ_TEST_MINIO_REQUIRED=1 \
-		OZ_TEST_CLAMAV_REQUIRED=1 \
-		$(PHPUNIT) --group redis --group memcached --group minio --group clamav --testdox
+		$(PHPUNIT) --group redis --group memcached --group minio --testdox
+	$(DOCKER_COMPOSE) --profile clamav up -d --wait clamav
+	$(RUN) env OZ_TEST_CLAMAV_REQUIRED=1 $(PHPUNIT) --group clamav --testdox; \
+		status=$$?; $(DOCKER_COMPOSE) --profile clamav stop clamav; exit $$status
 
 ## Serve OZone from real FrankenPHP, RoadRunner and Swoole servers and test it over HTTP; a missing server fails
 test-runtimes:
