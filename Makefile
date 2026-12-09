@@ -122,9 +122,12 @@ test-runtimes:
 # reached or a container the kernel kills (exit 137) fails it with nothing wrong in `oz/`. Being a
 # prerequisite of `test`, it stopped the run before `test-integration`, which is the suite that had
 # something to say. Run it on its own when the provisioning code changes, and before a release.
+#
+# The files are named: a group alone is chosen after every class's data provider has run, and the
+# integration suite's refuse to run without its database servers, which this target does not start.
 test-provision:
 	OZ_TEST_PROVISION_REQUIRED=1 vendor/bin/phpunit -c phpunit.xml.dist --do-not-record-test-run-history \
-		--group provision --testdox
+		--group provision --testdox tests/Integration/Cli/ServerProvisionTest.php tests/Integration/Cli/ServerOverSshTest.php
 
 ## Read the nginx vhost `oz deploy init` generates with a real nginx and PHP-FPM (runs on the host: it drives Docker)
 #
