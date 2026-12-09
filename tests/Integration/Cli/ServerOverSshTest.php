@@ -15,6 +15,7 @@ namespace OZONE\Tests\Integration\Cli;
 
 use Override;
 use OZONE\Core\Cli\Process as OZProcess;
+use OZONE\Core\Cli\Server\HostFacts;
 use OZONE\Core\Cli\Server\SshHost;
 use OZONE\Core\Exceptions\RuntimeException;
 use PHPUnit\Framework\Attributes\CoversNothing;
@@ -226,6 +227,44 @@ final class ServerOverSshTest extends TestCase
 		}
 	}
 
+	/**
+	 * A port only the server's own loopback reaches, here its sshd, answers on this machine through
+	 * the tunnel, and stops answering once it is closed. Alpine's sshd refuses every forward
+	 * (`AllowTcpForwarding no`): a connection there reads nothing, and the tunnel says why.
+	 */
+	#[DataProvider('providePlatforms')]
+	public function testATunnelReachesWhatListensOnTheServersOwnLoopback(string $platform): void
+	{
+		$tunnel = $this->host($platform)->tunnel(22);
+
+		try {
+			self::assertTrue($tunnel->isOpen());
+
+			$socket = \fsockopen('127.0.0.1', $tunnel->port, $errno, $error, 5.0);
+
+			self::assertNotFalse($socket, $error);
+
+			\stream_set_timeout($socket, 5);
+
+			$banner = (string) \fgets($socket);
+
+			\fclose($socket);
+
+			if ('alpine' === $platform) {
+				self::assertSame('', $banner);
+				self::assertStringContainsString('administratively prohibited', (string) $tunnel->refusal());
+			} else {
+				self::assertStringStartsWith('SSH-2.0-', $banner);
+				self::assertNull($tunnel->refusal());
+			}
+		} finally {
+			$tunnel->close();
+		}
+
+		self::assertFalse($tunnel->isOpen());
+		self::assertFalse(@\fsockopen('127.0.0.1', $tunnel->port, $errno, $error, 1.0));
+	}
+
 	#[DataProvider('providePlatforms')]
 	public function testThePackageManagerOfTheServerIsDetected(string $platform): void
 	{
@@ -262,6 +301,18 @@ final class ServerOverSshTest extends TestCase
 		self::assertSame(0, $json['error']);
 		self::assertTrue($json['data']['provisioned']);
 		self::assertContains('web:nginx', \array_column($json['data']['steps'], 'step'));
+
+		// And what the server is, read there: its system, its size, its PHP; no Node was asked for.
+		$facts = $json['data']['facts'];
+
+		self::assertSame(
+			HostFacts::system(self::exec($platform, 'cat /etc/os-release')['output']),
+			$facts['system']
+		);
+		self::assertSame(\trim(self::exec($platform, 'php -r \'echo PHP_VERSION;\'')['output']), $facts['php']);
+		self::assertGreaterThan(0, $facts['cpus']);
+		self::assertGreaterThan(0, $facts['memory']);
+		self::assertNull($facts['node']);
 
 		$again = $this->oz($platform, ['server', 'provision', '--yes', '--web-server=nginx', '--db=none', '--ssh-port=22']);
 

@@ -19,6 +19,7 @@ use Kli\Table\KliTable;
 use Override;
 use OZONE\Core\Cli\Command;
 use OZONE\Core\Cli\Server\Enums\PackageManager;
+use OZONE\Core\Cli\Server\HostFacts;
 use OZONE\Core\Cli\Server\Interfaces\HostInterface;
 use OZONE\Core\Cli\Server\Provisioner;
 use OZONE\Core\Cli\Server\ProvisionManifest;
@@ -125,7 +126,8 @@ final class ServerCmd extends Command
 	public function status(KliArgs $args): void
 	{
 		$cli      = $this->getCli();
-		$manifest = ProvisionManifest::load((string) $args->get('manifest'), self::hostFromArgs($args));
+		$host     = self::hostFromArgs($args);
+		$manifest = ProvisionManifest::load((string) $args->get('manifest'), $host);
 		$steps    = $manifest->steps();
 
 		if ($args->get('json')) {
@@ -136,6 +138,7 @@ final class ServerCmd extends Command
 					'step'       => $step,
 					'applied_at' => $manifest->at($step),
 				], $steps),
+				'facts'       => HostFacts::of($host)->toArray(),
 			]);
 		}
 

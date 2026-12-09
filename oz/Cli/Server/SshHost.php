@@ -83,6 +83,59 @@ final readonly class SshHost implements HostInterface
 	 */
 	public function sshCommand(string $command): array
 	{
+		return [...$this->clientArgs(true), $this->destination, '--', $command];
+	}
+
+	/**
+	 * Forwards a port of this machine's loopback to a port the host reaches, which is how a database
+	 * listening on the server's own 127.0.0.1 is reached from here: nothing is installed there.
+	 *
+	 * @param int    $remote_port the port, as the host reaches it
+	 * @param string $remote_host the address, as the host reaches it: its own loopback by default
+	 */
+	public function tunnel(int $remote_port, string $remote_host = '127.0.0.1'): SshTunnel
+	{
+		return SshTunnel::open(
+			fn (int $local_port): array => [
+				...self::withFirst($this->clientArgs(false), ['-o', 'LogLevel=INFO']),
+				'-N',
+				'-o',
+				'ExitOnForwardFailure=yes',
+				'-L',
+				\sprintf('127.0.0.1:%d:%s:%d', $local_port, $remote_host, $remote_port),
+				$this->destination,
+			],
+			$this->describe()
+		);
+	}
+
+	/**
+	 * A command line with options put right after the client's name, ahead of what
+	 * `OZ_SSH_COMMAND` adds: `ssh` keeps the first value an option is given.
+	 *
+	 * A tunnel logs at INFO whatever the caller's level, since that is where the client says a
+	 * server refused a forward ({@see SshTunnel::refusal()}); its output is read for that alone.
+	 *
+	 * @param list<string> $command
+	 * @param list<string> $options
+	 *
+	 * @return list<string>
+	 */
+	private static function withFirst(array $command, array $options): array
+	{
+		return [$command[0], ...$options, ...\array_slice($command, 1)];
+	}
+
+	/**
+	 * The client and its options, before the destination.
+	 *
+	 * @param bool $shared whether to use the shared connection; a tunnel has its own, so closing it
+	 *                     never closes another command's
+	 *
+	 * @return list<string>
+	 */
+	private function clientArgs(bool $shared): array
+	{
 		$args = [
 			...self::client(),
 			'-p',
@@ -101,13 +154,19 @@ final readonly class SshHost implements HostInterface
 			'ServerAliveInterval=15',
 			'-o',
 			'ServerAliveCountMax=4',
-			'-o',
-			'ControlMaster=auto',
-			'-o',
-			'ControlPath=' . self::controlDir() . '/oz-ssh-%C',
-			'-o',
-			'ControlPersist=60',
 		];
+
+		if ($shared) {
+			\array_push(
+				$args,
+				'-o',
+				'ControlMaster=auto',
+				'-o',
+				'ControlPath=' . self::controlDir() . '/oz-ssh-%C',
+				'-o',
+				'ControlPersist=60'
+			);
+		}
 
 		if (null !== $this->identity && '' !== $this->identity) {
 			\array_push($args, '-i', $this->identity, '-o', 'IdentitiesOnly=yes');
@@ -116,8 +175,6 @@ final readonly class SshHost implements HostInterface
 		foreach ($this->options as $option) {
 			\array_push($args, '-o', $option);
 		}
-
-		\array_push($args, $this->destination, '--', $command);
 
 		return $args;
 	}

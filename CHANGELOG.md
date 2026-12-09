@@ -471,6 +471,13 @@
   the project's `.env` (`--json` answers it, without the password). It refuses a database or a user
   that exists already, and a failure part way takes back what the run made. `--name` defaults to
   the project's name (`DbCmd::databaseNameOf()`), `--user` to the database's.
+- **`oz server status --json` says what the host is** (`facts`): its system, processors, memory, PHP
+  and Node, read on the host itself, so over SSH they are the server's (`HostFacts`).
+- **`SshHost::tunnel()` forwards a port of this machine's loopback to one the server reaches**, its
+  own 127.0.0.1 by default, which is how a database that listens there is reached without
+  installing anything on it (`SshTunnel`: its local `port`, `close()`). It is handed over once its
+  port answers; a server that refuses forwards (`AllowTcpForwarding no`, Alpine's default) is named
+  by `refusal()`, since the tunnel itself opens there.
 - **`oz server provision --db=` makes the database's administrator**: a step `db:<type>:admin`
   creates `oz_admin` through the root's socket login (on PostgreSQL with `CREATEDB` and `CREATEROLE`
   and what it needs to hand a database to a role it made, PostgreSQL 16 and later), its password
