@@ -55,7 +55,7 @@ final class DbCmd extends Command
 	/** The types `oz db create` makes a database of. */
 	public const array CREATE_TYPES = [SQLite::NAME, ...DatabaseAdmin::TYPES];
 
-	/** Where `oz db create` reads the database server's administrator from: the environment. */
+	/** Where `oz db create` and `oz db check-admin` read the server's administrator from: the environment. */
 	public const string ADMIN_USER = 'OZ_DB_ADMIN_USER';
 
 	/** The administrator's password, read from the environment as {@see self::ADMIN_USER} is. */
@@ -190,6 +190,27 @@ final class DbCmd extends Command
 			->def('');
 		self::withJsonSupport($create);
 		$create->handler($this->create(...));
+
+		// action: prove a server's administrator can make a project's database
+		$check_admin = $this->action(
+			'check-admin',
+			'Prove the database server\'s administrator can make a database, a user and the grant between them, leaving nothing behind.'
+		);
+		$check_admin->option('rdbms', 'r')
+			->description('The server\'s type: ' . \implode(', ', DatabaseAdmin::TYPES) . '.')
+			->required()
+			->string()
+			->pattern('~^(' . \implode('|', DatabaseAdmin::TYPES) . ')$~', '"%s" is not a database server type.');
+		$check_admin->option('host')
+			->description('The database server\'s host, as the projects reach it.')
+			->string(1, 255)
+			->def('localhost');
+		$check_admin->option('port', 'p')
+			->description('The database server\'s port; the type\'s own by default.')
+			->number()
+			->def(0);
+		self::withJsonSupport($check_admin);
+		$check_admin->handler($this->checkAdmin(...));
 
 		// action: backup database
 		$backup = $this->action('backup', 'Backup database.');
@@ -561,24 +582,12 @@ final class DbCmd extends Command
 
 			$env->patch(self::envOf($made, ''));
 		} else {
-			$admin_user = \getenv(self::ADMIN_USER);
-			$admin_pass = \getenv(self::ADMIN_PASS);
-
-			if (!\is_string($admin_user) || '' === $admin_user) {
-				throw new RuntimeException(\sprintf(
-					'Creating a %s database needs the server\'s administrator: set %s and %s in the environment.',
-					$rdbms,
-					self::ADMIN_USER,
-					self::ADMIN_PASS
-				));
-			}
-
 			$host  = (string) $args->get('host');
 			$port  = (int) $args->get('port');
 			$port  = $port > 0 ? $port : DatabaseAdmin::DEFAULT_PORTS[$rdbms];
 			$user  = (string) $args->get('user');
 			$user  = '' === $user ? \substr($name, 0, DatabaseAdmin::MYSQL_USER_MAX) : $user;
-			$admin = DatabaseAdmin::connect($rdbms, $host, $port, $admin_user, \is_string($admin_pass) ? $admin_pass : '');
+			$admin = self::adminOf($rdbms, $host, $port, 'Creating a %s database');
 
 			if ($admin->databaseExists($name)) {
 				throw new RuntimeException(\sprintf('The database "%s" exists already on %s: give another --name.', $name, $host));
@@ -592,19 +601,8 @@ final class DbCmd extends Command
 			$pass = \bin2hex(\random_bytes(24));
 
 			try {
-				$admin->createUser($user, $pass);
-				$admin->createDatabase($name, $user);
-				$admin->grantAll($name, $user);
+				$admin->createOwned($name, $user, $pass);
 			} catch (Throwable $t) {
-				// Taken back in the reverse order, each on its own: the database may hold the user.
-				foreach ([static fn () => $admin->dropDatabase($name), static fn () => $admin->dropUser($user)] as $undo) {
-					try {
-						$undo();
-					} catch (Throwable) {
-						// What could not be taken back is named by the error below.
-					}
-				}
-
 				throw new RuntimeException(\sprintf('The database "%s" could not be created on %s.', $name, $host), null, $t);
 			}
 
@@ -624,6 +622,56 @@ final class DbCmd extends Command
 			'' === $made['user'] ? '' : \sprintf(' and its user "%s" on %s', $made['user'], $made['host']),
 			$env->getPath()
 		));
+	}
+
+	/**
+	 * Proves the server's administrator, read from the environment, can do what `create` and a
+	 * deploy do with it.
+	 */
+	private function checkAdmin(KliArgs $args): void
+	{
+		$cli   = $this->getCli();
+		$rdbms = (string) $args->get('rdbms');
+		$host  = (string) $args->get('host');
+		$port  = (int) $args->get('port');
+		$port  = $port > 0 ? $port : DatabaseAdmin::DEFAULT_PORTS[$rdbms];
+		$admin = self::adminOf($rdbms, $host, $port, 'Checking a %s server');
+
+		$admin->proveRights();
+
+		if ($args->get('json')) {
+			$cli->writeJson(['rdbms' => $rdbms, 'host' => $host, 'port' => $port, 'user' => (string) \getenv(self::ADMIN_USER)]);
+		}
+
+		$cli->success(\sprintf(
+			'The administrator of %s on %s:%d made a database, a user and the grant between them, and took them away again.',
+			$rdbms,
+			$host,
+			$port
+		));
+	}
+
+	/**
+	 * The server's administrator, reached with what the environment holds, never with arguments a
+	 * process list would show.
+	 *
+	 * @param string $doing what needs it, a format taking the type, for the error naming what to set
+	 */
+	private static function adminOf(string $rdbms, string $host, int $port, string $doing): DatabaseAdmin
+	{
+		$admin_user = \getenv(self::ADMIN_USER);
+		$admin_pass = \getenv(self::ADMIN_PASS);
+
+		if (!\is_string($admin_user) || '' === $admin_user) {
+			throw new RuntimeException(\sprintf(
+				$doing . ' needs the server\'s administrator: set %s and %s in the environment.',
+				$rdbms,
+				self::ADMIN_USER,
+				self::ADMIN_PASS
+			));
+		}
+
+		return DatabaseAdmin::connect($rdbms, $host, $port, $admin_user, \is_string($admin_pass) ? $admin_pass : '');
 	}
 
 	/**

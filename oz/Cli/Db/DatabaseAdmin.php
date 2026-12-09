@@ -17,7 +17,9 @@ use Gobl\DBAL\Drivers\MySQL\MySQL;
 use Gobl\DBAL\Drivers\PostgreSQL\PostgreSQL;
 use InvalidArgumentException;
 use PDO;
+use RuntimeException;
 use SensitiveParameter;
+use Throwable;
 
 /**
  * A database server as its administrator reaches it: what only an administrator may do, which is
@@ -44,6 +46,9 @@ final class DatabaseAdmin
 
 	/** The port each server listens on unless told otherwise. */
 	public const array DEFAULT_PORTS = [MySQL::NAME => 3306, PostgreSQL::NAME => 5432];
+
+	/** What the names of {@see self::proveRights()}'s throwaway database and user start with. */
+	public const string CHECK_PREFIX = 'oz_check_';
 
 	private function __construct(private readonly PDO $pdo, public readonly string $type) {}
 
@@ -163,6 +168,64 @@ final class DatabaseAdmin
 			self::name($name),
 			$this->userName($user)
 		));
+	}
+
+	/**
+	 * Makes a user, a database it owns and the grant between them, or nothing: a failure part way
+	 * takes back what was made, in the reverse order and each on its own, since the database may hold
+	 * the user, and then names the step that failed.
+	 *
+	 * @throws RuntimeException naming the step that failed, the server's error as its previous
+	 */
+	public function createOwned(string $name, string $user, #[SensitiveParameter] string $pass): void
+	{
+		$steps = [
+			'create the user'     => fn () => $this->createUser($user, $pass),
+			'create the database' => fn () => $this->createDatabase($name, $user),
+			'grant the user every right on the database' => fn () => $this->grantAll($name, $user),
+		];
+
+		foreach ($steps as $step => $run) {
+			try {
+				$run();
+			} catch (Throwable $t) {
+				foreach ([fn () => $this->dropDatabase($name), fn () => $this->dropUser($user)] as $undo) {
+					try {
+						$undo();
+					} catch (Throwable) {
+						// What could not be taken back is left for the error below to explain.
+					}
+				}
+
+				throw new RuntimeException(\sprintf('The administrator could not %s: %s', $step, $t->getMessage()), 0, $t);
+			}
+		}
+	}
+
+	/**
+	 * Proves the administrator can do what a project's database needs of it: makes a throwaway
+	 * user and database with the grant between them, then takes both away. Nothing is left on the
+	 * server either way.
+	 *
+	 * @throws RuntimeException naming the step that failed
+	 */
+	public function proveRights(): void
+	{
+		// Random, so two checks at once and a project's own names never meet.
+		$name = self::CHECK_PREFIX . \bin2hex(\random_bytes(6));
+
+		$this->createOwned($name, $name, \bin2hex(\random_bytes(24)));
+
+		try {
+			$this->dropDatabase($name);
+			$this->dropUser($name);
+		} catch (Throwable $t) {
+			throw new RuntimeException(\sprintf(
+				'The administrator made "%s" but could not take it away again: drop that database and user by hand. %s',
+				$name,
+				$t->getMessage()
+			), 0, $t);
+		}
 	}
 
 	/**
