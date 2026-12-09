@@ -66,7 +66,7 @@ final class DoctorCheckHookTest extends TestCase
 
 				public static function reports(DoctorCheckHook $hook): void
 				{
-					$hook->add('Witness', 'warn', 'something to look at', 'Look at it.');
+					$hook->add('Witness', 'warn', 'something to look at', 'Look at it.', ['witness', 'look']);
 				}
 
 				public static function broken(DoctorCheckHook $hook): void
@@ -92,7 +92,13 @@ final class DoctorCheckHookTest extends TestCase
 		$checks = \array_column($out['data']['checks'] ?? [], null, 'name');
 
 		self::assertSame(
-			['name' => 'Witness', 'status' => 'warn', 'detail' => 'something to look at', 'fix' => 'Look at it.'],
+			[
+				'name'   => 'Witness',
+				'status' => 'warn',
+				'detail' => 'something to look at',
+				'fix'    => 'Look at it.',
+				'run'    => ['witness', 'look'],
+			],
 			$checks['Witness'] ?? null
 		);
 		self::assertSame('fail', $checks["{$ns}\\DoctorWitness::broken"]['status'] ?? null);

@@ -456,6 +456,12 @@
 
 ### Added
 
+- **A doctor check says the command that fixes it**: each row of `oz doctor check --json` carries
+  `run`, the `oz` arguments that apply its fix where one command asking nothing does
+  (`["migrations", "run"]`, `["maintenance", "off"]`, `["project", "build"]`), and `[]` where the fix
+  is only described in `fix`. A tool reading the report runs them to apply the fix instead of
+  telling a person what to type. A plugin gives its own with `DoctorCheckHook::add()`'s new last
+  argument; `DoctorCmd::row()` builds a row, its shape the `DoctorCheck` psalm type.
 - **`DoctorCmd::STATUSES`**: the words a check's `status` takes in `oz doctor check --json`, for a
   tool reading that answer.
 

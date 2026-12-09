@@ -54,6 +54,13 @@ use Throwable;
  *
  * Answers "can this machine run OZone, and is this project able to start?" in one place, so the
  * `install` script only has to check PHP itself and can point here for everything else.
+ *
+ * A check is a row: its name, its status, what it found, what to do about it (`fix`, for a person
+ * to read, empty when nothing is to be done) and, where doing it is one `oz` command that asks
+ * nothing, that command's arguments (`run`, empty otherwise), so a tool reading `--json` can offer
+ * to apply the fix instead of only describing it.
+ *
+ * @psalm-type DoctorCheck = array{name: string, status: string, detail: string, fix: string, run: list<string>}
  */
 final class DoctorCmd extends Command
 {
@@ -93,7 +100,7 @@ final class DoctorCmd extends Command
 	 * with a table made by `makeAuthUserTable()`: what sign-up, `oz auth-users` and the email and
 	 * phone columns use where no type is named. A project without `oz_users` names one of its own.
 	 *
-	 * @return list<array{name: string, status: string, detail: string, fix: string}>
+	 * @return list<DoctorCheck>
 	 */
 	public static function defaultAuthUserTypeChecks(): array
 	{
@@ -126,7 +133,7 @@ final class DoctorCmd extends Command
 	 * into another scope reads that scope's as well, for good: PHP cannot unload a class. Of two
 	 * scopes declaring one class, the first to load it wins, so the other scope runs the wrong one.
 	 *
-	 * @return list<array{name: string, status: string, detail: string, fix: string}>
+	 * @return list<DoctorCheck>
 	 */
 	public static function scopeClassesChecks(): array
 	{
@@ -170,7 +177,7 @@ final class DoctorCmd extends Command
 	 * serves the public files directory on: its document root is `public/`, which links that
 	 * directory.
 	 *
-	 * @return list<array{name: string, status: string, detail: string, fix: string}>
+	 * @return list<DoctorCheck>
 	 */
 	public static function publicFilesChecks(): array
 	{
@@ -217,7 +224,7 @@ final class DoctorCmd extends Command
 	 * Each listener run on its own: one that throws is a failed check naming it, and the others
 	 * still report, since a report one broken plugin could empty is a report nobody can trust.
 	 *
-	 * @return list<array{name: string, status: string, detail: string, fix: string}>
+	 * @return list<DoctorCheck>
 	 */
 	private static function pluginChecks(): array
 	{
@@ -261,7 +268,7 @@ final class DoctorCmd extends Command
 	/**
 	 * Checks that do not need a project.
 	 *
-	 * @return list<array{name: string, status: string, detail: string, fix: string}>
+	 * @return list<DoctorCheck>
 	 */
 	private function environmentChecks(): array
 	{
@@ -307,7 +314,7 @@ final class DoctorCmd extends Command
 	 * command line it is this one unless `OZ_PHP_CLI_BINARY` says otherwise, so what fails here is
 	 * mostly the setting, which a request would have refused the same way.
 	 *
-	 * @return array{name: string, status: string, detail: string, fix: string}
+	 * @return DoctorCheck
 	 */
 	private static function phpCliCheck(): array
 	{
@@ -329,7 +336,7 @@ final class DoctorCmd extends Command
 	/**
 	 * Checks that need a loaded project. Empty outside one.
 	 *
-	 * @return list<array{name: string, status: string, detail: string, fix: string}>
+	 * @return list<DoctorCheck>
 	 */
 	private function projectChecks(): array
 	{
@@ -422,7 +429,7 @@ final class DoctorCmd extends Command
 	 * when its record cannot be read, which holds every scope and pauses the jobs until someone
 	 * looks.
 	 *
-	 * @return list<array{name: string, status: string, detail: string, fix: string}>
+	 * @return list<DoctorCheck>
 	 */
 	private function maintenanceChecks(): array
 	{
@@ -443,11 +450,18 @@ final class DoctorCmd extends Command
 				'Maintenance',
 				self::FAIL,
 				$detail,
-				'Run "oz maintenance off" to serve again, or "oz maintenance on" to write a new record.'
+				'Run "oz maintenance off" to serve again, or "oz maintenance on" to write a new record.',
+				['maintenance', 'off']
 			)];
 		}
 
-		return [self::row('Maintenance', self::WARN, $detail, 'Run "oz maintenance off" when it is over.')];
+		return [self::row(
+			'Maintenance',
+			self::WARN,
+			$detail,
+			'Run "oz maintenance off" when it is over.',
+			['maintenance', 'off']
+		)];
 	}
 
 	/**
@@ -455,7 +469,7 @@ final class DoctorCmd extends Command
 	 * is unavailable, sends no verification email and no two-factor code. A failure in production, so
 	 * a release stops on it.
 	 *
-	 * @return list<array{name: string, status: string, detail: string, fix: string}>
+	 * @return list<DoctorCheck>
 	 */
 	private function messagingChecks(): array
 	{
@@ -495,7 +509,7 @@ final class DoctorCmd extends Command
 	 * Whether every text of the enabled catalogs follows the message syntax, and whether the plural
 	 * categories they rely on can be answered: only ext-intl knows them on the server.
 	 *
-	 * @return list<array{name: string, status: string, detail: string, fix: string}>
+	 * @return list<DoctorCheck>
 	 */
 	private function translationChecks(): array
 	{
@@ -554,7 +568,7 @@ final class DoctorCmd extends Command
 	 * answers from the file, removing it answers 404, which a crawler reads as everything allowed. So
 	 * these are warnings, the file saying what it always said until the server sends the path on.
 	 *
-	 * @return list<array{name: string, status: string, detail: string, fix: string}>
+	 * @return list<DoctorCheck>
 	 */
 	private function robotsTxtChecks(): array
 	{
@@ -626,7 +640,7 @@ final class DoctorCmd extends Command
 	/**
 	 * When cron last ran, and whether a scheduler runs it.
 	 *
-	 * @return list<array{name: string, status: string, detail: string, fix: string}>
+	 * @return list<DoctorCheck>
 	 */
 	private function cronChecks(): array
 	{
@@ -668,7 +682,7 @@ final class DoctorCmd extends Command
 	/**
 	 * Database reachability and migration state.
 	 *
-	 * @return list<array{name: string, status: string, detail: string, fix: string}>
+	 * @return list<DoctorCheck>
 	 */
 	private function databaseChecks(): array
 	{
@@ -706,28 +720,30 @@ final class DoctorCmd extends Command
 			$db_version  = Migrations::getCurrentDbVersion(true);
 			$src_version = Migrations::getSourceCodeDbVersion();
 
-			[$status, $detail, $fix] = match ($state) {
-				MigrationsState::NOT_INSTALLED => [
-					self::WARN,
-					'not installed',
-					0 === $src_version
-						? 'Run "oz migrations create" then "oz migrations run".'
-						: 'Run "oz migrations run".',
-				],
-				MigrationsState::INSTALLED => [self::OK, 'version ' . $db_version, ''],
+			// Running them asks nothing and backs the database up first; creating the first one
+			// needs a label someone chooses, so that fix is only described.
+			$migrate = ['migrations', 'run'];
+
+			[$status, $detail, $fix, $run] = match ($state) {
+				MigrationsState::NOT_INSTALLED => 0 === $src_version
+					? [self::WARN, 'not installed', 'Run "oz migrations create" then "oz migrations run".', []]
+					: [self::WARN, 'not installed', 'Run "oz migrations run".', $migrate],
+				MigrationsState::INSTALLED => [self::OK, 'version ' . $db_version, '', []],
 				MigrationsState::PENDING   => [
 					self::FAIL,
 					\sprintf('database at %d, migrations up to %d', $db_version, $src_version),
 					'Run "oz migrations run".',
+					$migrate,
 				],
 				MigrationsState::ROLLBACK => [
 					self::FAIL,
 					\sprintf('database at %d, migrations only up to %d', $db_version, $src_version),
 					'The database is ahead of the code: deploy the matching version, or roll back.',
+					[],
 				],
 			};
 
-			$checks[] = self::row('Migrations', $status, $detail, $fix);
+			$checks[] = self::row('Migrations', $status, $detail, $fix, $run);
 
 			// An installed project nobody can administer: no project needs a web installer to fix it.
 			if (MigrationsState::INSTALLED === $state) {
@@ -760,7 +776,7 @@ final class DoctorCmd extends Command
 	 * warning until a scope build was killed mid-deploy: it wrote nothing, so there was nothing short
 	 * to find, and the check that exists to stop that release from shipping passed it.
 	 *
-	 * @return list<array{name: string, status: string, detail: string, fix: string}>
+	 * @return list<DoctorCheck>
 	 */
 	private function buildChecks(): array
 	{
@@ -769,6 +785,8 @@ final class DoctorCmd extends Command
 		}
 
 		$rebuild = 'Run "oz project build".';
+		// A build asks nothing; the preload's fix needs a restart of PHP besides, so it stays advice.
+		$build_run = ['project', 'build'];
 
 		if (null !== OZone::getDbInitError()) {
 			// The generated ORM classes are mapped too, and reaching them needs the schema.
@@ -781,9 +799,14 @@ final class DoctorCmd extends Command
 					// Not drift: there is nothing to have drifted. Every build writes the class map, so a
 					// production release without one was never built or was built by a run that did not
 					// reach the end, and both serve requests that compile the whole of it themselves.
-					$build = [self::FAIL, 'not built for this release', $rebuild];
+					$build = [self::FAIL, 'not built for this release', $rebuild, $build_run];
 				} elseif ($drift > 0) {
-					$build = [self::WARN, \sprintf('%d class(es) added, moved or removed since', $drift), $rebuild];
+					$build = [
+						self::WARN,
+						\sprintf('%d class(es) added, moved or removed since', $drift),
+						$rebuild,
+						$build_run,
+					];
 				} else {
 					$build = [self::OK, 'up to date', ''];
 				}
@@ -802,7 +825,7 @@ final class DoctorCmd extends Command
 			// because a release built by an older OZone has none and is not wrong for it; one of this
 			// OZone that wrote none did not finish, and the row above fails for it -- the result file is
 			// written before the class map, so there is no build that wrote the second and not the first.
-			$checks[] = self::row('Build result', self::WARN, 'not written for this release', $rebuild);
+			$checks[] = self::row('Build result', self::WARN, 'not written for this release', $rebuild, $build_run);
 		}
 
 		// Only once a build wrote the preload script: a project served in worker mode, or built
@@ -848,7 +871,7 @@ final class DoctorCmd extends Command
 	 *     descriptors?: array{peak: null|int, limit: null|int, hard: null|int},
 	 * }> $scopes what the build wrote per scope ({@see ProjectBuilder::result()})
 	 *
-	 * @return array{name: string, status: string, detail: string, fix: string}
+	 * @return DoctorCheck
 	 */
 	private static function buildResultCheck(array $scopes, string $rebuild): array
 	{
@@ -871,7 +894,7 @@ final class DoctorCmd extends Command
 		}
 
 		if ([] !== $short) {
-			return self::row('Build result', self::FAIL, \implode('; ', $short), $rebuild);
+			return self::row('Build result', self::FAIL, \implode('; ', $short), $rebuild, ['project', 'build']);
 		}
 
 		$bundles = 0;
@@ -894,7 +917,7 @@ final class DoctorCmd extends Command
 	 * Prints the checks as a table, then the fix hints of what is not ok. The table fits the
 	 * terminal itself, wrapping a long detail, so it is printed as it is.
 	 *
-	 * @param list<array{name: string, status: string, detail: string, fix: string}> $checks
+	 * @param list<DoctorCheck> $checks
 	 */
 	private function report(array $checks): void
 	{
@@ -947,11 +970,13 @@ final class DoctorCmd extends Command
 	}
 
 	/**
-	 * @return array{name: string, status: string, detail: string, fix: string}
+	 * @param list<string> $run the `oz` arguments that apply the fix, where one command does
+	 *
+	 * @return DoctorCheck
 	 */
-	private static function row(string $name, string $status, string $detail, string $fix): array
+	public static function row(string $name, string $status, string $detail, string $fix, array $run = []): array
 	{
-		return ['name' => $name, 'status' => $status, 'detail' => $detail, 'fix' => $fix];
+		return ['name' => $name, 'status' => $status, 'detail' => $detail, 'fix' => $fix, 'run' => $run];
 	}
 
 	/**

@@ -171,6 +171,21 @@ final class DoctorCmdTest extends TestCase
 		self::assertSame(1, $out['error']);
 		self::assertSame(1, $proc->getExitCode());
 		self::assertSame('fail', $by_name['Migrations']);
+
+		// The fix is one command asking nothing, given as its arguments: running exactly those, as a
+		// tool reading this report would, is what makes the check pass.
+		$run = \array_column($out['data']['checks'], 'run', 'name')['Migrations'];
+
+		self::assertSame(['migrations', 'run'], $run);
+		$proj->oz(...$run)->mustRun();
+
+		$again = $proj->oz('doctor', 'check', '--json');
+		$again->run();
+
+		$after = \json_decode($again->getOutput(), true, 512, \JSON_THROW_ON_ERROR);
+
+		self::assertSame('ok', \array_column($after['data']['checks'], 'status', 'name')['Migrations']);
+		self::assertSame([], \array_column($after['data']['checks'], 'run', 'name')['Migrations']);
 	}
 
 	#[DataProvider('provideDbConfig')]

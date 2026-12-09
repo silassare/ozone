@@ -80,7 +80,7 @@ final class DoctorScopeClassesTest extends TestCase
 		$rows = DoctorCmd::scopeClassesChecks();
 
 		self::assertSame(
-			[['name' => 'Scope classes', 'status' => 'ok', 'detail' => 'no class declared by two scopes', 'fix' => '']],
+			[['name' => 'Scope classes', 'status' => 'ok', 'detail' => 'no class declared by two scopes', 'fix' => '', 'run' => []]],
 			$rows
 		);
 	}

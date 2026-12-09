@@ -127,10 +127,10 @@ final class DoctorPublicFilesTest extends TestCase
 	}
 
 	/**
-	 * @return array{name: string, status: string, detail: string, fix: string}
+	 * @return array{name: string, status: string, detail: string, fix: string, run: list<string>}
 	 */
 	private static function row(string $status, string $detail, string $fix): array
 	{
-		return ['name' => 'Public files', 'status' => $status, 'detail' => $detail, 'fix' => $fix];
+		return DoctorCmd::row('Public files', $status, $detail, $fix);
 	}
 }
