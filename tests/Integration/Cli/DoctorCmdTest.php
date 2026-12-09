@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace OZONE\Tests\Integration\Cli;
 
 use Override;
+use OZONE\Core\Cli\Cmd\DoctorCmd;
 use OZONE\Core\Testing\DbTestConfig;
 use OZONE\Core\Testing\OZTestProject;
 use PHPUnit\Framework\Attributes\CoversNothing;
@@ -85,6 +86,8 @@ final class DoctorCmdTest extends TestCase
 
 		$by_name = \array_column($out['data']['checks'], 'status', 'name');
 
+		// Every status is one of the words a reader of this answer is told a check may say.
+		self::assertSame([], \array_diff($by_name, DoctorCmd::STATUSES));
 		self::assertSame('ok', $by_name['PHP version']);
 		self::assertSame('ok', $by_name['ext-pdo']);
 		self::assertSame('ok', $by_name['OZ_APP_SALT']);

@@ -456,6 +456,9 @@
 
 ### Added
 
+- **`DoctorCmd::STATUSES`**: the words a check's `status` takes in `oz doctor check --json`, for a
+  tool reading that answer.
+
 - **`oz db ts-bundle --shapes-only`**: writes the shapes of the tables under `gobl/db/shapes/` and
   nothing else, no entity, enum or bundle, for a build that reads the tables' structure without
   taking the entities' runtime.

@@ -61,6 +61,9 @@ final class DoctorCmd extends Command
 	public const string WARN = 'warn';
 	public const string FAIL = 'fail';
 
+	/** What a check may say of itself, in `--json`'s `status`. */
+	public const array STATUSES = [self::OK, self::WARN, self::FAIL];
+
 	/**
 	 * Runs every check and reports.
 	 */
