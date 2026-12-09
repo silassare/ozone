@@ -31,6 +31,7 @@ use OZONE\Core\App\Context;
 use OZONE\Core\App\Db;
 use OZONE\Core\App\Settings;
 use OZONE\Core\Cli\Command;
+use OZONE\Core\Cli\Db\DatabaseAdmin;
 use OZONE\Core\Cli\Process;
 use OZONE\Core\Cli\Utils\Utils;
 use OZONE\Core\Exceptions\RuntimeException;
@@ -39,9 +40,11 @@ use OZONE\Core\FS\FS;
 use OZONE\Core\Lang\EntityTexts;
 use OZONE\Core\Lang\Polyglot;
 use OZONE\Core\Migrations\Migrations;
+use OZONE\Core\OZone;
 use OZONE\Core\Seeders\Seeders;
 use OZONE\Core\Utils\Random;
 use PHPUtils\FS\PathUtils;
+use SensitiveParameter;
 use Throwable;
 
 /**
@@ -49,6 +52,15 @@ use Throwable;
  */
 final class DbCmd extends Command
 {
+	/** The types `oz db create` makes a database of. */
+	public const array CREATE_TYPES = [SQLite::NAME, ...DatabaseAdmin::TYPES];
+
+	/** Where `oz db create` reads the database server's administrator from: the environment. */
+	public const string ADMIN_USER = 'OZ_DB_ADMIN_USER';
+
+	/** The administrator's password, read from the environment as {@see self::ADMIN_USER} is. */
+	public const string ADMIN_PASS = 'OZ_DB_ADMIN_PASS';
+
 	/**
 	 * Ensures database backup.
 	 *
@@ -149,6 +161,35 @@ final class DbCmd extends Command
 			->pattern(PHPNamespace::NAMESPACE_PATTERN)
 			->def(null);
 		$generate->handler($this->generate(...));
+
+		// action: create a database
+		$create = $this->action(
+			'create',
+			'Create this project\'s database, and a user of its own on a server, and write them to its .env.'
+		);
+		$create->option('rdbms', 'r')
+			->description('The database type: ' . \implode(', ', self::CREATE_TYPES) . '.')
+			->string()
+			->pattern('~^(' . \implode('|', self::CREATE_TYPES) . ')$~', '"%s" is not a database type.')
+			->def(SQLite::NAME);
+		$create->option('host')
+			->description('The database server\'s host, as the project reaches it.')
+			->string(1, 255)
+			->def('localhost');
+		$create->option('port', 'p')
+			->description('The database server\'s port; the type\'s own by default.')
+			->number()
+			->def(0);
+		$create->option('name', 'n')
+			->description('The database\'s name; from the project\'s name by default.')
+			->string()
+			->def('');
+		$create->option('user', 'u')
+			->description('The user made for the project; the database\'s name by default.')
+			->string()
+			->def('');
+		self::withJsonSupport($create);
+		$create->handler($this->create(...));
 
 		// action: backup database
 		$backup = $this->action('backup', 'Backup database.');
@@ -483,6 +524,139 @@ final class DbCmd extends Command
 				'queries_file' => $file,
 			], $t);
 		}
+	}
+
+	/**
+	 * Makes this project's database and writes how to reach it into its `.env`.
+	 *
+	 * SQLite: a file under the project's `data/`. MySQL and PostgreSQL: the database and a user of
+	 * the project's own with a generated password, made by the server's administrator, whose user
+	 * and password are read from {@see self::ADMIN_USER} and {@see self::ADMIN_PASS} in the
+	 * environment and never from the command line, which `ps` shows to every user of the host.
+	 *
+	 * Refused where the database or the user exists already: what is made is a new project's, and
+	 * an existing one is never taken over. A failure part way takes back what this run made, so it
+	 * can be run again as it was.
+	 */
+	private function create(KliArgs $args): void
+	{
+		Utils::assertProjectLoaded();
+
+		$cli   = $this->getCli();
+		$rdbms = (string) $args->get('rdbms');
+		$name  = (string) $args->get('name');
+		$name  = DatabaseAdmin::name('' === $name ? self::databaseNameOf((string) Settings::get('oz.config', 'OZ_PROJECT_NAME', 'project')) : $name);
+		$env   = OZone::env();
+
+		if (SQLite::NAME === $rdbms) {
+			$file = app()->getDataDir()->resolve($name . '.sqlite');
+
+			if (\file_exists($file) && \filesize($file) > 0) {
+				throw new RuntimeException(\sprintf('%s exists already: give another --name.', $file));
+			}
+
+			app()->getDataDir()->wf($name . '.sqlite', '');
+
+			$made = ['rdbms' => $rdbms, 'host' => $file, 'port' => 0, 'name' => $name, 'user' => ''];
+
+			$env->patch(self::envOf($made, ''));
+		} else {
+			$admin_user = \getenv(self::ADMIN_USER);
+			$admin_pass = \getenv(self::ADMIN_PASS);
+
+			if (!\is_string($admin_user) || '' === $admin_user) {
+				throw new RuntimeException(\sprintf(
+					'Creating a %s database needs the server\'s administrator: set %s and %s in the environment.',
+					$rdbms,
+					self::ADMIN_USER,
+					self::ADMIN_PASS
+				));
+			}
+
+			$host  = (string) $args->get('host');
+			$port  = (int) $args->get('port');
+			$port  = $port > 0 ? $port : DatabaseAdmin::DEFAULT_PORTS[$rdbms];
+			$user  = (string) $args->get('user');
+			$user  = '' === $user ? \substr($name, 0, DatabaseAdmin::MYSQL_USER_MAX) : $user;
+			$admin = DatabaseAdmin::connect($rdbms, $host, $port, $admin_user, \is_string($admin_pass) ? $admin_pass : '');
+
+			if ($admin->databaseExists($name)) {
+				throw new RuntimeException(\sprintf('The database "%s" exists already on %s: give another --name.', $name, $host));
+			}
+
+			if ($admin->userExists($user)) {
+				throw new RuntimeException(\sprintf('The user "%s" exists already on %s: give another --user.', $user, $host));
+			}
+
+			// Long, and of characters no .env, URL or shell reads as anything else.
+			$pass = \bin2hex(\random_bytes(24));
+
+			try {
+				$admin->createUser($user, $pass);
+				$admin->createDatabase($name, $user);
+				$admin->grantAll($name, $user);
+			} catch (Throwable $t) {
+				// Taken back in the reverse order, each on its own: the database may hold the user.
+				foreach ([static fn () => $admin->dropDatabase($name), static fn () => $admin->dropUser($user)] as $undo) {
+					try {
+						$undo();
+					} catch (Throwable) {
+						// What could not be taken back is named by the error below.
+					}
+				}
+
+				throw new RuntimeException(\sprintf('The database "%s" could not be created on %s.', $name, $host), null, $t);
+			}
+
+			$made = ['rdbms' => $rdbms, 'host' => $host, 'port' => $port, 'name' => $name, 'user' => $user];
+
+			$env->patch(self::envOf($made, $pass));
+		}
+
+		if ($args->get('json')) {
+			$cli->writeJson($made);
+		}
+
+		$cli->success(\sprintf(
+			'Created the %s database "%s"%s, written to %s.',
+			$rdbms,
+			$name,
+			'' === $made['user'] ? '' : \sprintf(' and its user "%s" on %s', $made['user'], $made['host']),
+			$env->getPath()
+		));
+	}
+
+	/**
+	 * A database's name made of a project's: lower case, every run of other characters one
+	 * underscore, never starting with a digit.
+	 */
+	public static function databaseNameOf(string $project): string
+	{
+		$name = \trim((string) \preg_replace('~[^a-z0-9]+~', '_', \strtolower($project)), '_');
+		$name = '' === $name ? 'project' : $name;
+		$name = \ctype_digit($name[0]) ? '_' . $name : $name;
+
+		return \substr($name, 0, 63);
+	}
+
+	/**
+	 * The `.env` lines a made database is reached by.
+	 *
+	 * @param array{rdbms: string, host: string, port: int, name: string, user: string} $made
+	 *
+	 * @return array<string, array{type: string, value: string}|int>
+	 */
+	private static function envOf(array $made, #[SensitiveParameter] string $pass): array
+	{
+		return [
+			'OZ_DB_RDBMS' => ['type' => 'string', 'value' => $made['rdbms']],
+			'OZ_DB_HOST'  => ['type' => 'string', 'value' => $made['host']],
+			// A number as it is: the `number` type of a patch hands an int to an editor of strings.
+			'OZ_DB_PORT'  => $made['port'],
+			'OZ_DB_NAME'  => ['type' => 'string', 'value' => $made['name']],
+			'OZ_DB_USER'  => ['type' => 'string', 'value' => $made['user']],
+			'OZ_DB_PASS'  => ['type' => 'string', 'value' => $pass],
+		];
 	}
 
 	/**

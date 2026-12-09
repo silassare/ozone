@@ -456,6 +456,18 @@
 
 ### Added
 
+- **`oz db create` makes a project's database**: on SQLite a file under the project's `data/`; on
+  MySQL or PostgreSQL the database and a user of the project's own with a generated password, made
+  by the server's administrator, whose user and password are read from `OZ_DB_ADMIN_USER` and
+  `OZ_DB_ADMIN_PASS` in the environment and never from the command line. What it made is written to
+  the project's `.env` (`--json` answers it, without the password). It refuses a database or a user
+  that exists already, and a failure part way takes back what the run made. `--name` defaults to
+  the project's name (`DbCmd::databaseNameOf()`), `--user` to the database's.
+- **`DatabaseAdmin`** (`OZONE\Core\Cli\Db`) is a database server as its administrator reaches it:
+  whether a database or a user exists, and making, granting and dropping them, every name checked
+  as a plain identifier. The test kit's `DbTestConfig` makes its databases through it, and gives
+  its server's administrator with `admin()` and `adminCredentials()`.
+
 - **A doctor check says the command that fixes it**: each row of `oz doctor check --json` carries
   `run`, the `oz` arguments that apply its fix where one command asking nothing does
   (`["migrations", "run"]`, `["maintenance", "off"]`, `["project", "build"]`), and `[]` where the fix

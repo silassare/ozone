@@ -13,7 +13,7 @@ declare(strict_types=1);
 
 namespace OZONE\Core\Testing;
 
-use PDO;
+use OZONE\Core\Cli\Db\DatabaseAdmin;
 use RuntimeException;
 use Throwable;
 
@@ -293,30 +293,15 @@ final readonly class DbTestConfig
 	 */
 	private function createDatabase(): void
 	{
+		$admin = $this->admin();
+
+		if (!$admin->databaseExists($this->name)) {
+			// No IF NOT EXISTS for a database on PostgreSQL, and none needed: the name holds the PID.
+			$admin->createDatabase($this->name);
+		}
+
 		if ($this->isMySQL()) {
-			$root = $this->rootPdo();
-
-			$root->exec(\sprintf('CREATE DATABASE IF NOT EXISTS `%s`', $this->name));
-			$root->exec(\sprintf(
-				'GRANT ALL PRIVILEGES ON `%s`.* TO %s@\'%%\'',
-				$this->name,
-				$root->quote($this->user)
-			));
-		} else {
-			$admin = new PDO(
-				\sprintf('pgsql:host=%s;port=%d;dbname=postgres', $this->host, $this->port),
-				$this->user,
-				$this->pass,
-				[PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
-			);
-
-			$exists = $admin->prepare('SELECT 1 FROM pg_database WHERE datname = ?');
-			$exists->execute([$this->name]);
-
-			if (!$exists->fetchColumn()) {
-				// No IF NOT EXISTS for a database here, and none needed: the name holds the PID.
-				$admin->exec(\sprintf('CREATE DATABASE "%s"', $this->name));
-			}
+			$admin->grantAll($this->name, $this->user);
 		}
 
 		$name  = $this->name;
@@ -324,17 +309,7 @@ final readonly class DbTestConfig
 
 		\register_shutdown_function(static function () use ($clone, $name): void {
 			try {
-				if ($clone->isMySQL()) {
-					$clone->rootPdo()->exec(\sprintf('DROP DATABASE IF EXISTS `%s`', $name));
-				} else {
-					$admin = new PDO(
-						\sprintf('pgsql:host=%s;port=%d;dbname=postgres', $clone->host, $clone->port),
-						$clone->user,
-						$clone->pass,
-						[PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
-					);
-					$admin->exec(\sprintf('DROP DATABASE IF EXISTS "%s"', $name));
-				}
+				$clone->admin()->dropDatabase($name);
 			} catch (Throwable) {
 				// A database left behind is litter, not a failed test run.
 			}
@@ -342,17 +317,30 @@ final readonly class DbTestConfig
 	}
 
 	/**
-	 * A connection to the MySQL server as root, for what the test user may not do itself.
+	 * The server as its administrator ({@see self::adminCredentials()}).
 	 */
-	private function rootPdo(): PDO
+	public function admin(): DatabaseAdmin
 	{
+		[$user, $pass] = $this->adminCredentials();
+
+		return DatabaseAdmin::connect($this->rdbms, $this->host, $this->port, $user, $pass);
+	}
+
+	/**
+	 * The user and password of the server's administrator: MySQL's root, from
+	 * `OZ_TEST_MYSQL_ROOT_USER` / `_PASSWORD`, for what the test user may not do itself; PostgreSQL's
+	 * test user, who is a superuser.
+	 *
+	 * @return array{string, string}
+	 */
+	public function adminCredentials(): array
+	{
+		if (!$this->isMySQL()) {
+			return [$this->user, $this->pass];
+		}
+
 		$envs = \getenv();
 
-		return new PDO(
-			\sprintf('mysql:host=%s;port=%d', $this->host, $this->port),
-			$envs['OZ_TEST_MYSQL_ROOT_USER'] ?? 'root',
-			$envs['OZ_TEST_MYSQL_ROOT_PASSWORD'] ?? 'root',
-			[PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
-		);
+		return [$envs['OZ_TEST_MYSQL_ROOT_USER'] ?? 'root', $envs['OZ_TEST_MYSQL_ROOT_PASSWORD'] ?? 'root'];
 	}
 }
