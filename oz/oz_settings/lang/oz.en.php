@@ -12,8 +12,22 @@
 declare(strict_types=1);
 
 return [
+	// An instant relative to now, written by the `date_relative` filter of a text.
+	'OZ_DATE_RELATIVE_NOW'                   => 'now',
+	'OZ_DATE_RELATIVE_PAST_MINUTES'          => '{n} min ago',
+	'OZ_DATE_RELATIVE_PAST_HOURS'            => '{n} h ago',
+	'OZ_DATE_RELATIVE_PAST_DAYS'             => '{n, plural, one {# day ago} other {# days ago}}',
+	'OZ_DATE_RELATIVE_PAST_MONTHS'           => '{n, plural, one {# month ago} other {# months ago}}',
+	'OZ_DATE_RELATIVE_PAST_YEARS'            => '{n, plural, one {# year ago} other {# years ago}}',
+	'OZ_DATE_RELATIVE_FUTURE_MINUTES'        => 'in {n} min',
+	'OZ_DATE_RELATIVE_FUTURE_HOURS'          => 'in {n} h',
+	'OZ_DATE_RELATIVE_FUTURE_DAYS'           => '{n, plural, one {in # day} other {in # days}}',
+	'OZ_DATE_RELATIVE_FUTURE_MONTHS'         => '{n, plural, one {in # month} other {in # months}}',
+	'OZ_DATE_RELATIVE_FUTURE_YEARS'          => '{n, plural, one {in # year} other {in # years}}',
+
 	// generic errors
 	'OZ_ERROR_BAD_REQUEST'                   => 'Your request is invalid.',
+
 	'OZ_ERROR_INTERNAL'                      => 'An internal error occurred.',
 	'OZ_ERROR_RUNTIME'                       => 'An internal error occurred while processing the request.',
 	'OZ_ERROR_NOT_FOUND'                     => 'The requested resource was not found.',

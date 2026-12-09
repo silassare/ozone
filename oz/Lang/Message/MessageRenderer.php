@@ -32,7 +32,22 @@ use Stringable;
 final class MessageRenderer
 {
 	/** The filters every side has. A project's own, declared with the same name, is used instead. */
-	public const array BUILTIN_FILTERS = ['upper', 'lower', 'capitalize', 'number', 'date'];
+	public const array BUILTIN_FILTERS = ['upper', 'lower', 'capitalize', 'number', 'date', 'date_relative'];
+
+	/**
+	 * The units `date_relative` writes, each with the seconds it lasts, from the largest: the first
+	 * a difference reaches is used. Under a minute is "now".
+	 */
+	public const array RELATIVE_UNITS = [
+		'YEARS'   => 31536000,
+		'MONTHS'  => 2592000,
+		'DAYS'    => 86400,
+		'HOURS'   => 3600,
+		'MINUTES' => 60,
+	];
+
+	/** The prefix of the catalog keys `date_relative` writes with. */
+	public const string RELATIVE_KEY = 'OZ_DATE_RELATIVE_';
 
 	/** The styles of the `date` filter, as ICU names them. */
 	public const array DATE_STYLES = ['none', 'short', 'medium', 'long', 'full'];
@@ -62,6 +77,9 @@ final class MessageRenderer
 	 *                                                                 are no rules
 	 * @param bool                                           $html     whether the text is
 	 *                                                                 written as HTML
+	 * @param null|int                                       $now      the instant `date_relative`
+	 *                                                                 counts from, in seconds;
+	 *                                                                 the clock's when null
 	 */
 	public function __construct(
 		private readonly string $lang,
@@ -69,6 +87,7 @@ final class MessageRenderer
 		private readonly array $filters,
 		private readonly mixed $category,
 		private readonly bool $html = false,
+		private readonly ?int $now = null,
 	) {}
 
 	/**
@@ -158,12 +177,13 @@ final class MessageRenderer
 		}
 
 		return match ($name) {
-			'upper'      => \mb_strtoupper(self::stringOf($value)),
-			'lower'      => \mb_strtolower(self::stringOf($value)),
-			'capitalize' => self::capitalize(self::stringOf($value)),
-			'number'     => $this->number($value, $args[0] ?? null),
-			'date'       => $this->date($value, $args[0] ?? 'medium', $args[1] ?? 'none'),
-			default      => throw new RuntimeException(\sprintf('Undefined translation filter: %s', $name)),
+			'upper'         => \mb_strtoupper(self::stringOf($value)),
+			'lower'         => \mb_strtolower(self::stringOf($value)),
+			'capitalize'    => self::capitalize(self::stringOf($value)),
+			'number'        => $this->number($value, $args[0] ?? null),
+			'date'          => $this->date($value, $args[0] ?? 'medium', $args[1] ?? 'none'),
+			'date_relative' => $this->dateRelative($value),
+			default         => throw new RuntimeException(\sprintf('Undefined translation filter: %s', $name)),
 		};
 	}
 
@@ -239,6 +259,40 @@ final class MessageRenderer
 		}
 
 		return \gmdate('Y-m-d\TH:i:s\Z', $seconds);
+	}
+
+	/**
+	 * An instant relative to now, past or future, in the words of the catalog: under a minute
+	 * `OZ_DATE_RELATIVE_NOW`, then the largest unit of {@see self::RELATIVE_UNITS} the difference
+	 * reaches, counted down to a whole number, as `OZ_DATE_RELATIVE_PAST_<UNIT>` or
+	 * `OZ_DATE_RELATIVE_FUTURE_<UNIT>` with `{n}`. Written as plain text, since the caller escapes
+	 * the filter's result. What is not an instant is written as it is.
+	 */
+	private function dateRelative(mixed $value): mixed
+	{
+		$seconds = self::instantOf($value);
+
+		if (null === $seconds) {
+			return $value;
+		}
+
+		$diff = $seconds - ($this->now ?? \time());
+		$far  = \abs($diff);
+		$key  = self::RELATIVE_KEY . 'NOW';
+		$n    = 0;
+
+		foreach (self::RELATIVE_UNITS as $unit => $length) {
+			if ($far >= $length) {
+				$key = self::RELATIVE_KEY . ($diff < 0 ? 'PAST_' : 'FUTURE_') . $unit;
+				$n   = \intdiv($far, $length);
+
+				break;
+			}
+		}
+
+		$plain = new self($this->lang, $this->include, $this->filters, $this->category, false, $this->now);
+
+		return $plain->render(($this->include)($key), ['n' => $n]);
 	}
 
 	/**

@@ -32,6 +32,9 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(PluralRules::class)]
 final class MessageTest extends TestCase
 {
+	/** The now `date_relative` counts from in these tests: an instant in 2027. */
+	private const int NOW = 1800000000;
+
 	/**
 	 * @param array<string, mixed> $data
 	 */
@@ -231,6 +234,69 @@ final class MessageTest extends TestCase
 		yield 'nothing to write' => ['{d | date: "none", "none"}'];
 	}
 
+	#[DataProvider('provideADateRelativeFilterWritesTheDistanceToNowCases')]
+	public function testADateRelativeFilterWritesTheDistanceToNow(string $lang, mixed $at, string $expected): void
+	{
+		self::assertSame($expected, self::relative($lang, false, 'Checked {at | date_relative}.', ['at' => $at]));
+	}
+
+	public static function provideADateRelativeFilterWritesTheDistanceToNowCases(): iterable
+	{
+		$now  = self::NOW;
+		$day  = 86400;
+		$year = 365 * $day;
+
+		yield 'under a minute ago is now' => ['en', $now - 59, 'Checked now.'];
+
+		yield 'under a minute ahead is now' => ['en', $now + 30, 'Checked now.'];
+
+		yield 'a minute' => ['en', $now - 60, 'Checked 1 min ago.'];
+
+		yield 'just under an hour' => ['en', $now - 3599, 'Checked 59 min ago.'];
+
+		yield 'an hour' => ['en', $now - 3600, 'Checked 1 h ago.'];
+
+		yield 'a day' => ['en', $now - $day, 'Checked 1 day ago.'];
+
+		yield 'days' => ['en', $now - 29 * $day, 'Checked 29 days ago.'];
+
+		yield 'thirty days is a month' => ['en', $now - 30 * $day, 'Checked 1 month ago.'];
+
+		yield 'just under a year' => ['en', $now - 364 * $day, 'Checked 12 months ago.'];
+
+		yield 'a year' => ['en', $now - $year, 'Checked 1 year ago.'];
+
+		yield 'years' => ['en', $now - 40 * $year, 'Checked 40 years ago.'];
+
+		yield 'minutes ahead' => ['en', $now + 120, 'Checked in 2 min.'];
+
+		yield 'days ahead' => ['en', $now + 3 * $day, 'Checked in 3 days.'];
+
+		yield 'a year ahead' => ['en', $now + $year, 'Checked in 1 year.'];
+
+		yield 'years ahead' => ['en', $now + 7 * $year + 5, 'Checked in 7 years.'];
+
+		yield 'an ISO date' => ['en', \gmdate('Y-m-d\\TH:i:s\\Z', $now - 2 * 3600), 'Checked 2 h ago.'];
+
+		yield 'the text of a timestamp' => ['en', (string) ($now - 300), 'Checked 5 min ago.'];
+
+		yield 'in French, past' => ['fr', $now - 2 * $day, 'Checked il y a 2 jours.'];
+
+		yield 'in French, ahead' => ['fr', $now + $year, 'Checked dans 1 an.'];
+
+		yield 'not an instant is written as it is' => ['en', 'soon', 'Checked soon.'];
+	}
+
+	public function testADateRelativeFilterEscapesItsWordsOnceInHtml(): void
+	{
+		$words = ['OZ_DATE_RELATIVE_PAST_MINUTES' => '{n} <min> ago'];
+
+		self::assertSame(
+			'<b>2 &lt;min&gt; ago</b>',
+			self::relative('en', true, '<b>{at | date_relative}</b>', ['at' => self::NOW - 120], $words)
+		);
+	}
+
 	public function testAProjectFilterTakesTheLanguageThenItsArguments(): void
 	{
 		$filters = ['wrap' => static fn (mixed $v, string $lang, string $l, string $r) => $l . $v . $r . $lang];
@@ -352,6 +418,32 @@ final class MessageTest extends TestCase
 		yield 'a bad selector' => ['{n, plural, lots {x} other {y}}'];
 
 		yield 'an unterminated branch' => ['{n, plural, other {x}'];
+	}
+
+	/**
+	 * A text written with OZone's own catalog of a language at {@see self::NOW}, `$words` standing in
+	 * for some of its keys.
+	 *
+	 * @param array<string, mixed>  $data
+	 * @param array<string, string> $words
+	 */
+	private static function relative(string $lang, bool $html, string $text, array $data, array $words = []): string
+	{
+		/** @var array<string, mixed> $catalog */
+		$catalog = require \dirname(__DIR__, 2) . '/oz/oz_settings/lang/oz.' . $lang . '.php';
+		$catalog = [...$catalog, ...$words];
+
+		$text_of  = static fn (string $key): string => \is_string($catalog[$key] ?? null) ? $catalog[$key] : $key;
+		$renderer = new MessageRenderer(
+			$lang,
+			static fn (string $key): array => MessageParser::parse($text_of($key)),
+			[],
+			PluralRules::category(...),
+			$html,
+			self::NOW
+		);
+
+		return $renderer->render(MessageParser::parse($text), $data);
 	}
 
 	/**

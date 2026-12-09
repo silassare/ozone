@@ -464,6 +464,14 @@
 
 ### Added
 
+- **A `date_relative` filter of the message syntax**: an instant relative to now, past or future
+  ("now", "5 min ago", "in 3 days", "40 years ago"). The unit is the largest of minutes, hours, days,
+  months of 30 days and years of 365 days the difference reaches (`MessageRenderer::RELATIVE_UNITS`),
+  counted down, and its words are catalog keys (`OZ_DATE_RELATIVE_NOW`,
+  `OZ_DATE_RELATIVE_PAST_<UNIT>`, `OZ_DATE_RELATIVE_FUTURE_<UNIT>`, written with `{n}`), in English
+  and French, so a client that renders the same syntax writes the same text; ext-intl has no
+  relative-time formatter. `MessageRenderer` takes the instant it counts from as a last, optional
+  argument, the clock's when null.
 - **`oz db create` makes a project's database**: on SQLite a file under the project's `data/`; on
   MySQL or PostgreSQL the database and a user of the project's own with a generated password, made
   by the server's administrator, whose user and password are read from `OZ_DB_ADMIN_USER` and
