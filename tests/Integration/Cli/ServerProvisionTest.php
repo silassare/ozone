@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace OZONE\Tests\Integration\Cli;
 
 use Override;
+use OZONE\Core\Cli\Cmd\DbCmd;
 use OZONE\Core\Cli\Server\Enums\PackageManager;
 use OZONE\Core\Cli\Server\Provisioner;
 use PHPUnit\Framework\Attributes\CoversNothing;
@@ -189,6 +190,58 @@ final class ServerProvisionTest extends TestCase
 	}
 
 	/**
+	 * A database installed by a provision gets its administrator, who does what `oz db create` needs:
+	 * proven by `oz db check-admin` with the file the step wrote loaded, and nothing else. On
+	 * Debian, whose packages ship the init scripts the stub starts a service with.
+	 */
+	#[DataProvider('provideDatabases')]
+	public function testADatabaseGetsAnAdministratorWhoCanMakeAProjectsDatabase(string $database, string $driver): void
+	{
+		$this->prepare('debian');
+
+		$result = self::oz('debian', 'server provision --yes --web-server=none --db=' . $database . ' --ssh-port=2222');
+
+		self::assertSame(0, $result['code'], $result['output']);
+
+		// Root's alone, and its password nowhere else the provision wrote.
+		self::assertSame('600', \trim(self::exec('debian', 'stat -c %a ' . Provisioner::dbAdminEnv($database))['output']));
+
+		$pass = \trim(self::exec('debian', \sprintf('. %s && printf %%s "$%s"', Provisioner::dbAdminEnv($database), DbCmd::ADMIN_PASS))['output']);
+
+		self::assertGreaterThanOrEqual(32, \strlen($pass));
+		self::assertStringNotContainsString($pass, self::exec('debian', 'cat /etc/ozone/provision.json')['output']);
+		self::assertStringNotContainsString($pass, $result['output']);
+
+		// PHP's driver for it came with the database.
+		self::assertSame(0, self::exec('debian', \sprintf('php -r %s', \escapeshellarg(\sprintf('exit(extension_loaded("%s") ? 0 : 1);', $driver))))['code']);
+
+		$check = self::exec('debian', \sprintf(
+			'set -a && . %s && set +a && cd /tmp && php /ozone/bin/oz db check-admin --rdbms=%s --host=localhost',
+			Provisioner::dbAdminEnv($database),
+			$database
+		));
+
+		self::assertSame(0, $check['code'], $check['output']);
+
+		// The file is kept: a second run leaves the administrator as it is.
+		$again = self::oz('debian', 'server provision --yes --web-server=none --db=' . $database . ' --ssh-port=2222');
+
+		self::assertSame(0, $again['code'], $again['output']);
+		self::assertSame($pass, \trim(self::exec('debian', \sprintf('. %s && printf %%s "$%s"', Provisioner::dbAdminEnv($database), DbCmd::ADMIN_PASS))['output']));
+	}
+
+	/**
+	 * @return array<string, array{string, string}>
+	 */
+	public static function provideDatabases(): iterable
+	{
+		return [
+			'postgresql' => ['postgresql', 'pdo_pgsql'],
+			'mysql'      => ['mysql', 'pdo_mysql'],
+		];
+	}
+
+	/**
 	 * @return array<string, array{string}>
 	 */
 	public static function providePlatforms(): iterable
@@ -230,11 +283,18 @@ final class ServerProvisionTest extends TestCase
 		self::$ready[$platform] = true;
 
 		// systemd is not running in a container, so `systemctl` is replaced by a stub that records
-		// its calls; a service manager would need a privileged container. It goes in
+		// its calls; a service manager would need a privileged container. On Debian it also starts
+		// the service through its init script, which a database must be for the step after it: a
+		// service asked for under a name no script has is not started, as systemd would not start
+		// it. Alpine's scripts need OpenRC running, so there it only records. It goes in
 		// /usr/local/bin, which comes first on PATH and is not overwritten when a package pulls in
 		// systemd itself.
+		$start = 'debian' === $platform
+			? 'if [ "$1 $2" = "enable --now" ] && [ -x "/etc/init.d/$3" ]; then "/etc/init.d/$3" start; fi\n'
+			: '';
 		$prepare = self::exec($platform, self::bootstrap($platform)
-			. ' && printf \'#!/bin/sh\necho "systemctl $*" >> /var/log/oz-systemctl.log\n\' > /usr/local/bin/systemctl'
+			. ' && printf \'#!/bin/sh\necho "systemctl $*" >> /var/log/oz-systemctl.log\n' . $start . '\''
+			. ' > /usr/local/bin/systemctl'
 			. ' && chmod +x /usr/local/bin/systemctl');
 
 		if (0 !== $prepare['code']) {

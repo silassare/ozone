@@ -471,6 +471,19 @@
   the project's `.env` (`--json` answers it, without the password). It refuses a database or a user
   that exists already, and a failure part way takes back what the run made. `--name` defaults to
   the project's name (`DbCmd::databaseNameOf()`), `--user` to the database's.
+- **`oz server provision --db=` makes the database's administrator**: a step `db:<type>:admin`
+  creates `oz_admin` through the root's socket login (on PostgreSQL with `CREATEDB` and `CREATEROLE`
+  and what it needs to hand a database to a role it made, PostgreSQL 16 and later), its password
+  drawn on the server and given to the client on its standard input, and keeps it in
+  `/etc/ozone/db-admin.<type>.env` (`Provisioner::dbAdminEnv()`), readable by root alone, under the
+  names `oz db create` reads: `set -a; . /etc/ozone/db-admin.mysql.env` and the command runs. Run
+  again, it is kept. The database step installs PHP's driver for it too.
+- **`oz db check-admin` proves a server's administrator** (`--rdbms`, `--host`, `--port`, the
+  administrator from the environment as for `oz db create`): it makes a throwaway database and user
+  with the grant between them and takes both away, so it passes only where `oz db create` would. A
+  user who can do part of it is refused naming the step it could not do, and nothing is left behind
+  (`DatabaseAdmin::proveRights()`, its names starting with `DatabaseAdmin::CHECK_PREFIX`).
+  `DatabaseAdmin::createOwned()` is the make-all-or-nothing both use.
 - **`DatabaseAdmin`** (`OZONE\Core\Cli\Db`) is a database server as its administrator reaches it:
   whether a database or a user exists, and making, granting and dropping them, every name checked
   as a plain identifier. The test kit's `DbTestConfig` makes its databases through it, and gives
@@ -1106,6 +1119,15 @@
 
 ### Fixed
 
+- **`oz server provision --db=mysql` starts MariaDB**: it was enabled under its package's name,
+  `mariadb-server`, which no distribution names a service; it is `mariadb`
+  (`PackageManager::serviceName()`), and Fedora's `postgresql-server` runs as `postgresql`, its data
+  directory made first. The provision tests stubbed `systemctl`, so nothing had started it; the stub
+  now starts a service through its init script, so a wrong name fails the run.
+- **A later provision starts what it adds**: every service had one step, `services:enable`, which
+  the manifest skipped once done, so a second database or Redis provisioned later was installed and
+  never started. Each service has its step, `service:<name>`; a server provisioned before runs them
+  once again, which changes nothing that runs.
 - **`Env::patch()` writes a `number`**: its `number` type handed an int to an editor taking only
   strings, so every such patch threw a `TypeError`; it is written as its text now, and a value that
   is not a number is refused saying so.

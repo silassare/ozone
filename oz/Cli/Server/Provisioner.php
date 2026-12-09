@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace OZONE\Core\Cli\Server;
 
 use InvalidArgumentException;
+use OZONE\Core\Cli\Cmd\DbCmd;
 use OZONE\Core\Cli\Server\Enums\PackageManager;
 use OZONE\Core\Cli\Server\Interfaces\HostInterface;
 use OZONE\Core\Cli\Utils\Requirements;
@@ -59,6 +60,16 @@ final readonly class Provisioner
 	public const string NODE_RPM_KEY_SHA256 = 'cfb2b38ceed5893e02d77a9fb3755f70eeea40e5740505fd02307f0814bc3519';
 	public const string NODE_RPM_KEY        = '/etc/pki/rpm-gpg/nodesource.key';
 	public const string NODE_RPM_REPO       = '/etc/yum.repos.d/nodesource-nodejs.repo';
+
+	/**
+	 * The database administrator a provision makes, a user of the server's own rather than its root,
+	 * which on a fresh server signs in through the system's socket only and so cannot be reached by
+	 * the projects or by a tool over the network.
+	 */
+	public const string DB_ADMIN_USER = 'oz_admin';
+
+	/** The directory {@see self::dbAdminEnv()}'s files are kept in. */
+	public const string DB_ADMIN_DIR = '/etc/ozone';
 
 	public const array WEB_SERVERS = ['nginx', 'apache', 'caddy', 'none'];
 	public const array DATABASES   = ['mysql', 'postgresql', 'none'];
@@ -127,6 +138,18 @@ final readonly class Provisioner
 		if (!empty($this->domains) && '' === $this->tls_email) {
 			throw new InvalidArgumentException('A TLS certificate needs an email address (--tls-email).');
 		}
+	}
+
+	/**
+	 * Where a database's administrator's user and password are kept, readable by root alone, under
+	 * the names `oz db create` and `oz db check-admin` read from the environment: loading the file is
+	 * enough. One per database, as a server may hold both.
+	 *
+	 * @param string $database one of {@see self::DATABASES} but `none`
+	 */
+	public static function dbAdminEnv(string $database): string
+	{
+		return \sprintf('%s/db-admin.%s.env', self::DB_ADMIN_DIR, $database);
 	}
 
 	/**
@@ -262,15 +285,30 @@ final readonly class Provisioner
 		}
 
 		if ('none' !== $this->database) {
-			$package = (string) $this->manager->servicePackage($this->database);
+			$package  = (string) $this->manager->servicePackage($this->database);
+			$packages = [$package];
+			// PHP's driver for it, else no project on this server reaches it.
+			$driver = $this->manager->phpExtensionPackage('mysql' === $this->database ? 'pdo_mysql' : 'pdo_pgsql');
+
+			if (null !== $driver) {
+				$packages[] = $driver;
+			}
+
+			$commands = [$this->manager->installCommand($packages)];
+
+			// Fedora's PostgreSQL starts with no data directory: it is made once, before the service
+			// is started.
+			if ('postgresql' === $this->database && PackageManager::DNF === $this->manager) {
+				$commands[] = 'test -f /var/lib/pgsql/data/PG_VERSION || postgresql-setup --initdb';
+			}
 
 			$plan->add(new ProvisionStep(
 				'db:' . $this->database,
-				\sprintf('The %s server. Use --db=none for a managed database.', $this->database),
-				[$this->manager->installCommand([$package])],
+				\sprintf('The %s server, and PHP\'s driver for it. Use --db=none for a managed database.', $this->database),
+				$commands,
 			));
 
-			$services[] = $package;
+			$services[] = (string) $this->manager->serviceName($this->database);
 		}
 
 		if ($this->redis) {
@@ -289,16 +327,84 @@ final readonly class Provisioner
 			$this->planNode($plan, $this->node);
 		}
 
-		$plan->add(new ProvisionStep(
-			'services:enable',
-			'Start the services, and start them at boot.',
-			\array_map(
-				static fn (string $service): string => \sprintf('systemctl enable --now %s', \escapeshellarg($service)),
-				$services
-			),
-		));
+		foreach ($services as $service) {
+			$plan->add(self::serviceStep($service));
+		}
+
+		if ('none' !== $this->database) {
+			$plan->add($this->dbAdminStep());
+		}
 
 		$this->planTls($plan);
+	}
+
+	/**
+	 * Starts a service, and starts it at boot.
+	 *
+	 * A step per service, as the manifest records a step by its name: a later provision that adds a
+	 * service starts it, where one step for them all, done once, would be skipped and leave it
+	 * installed and stopped.
+	 */
+	private static function serviceStep(string $service): ProvisionStep
+	{
+		return new ProvisionStep(
+			'service:' . $service,
+			\sprintf('Start %s, and start it at boot.', $service),
+			[\sprintf('systemctl enable --now %s', \escapeshellarg($service))],
+		);
+	}
+
+	/**
+	 * The database's administrator, {@see self::DB_ADMIN_USER}, made through the root's socket
+	 * login, which a fresh server has and nothing off the server can use.
+	 *
+	 * Its password is drawn on the server and handed to the database client on its standard input,
+	 * so it is in no plan, no manifest and no process's arguments; it is kept in
+	 * {@see self::dbAdminEnv()}. Run again, the user is kept and given a new password. It reaches the
+	 * server on its own host only (`localhost`), which is how a provisioned server's database listens.
+	 *
+	 * On MySQL it holds every right with the grant option. On PostgreSQL it may create databases and
+	 * roles, and is given what it needs to hand a database to a role it made (PostgreSQL 16 and later).
+	 */
+	private function dbAdminStep(): ProvisionStep
+	{
+		$user = self::DB_ADMIN_USER;
+		$file = self::dbAdminEnv($this->database);
+		$sql  = 'mysql' === $this->database
+			? 'mysql --protocol=socket -u root <<SQL' . \PHP_EOL
+				. \sprintf('CREATE USER IF NOT EXISTS \'%s\'@\'localhost\' IDENTIFIED BY \'$pw\';', $user) . \PHP_EOL
+				. \sprintf('ALTER USER \'%s\'@\'localhost\' IDENTIFIED BY \'$pw\';', $user) . \PHP_EOL
+				. \sprintf('GRANT ALL PRIVILEGES ON *.* TO \'%s\'@\'localhost\' WITH GRANT OPTION;', $user) . \PHP_EOL
+				. 'SQL'
+			: 'su postgres -s /bin/sh -c \'psql -q -v ON_ERROR_STOP=1 -d postgres\' <<SQL' . \PHP_EOL
+				. \sprintf(
+					'DO \\$\\$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = \'%1$s\') THEN CREATE ROLE %1$s; END IF; END \\$\\$;',
+					$user
+				) . \PHP_EOL
+				. \sprintf('ALTER ROLE %s LOGIN CREATEDB CREATEROLE PASSWORD \'$pw\';', $user) . \PHP_EOL
+				. \sprintf('ALTER ROLE %s SET createrole_self_grant = \'set, inherit\';', $user) . \PHP_EOL
+				. 'SQL';
+
+		return new ProvisionStep(
+			'db:' . $this->database . ':admin',
+			\sprintf('A %s administrator, %s, whose password is kept in %s for oz db create.', $this->database, $user, $file),
+			[
+				// Any failure stops the step before the file is written: no file, no administrator.
+				'set -e' . \PHP_EOL
+				. 'umask 077' . \PHP_EOL
+				. \sprintf('mkdir -p %s', self::DB_ADMIN_DIR) . \PHP_EOL
+				. 'pw=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d \' \\n\')' . \PHP_EOL
+				. $sql . \PHP_EOL
+				. \sprintf(
+					'printf \'%1$s=%2$s\\n%3$s=%%s\\n\' "$pw" > %4$s.new && mv %4$s.new %4$s',
+					DbCmd::ADMIN_USER,
+					$user,
+					DbCmd::ADMIN_PASS,
+					$file
+				),
+			],
+			static fn (HostInterface $host): bool => $host->exists($file),
+		);
 	}
 
 	/**
@@ -398,11 +504,7 @@ final readonly class Provisioner
 			static fn (HostInterface $host): bool => $host->hasBinary('docker'),
 		));
 
-		$plan->add(new ProvisionStep(
-			'services:enable',
-			'Start Docker, and start it at boot.',
-			['systemctl enable --now docker'],
-		));
+		$plan->add(self::serviceStep('docker'));
 	}
 
 	/**

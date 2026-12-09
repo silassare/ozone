@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace OZONE\Tests\Cli\Server;
 
 use InvalidArgumentException;
+use OZONE\Core\Cli\Cmd\DbCmd;
 use OZONE\Core\Cli\Server\Enums\PackageManager;
 use OZONE\Core\Cli\Server\Interfaces\HostInterface;
 use OZONE\Core\Cli\Server\LocalHost;
@@ -193,9 +194,12 @@ final class ProvisionerTest extends TestCase
 		self::assertSame('php-fpm' . \PHP_MAJOR_VERSION . \PHP_MINOR_VERSION, PackageManager::APK->phpFpmService());
 		self::assertSame('php-fpm', PackageManager::DNF->phpFpmService());
 
-		$enable = self::stepCommands(new Provisioner(PackageManager::APK)->plan(), 'services:enable');
+		$fpm = PackageManager::APK->phpFpmService();
 
-		self::assertStringContainsString(PackageManager::APK->phpFpmService(), \implode(' ', $enable));
+		self::assertSame(
+			[\sprintf('systemctl enable --now \'%s\'', $fpm)],
+			self::stepCommands(new Provisioner(PackageManager::APK)->plan(), 'service:' . $fpm)
+		);
 	}
 
 	/**
@@ -244,7 +248,7 @@ final class ProvisionerTest extends TestCase
 		self::assertIsInt($node);
 		self::assertSame(['node:repository', 'node', 'node:version'], \array_slice($names, $node - 1, 3));
 		// Before the services start and the firewall closes.
-		self::assertLessThan(\array_search('services:enable', $names, true), $node);
+		self::assertLessThan(\array_search('service:' . PackageManager::APT->phpFpmService(), $names, true), $node);
 
 		$repository = \implode("\n", self::stepCommands($apt, 'node:repository'));
 
@@ -351,6 +355,65 @@ final class ProvisionerTest extends TestCase
 		self::assertNotContains('db:postgresql', $names);
 	}
 
+	public function testEachServiceIsStartedByAStepOfItsOwnSoALaterProvisionStartsWhatItAdds(): void
+	{
+		$names = self::stepNames(new Provisioner(PackageManager::APT, database: 'postgresql', redis: true)->plan());
+
+		self::assertSame(
+			['service:' . PackageManager::APT->phpFpmService(), 'service:nginx', 'service:postgresql', 'service:redis-server'],
+			\array_values(\array_filter($names, static fn (string $name): bool => \str_starts_with($name, 'service:')))
+		);
+	}
+
+	public function testADatabaseGetsItsAdministratorOnceItsServiceRuns(): void
+	{
+		foreach (['mysql', 'postgresql'] as $database) {
+			$names = self::stepNames(new Provisioner(PackageManager::APT, database: $database)->plan());
+			$step  = 'db:' . $database . ':admin';
+
+			self::assertContains($step, $names);
+			self::assertGreaterThan(
+				\array_search('service:' . PackageManager::APT->serviceName($database), $names, true),
+				\array_search($step, $names, true)
+			);
+		}
+
+		self::assertSame([], \array_filter(
+			self::stepNames(new Provisioner(PackageManager::APT)->plan()),
+			static fn (string $name): bool => \str_ends_with($name, ':admin')
+		));
+		// One file each, as a server may hold both.
+		self::assertNotSame(Provisioner::dbAdminEnv('mysql'), Provisioner::dbAdminEnv('postgresql'));
+	}
+
+	#[DataProvider('provideTheDatabaseAdministratorCases')]
+	public function testTheDatabaseAdministratorsPasswordIsDrawnOnTheServerAndKeptInAFileOnly(string $database, string $client): void
+	{
+		$plan    = new Provisioner(PackageManager::APT, database: $database)->plan();
+		$command = self::stepCommands($plan, 'db:' . $database . ':admin')[0];
+		$file    = Provisioner::dbAdminEnv($database);
+		$lines   = \explode(\PHP_EOL, $command);
+
+		// Stops at the first failure, before the file is written, and the file is root's alone.
+		self::assertSame('set -e', $lines[0]);
+		self::assertSame('umask 077', $lines[1]);
+		self::assertStringContainsString('/dev/urandom', $command);
+		self::assertStringContainsString($client, $command);
+		// The password reaches the client through a here-document, never as an argument.
+		self::assertStringContainsString('<<SQL', $command);
+		self::assertStringContainsString(\sprintf('%s=%s', DbCmd::ADMIN_USER, Provisioner::DB_ADMIN_USER), $command);
+		self::assertStringContainsString(DbCmd::ADMIN_PASS . '=%s', $command);
+		self::assertStringEndsWith('mv ' . $file . '.new ' . $file, $command);
+	}
+
+	public static function provideTheDatabaseAdministratorCases(): iterable
+	{
+		return [
+			'mysql'      => ['mysql', 'mysql --protocol=socket -u root <<SQL'],
+			'postgresql' => ['postgresql', "su postgres -s /bin/sh -c 'psql"],
+		];
+	}
+
 	#[DataProvider('provideDatabasePackagePerManagerCases')]
 	public function testDatabasePackagePerManager(PackageManager $manager, string $database, string $package): void
 	{
@@ -360,6 +423,54 @@ final class ProvisionerTest extends TestCase
 		);
 
 		self::assertStringContainsString("'" . $package . "'", $commands[0]);
+	}
+
+	#[DataProvider('provideDatabaseServiceAndDriverCases')]
+	public function testADatabaseIsStartedByItsServiceNameWithPhpsDriverForIt(
+		PackageManager $manager,
+		string $database,
+		string $service,
+		?string $driver
+	): void {
+		$plan = new Provisioner($manager, database: $database)->plan();
+
+		self::assertSame(
+			[\sprintf('systemctl enable --now \'%s\'', $service)],
+			self::stepCommands($plan, 'service:' . $service)
+		);
+
+		$install = self::stepCommands($plan, 'db:' . $database)[0];
+
+		if (null === $driver) {
+			self::assertStringNotContainsString('pdo', $install);
+		} else {
+			self::assertStringContainsString("'" . $driver . "'", $install);
+		}
+	}
+
+	public static function provideDatabaseServiceAndDriverCases(): iterable
+	{
+		$apt = PackageManager::aptPrefix();
+		$apk = PackageManager::alpinePrefix();
+
+		return [
+			'apt mysql'         => [PackageManager::APT, 'mysql', 'mariadb', $apt . '-mysql'],
+			'apt postgresql'    => [PackageManager::APT, 'postgresql', 'postgresql', $apt . '-pgsql'],
+			'dnf mysql'         => [PackageManager::DNF, 'mysql', 'mariadb', 'php-mysqlnd'],
+			'dnf postgresql'    => [PackageManager::DNF, 'postgresql', 'postgresql', 'php-pgsql'],
+			'pacman mysql'      => [PackageManager::PACMAN, 'mysql', 'mariadb', null],
+			'pacman postgresql' => [PackageManager::PACMAN, 'postgresql', 'postgresql', 'php-pgsql'],
+			'apk mysql'         => [PackageManager::APK, 'mysql', 'mariadb', $apk . '-pdo_mysql'],
+			'apk postgresql'    => [PackageManager::APK, 'postgresql', 'postgresql', $apk . '-pdo_pgsql'],
+		];
+	}
+
+	public function testFedorasPostgresqlGetsItsDataDirectoryOnceBeforeItStarts(): void
+	{
+		$commands = self::stepCommands(new Provisioner(PackageManager::DNF, database: 'postgresql')->plan(), 'db:postgresql');
+
+		self::assertSame('test -f /var/lib/pgsql/data/PG_VERSION || postgresql-setup --initdb', $commands[1]);
+		self::assertCount(1, self::stepCommands(new Provisioner(PackageManager::APT, database: 'postgresql')->plan(), 'db:postgresql'));
 	}
 
 	public static function provideDatabasePackagePerManagerCases(): iterable
@@ -403,7 +514,7 @@ final class ProvisionerTest extends TestCase
 	{
 		$names = self::stepNames(new Provisioner(PackageManager::APT, mode: Provisioner::MODE_DOCKER)->plan());
 
-		self::assertSame(['packages:refresh', 'docker', 'services:enable', 'firewall'], $names);
+		self::assertSame(['packages:refresh', 'docker', 'service:docker', 'firewall'], $names);
 	}
 
 	public function testDockerModeStillOpensTheHttpPorts(): void

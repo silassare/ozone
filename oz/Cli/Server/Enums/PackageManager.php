@@ -109,6 +109,9 @@ enum PackageManager: string
 			self::APT => match ($extension) {
 				'pdo', 'json', 'openssl', 'posix', 'fileinfo', 'libxml' => null,
 				'simplexml', 'dom', 'xml'                               => self::aptPrefix() . '-xml',
+				// Each database's drivers come in one package named after the database.
+				'pdo_mysql'                                             => self::aptPrefix() . '-mysql',
+				'pdo_pgsql'                                             => self::aptPrefix() . '-pgsql',
 				default                                                 => self::aptPrefix() . '-' . $extension,
 			},
 			// Fedora: posix lives in php-process, the XML extensions in php-xml, and the rest of
@@ -117,6 +120,8 @@ enum PackageManager: string
 				'json', 'openssl', 'fileinfo'       => null,
 				'posix'                             => 'php-process',
 				'simplexml', 'dom', 'xml', 'libxml' => 'php-xml',
+				'pdo_mysql'                         => 'php-mysqlnd',
+				'pdo_pgsql'                         => 'php-pgsql',
 				default                             => 'php-' . $extension,
 			},
 			// Arch ships one `php` package with almost everything built in.
@@ -124,10 +129,10 @@ enum PackageManager: string
 				$extension,
 				[
 					'pdo', 'json', 'posix', 'libxml', 'simplexml', 'dom', 'xml',
-					'fileinfo', 'openssl', 'mbstring', 'bcmath',
+					'fileinfo', 'openssl', 'mbstring', 'bcmath', 'pdo_mysql',
 				],
 				true
-			) ? null : 'php-' . $extension,
+			) ? null : ('pdo_pgsql' === $extension ? 'php-pgsql' : 'php-' . $extension),
 			// Alpine names every extension after the PHP series it belongs to. `libxml` is the one
 			// with no package of its own: it comes with `php{ver}-xml` (verified against alpine:3).
 			self::APK => self::alpinePrefix() . '-' . ('libxml' === $extension ? 'xml' : $extension),
@@ -250,6 +255,23 @@ enum PackageManager: string
 			'ufw'        => 'ufw',
 			'firewalld'  => 'firewalld',
 			default      => null,
+		};
+	}
+
+	/**
+	 * The name a service is started by, which is not always its package's
+	 * ({@see self::servicePackage()}).
+	 *
+	 * MariaDB is installed as `mariadb-server` on Debian and Fedora and runs as `mariadb` everywhere
+	 * (Debian 13 ships `mariadb.service` and `/etc/init.d/mariadb`, no unit named after the package);
+	 * Fedora's `postgresql-server` runs as `postgresql`. The rest are named as their package.
+	 */
+	public function serviceName(string $service): ?string
+	{
+		return match ($service) {
+			'mysql'      => 'mariadb',
+			'postgresql' => 'postgresql',
+			default      => $this->servicePackage($service),
 		};
 	}
 
