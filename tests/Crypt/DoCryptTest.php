@@ -40,16 +40,44 @@ final class DoCryptTest extends TestCase
 		self::assertSame($message, $decrypted);
 	}
 
-	public function testDecryptWithWrongPassphraseDoesNotReturnOriginal(): void
+	public function testDecryptWithWrongPassphraseIsRefused(): void
 	{
-		$crypt      = new DoCrypt();
-		$message    = 'Secret message';
-		$passPhrase = 'correct-key';
+		$crypt     = new DoCrypt();
+		$encrypted = $crypt->encrypt('Secret message', 'correct-key');
 
-		$encrypted = $crypt->encrypt($message, $passPhrase);
-		$decrypted = $crypt->decrypt((string) $encrypted, 'wrong-key');
+		self::assertFalse($crypt->decrypt((string) $encrypted, 'wrong-key'));
+	}
 
-		self::assertNotSame($message, $decrypted);
+	/**
+	 * Every byte of a message is covered: one bit flipped anywhere -- in the IV, the ciphertext or
+	 * the tag -- and the message is refused, never decrypted into something else. Unauthenticated
+	 * CBC turned a bit flipped in the IV into the same bit flipped in the first block of plaintext.
+	 */
+	public function testAnAlteredMessageIsRefused(): void
+	{
+		$crypt = new DoCrypt();
+		$raw   = (string) \base64_decode((string) $crypt->encrypt('{"amount":100,"to":"alice"}', 'key'), true);
+
+		for ($i = 0, $n = \strlen($raw); $i < $n; ++$i) {
+			$altered     = $raw;
+			$altered[$i] = \chr(\ord($altered[$i]) ^ 0x01);
+
+			self::assertFalse($crypt->decrypt(\base64_encode($altered), 'key'), \sprintf('byte %d flipped', $i));
+		}
+
+		self::assertFalse($crypt->decrypt(\base64_encode(\substr($raw, 0, -1)), 'key'), 'cut short');
+		self::assertFalse($crypt->decrypt(\base64_encode($raw . 'x'), 'key'), 'made longer');
+		self::assertFalse($crypt->decrypt('', 'key'), 'empty');
+	}
+
+	/**
+	 * A message made with one cypher is not read with another, even under the same pass phrase.
+	 */
+	public function testAMessageIsReadOnlyWithItsOwnCypher(): void
+	{
+		$encrypted = (string) new DoCrypt('aes-256-cbc')->encrypt('message', 'key');
+
+		self::assertFalse(new DoCrypt('aes-256-ctr')->decrypt($encrypted, 'key'));
 	}
 
 	public function testEncryptEmptyString(): void
