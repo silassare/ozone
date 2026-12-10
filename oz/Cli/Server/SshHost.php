@@ -30,6 +30,10 @@ use Symfony\Component\Process\Exception\ProcessTimedOutException;
  * What is asked of the host is plain POSIX shell (`test`, `readlink`, `cat`, `id`), so a BusyBox system
  * such as Alpine answers as Debian does. Files travel through the connection's standard input.
  *
+ * A user other than root reaches root through `sudo -n` ({@see self::asRoot()}): every command,
+ * the file reads and writes included, then runs as `sudo -n sh -c '...'`, and a sudo that would ask
+ * for a password fails the command rather than wait for one.
+ *
  * `OZ_SSH_COMMAND` replaces the client and its first arguments, as `GIT_SSH_COMMAND` does for git.
  */
 final readonly class SshHost implements HostInterface
@@ -40,6 +44,7 @@ final readonly class SshHost implements HostInterface
 	 * @param null|string  $identity    a private key file, instead of the agent's keys
 	 * @param float        $timeout     seconds a single command may take; package installs are slow
 	 * @param list<string> $options     more `-o Name=value` client options, as `Name=value`
+	 * @param bool         $sudo        whether every command runs as root through `sudo -n`
 	 */
 	public function __construct(
 		private string $destination,
@@ -47,6 +52,7 @@ final readonly class SshHost implements HostInterface
 		private ?string $identity = null,
 		private float $timeout = 900.0,
 		private array $options = [],
+		private bool $sudo = false,
 	) {
 		if ('' === $destination || \str_starts_with($destination, '-')) {
 			throw new InvalidArgumentException(\sprintf('Invalid SSH destination: "%s".', $destination));
@@ -73,7 +79,27 @@ final readonly class SshHost implements HostInterface
 	#[Override]
 	public function withTimeout(float $timeout): static
 	{
-		return new self($this->destination, $this->port, $this->identity, $timeout, $this->options);
+		return new self($this->destination, $this->port, $this->identity, $timeout, $this->options, $this->sudo);
+	}
+
+	/**
+	 * This host as root: itself where it signs in as root, the same through `sudo -n` where its user
+	 * may run anything with sudo and is asked no password for it, and null otherwise.
+	 */
+	public function asRoot(): ?self
+	{
+		if ($this->isRoot()) {
+			return $this;
+		}
+
+		if (!$this->succeeds('sudo -n true')) {
+			return null;
+		}
+
+		$root = new self($this->destination, $this->port, $this->identity, $this->timeout, $this->options, true);
+
+		// A sudo limited to some commands answers `true` and refuses the rest.
+		return $root->isRoot() ? $root : null;
 	}
 
 	/**
@@ -83,6 +109,10 @@ final readonly class SshHost implements HostInterface
 	 */
 	public function sshCommand(string $command): array
 	{
+		if ($this->sudo) {
+			$command = 'sudo -n sh -c ' . \escapeshellarg($command);
+		}
+
 		return [...$this->clientArgs(true), $this->destination, '--', $command];
 	}
 

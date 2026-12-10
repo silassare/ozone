@@ -85,6 +85,7 @@ final readonly class Provisioner
 	 * @param string         $tls_email  the address certbot registers
 	 * @param bool           $firewall   whether to configure the firewall
 	 * @param null|int       $node       the Node major version to install and pin, or null for none
+	 * @param bool           $db_admin   whether to make the database's administrator, {@see self::DB_ADMIN_USER}
 	 */
 	public function __construct(
 		private PackageManager $manager,
@@ -97,6 +98,7 @@ final readonly class Provisioner
 		private string $tls_email = '',
 		private bool $firewall = true,
 		private ?int $node = null,
+		private bool $db_admin = true,
 	) {
 		if (!$this->manager->isServerTarget()) {
 			throw new InvalidArgumentException(\sprintf(
@@ -331,7 +333,7 @@ final readonly class Provisioner
 			$plan->add(self::serviceStep($service));
 		}
 
-		if ('none' !== $this->database) {
+		if ('none' !== $this->database && $this->db_admin) {
 			$plan->add($this->dbAdminStep());
 		}
 

@@ -382,6 +382,11 @@ final class ProvisionerTest extends TestCase
 			self::stepNames(new Provisioner(PackageManager::APT)->plan()),
 			static fn (string $name): bool => \str_ends_with($name, ':admin')
 		));
+		// Asked for none: the database, and no administrator.
+		$names = self::stepNames(new Provisioner(PackageManager::APT, database: 'mysql', db_admin: false)->plan());
+
+		self::assertContains('db:mysql', $names);
+		self::assertNotContains('db:mysql:admin', $names);
 		// One file each, as a server may hold both.
 		self::assertNotSame(Provisioner::dbAdminEnv('mysql'), Provisioner::dbAdminEnv('postgresql'));
 	}

@@ -464,6 +464,13 @@
 
 ### Added
 
+- **A server is provisioned as a user with sudo**: `SshHost::asRoot()` answers the host itself where
+  it signs in as root, the same host through `sudo -n` where its user's sudo asks no password (every
+  command, file reads and writes included, run as `sudo -n sh -c '...'`), and null otherwise. `oz
+  server provision --host=user@...` provisions through it, and refuses a user whose sudo asks for a
+  password, saying so.
+- **`oz server provision --no-db-admin`**: a database without its administrator, `oz_admin`, whose
+  step a `--db` adds by default (`Provisioner`'s `db_admin`).
 - **A host's facts say which web servers and databases it runs, with their versions**:
   `HostFacts::$versions` (`versions` in `oz server status --json`), by the name a provision gives
   each (`nginx`, `apache`, `caddy`, `mysql`, `postgresql`), as its product and version

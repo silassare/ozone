@@ -25,6 +25,7 @@ use OZONE\Core\Cli\Server\Provisioner;
 use OZONE\Core\Cli\Server\ProvisionManifest;
 use OZONE\Core\Cli\Server\ProvisionPlan;
 use OZONE\Core\Cli\Server\ProvisionStep;
+use OZONE\Core\Cli\Server\SshHost;
 use OZONE\Core\Cli\Utils\Utils;
 
 /**
@@ -47,6 +48,8 @@ final class ServerCmd extends Command
 		$dry_run = (bool) $args->get('dry-run');
 		$yes     = (bool) $args->get('yes');
 		$host    = self::hostFromArgs($args);
+		// A user other than root provisions through sudo, where it asks no password.
+		$host    = $host instanceof SshHost ? $host->asRoot() ?? $host : $host;
 		$manager = PackageManager::detect($host);
 
 		$provisioner = new Provisioner(
@@ -60,6 +63,7 @@ final class ServerCmd extends Command
 			(string) $args->get('tls-email'),
 			!$args->get('no-firewall'),
 			self::nodeMajor($args->get('node')),
+			!$args->get('no-db-admin'),
 		);
 
 		$plan     = $provisioner->plan();
@@ -81,7 +85,8 @@ final class ServerCmd extends Command
 
 		if (!$host->isRoot()) {
 			$cli->error(\sprintf(
-				'Provisioning needs root on %s. Re-run as root, or use --dry-run to see the plan.',
+				'Provisioning needs root on %s: sign in as root, or as a user whose sudo asks no password.'
+					. ' Use --dry-run to see the plan.',
 				$host->describe()
 			));
 
@@ -217,6 +222,10 @@ final class ServerCmd extends Command
 			->description('Also install Node at this major version (bare mode), and check it: 22, say.')
 			->string()
 			->def('');
+		$provision->option('no-db-admin', '', [], 13)
+			->description('Make no administrator for the database (--db): its root signs in by its socket only.')
+			->bool()
+			->def(false);
 
 		self::withHostOptions($provision);
 		$provision->handler($this->provision(...));

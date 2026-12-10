@@ -44,15 +44,26 @@ final class ServerOverSshTest extends TestCase
 			'image'     => 'debian:13-slim',
 			'manager'   => 'apt',
 			'bootstrap' => 'apt-get update -qq'
-				. ' && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends openssh-server'
-				. ' && mkdir -p /run/sshd',
+				. ' && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends'
+				. ' openssh-server sudo'
+				. ' && mkdir -p /run/sshd'
+				. ' && useradd -m -s /bin/sh ops && useradd -m -s /bin/sh asker',
 		],
 		'alpine' => [
 			'image'     => 'alpine:3',
 			'manager'   => 'apk',
-			'bootstrap' => 'apk add --no-cache openssh && ssh-keygen -A',
+			'bootstrap' => 'apk add --no-cache openssh sudo && ssh-keygen -A'
+				. ' && adduser -D -s /bin/sh ops && adduser -D -s /bin/sh asker',
 		],
 	];
+
+	/**
+	 * The users besides root: one whose sudo asks no password, one whose sudo asks for one. Their
+	 * accounts have no password, and are not locked, so sshd lets them in with the key.
+	 */
+	private const string SUDOERS = 'echo \'ops ALL=(ALL) NOPASSWD: ALL\' > /etc/sudoers.d/ops'
+		. ' && echo \'asker ALL=(ALL) ALL\' > /etc/sudoers.d/asker && chmod 440 /etc/sudoers.d/ops /etc/sudoers.d/asker'
+		. ' && sed -i -e \'s/^ops:[^:]*:/ops:*:/\' -e \'s/^asker:[^:]*:/asker:*:/\' /etc/shadow';
 
 	private static string $dir = '';
 
@@ -139,6 +150,45 @@ final class ServerOverSshTest extends TestCase
 
 		self::assertTrue($host->upload($local, '/srv/probe/uploads/upload.bin'));
 		self::assertSame(\md5_file($local), \md5((string) $host->readFile('/srv/probe/uploads/upload.bin')));
+	}
+
+	/**
+	 * A user whose sudo asks no password acts as root through it, files included; one whose sudo
+	 * asks for a password does not, and provisioning as that user is refused, saying why.
+	 */
+	#[DataProvider('providePlatforms')]
+	public function testAUserReachesRootThroughSudoThatAsksNoPassword(string $platform): void
+	{
+		$ops = $this->host($platform, 'ops');
+
+		self::assertFalse($ops->isRoot());
+		self::assertFalse($ops->writeFile('/root/oz-sudo/probe', 'denied'));
+
+		$root = $ops->asRoot();
+
+		self::assertNotNull($root);
+		self::assertTrue($root->isRoot());
+		self::assertTrue($root->writeFile('/root/oz-sudo/probe', "as 'root' \$HOME\n"));
+		self::assertSame("as 'root' \$HOME\n", $root->readFile('/root/oz-sudo/probe'));
+		self::assertSame('root', \trim(self::exec($platform, 'stat -c %U /root/oz-sudo/probe')['output']));
+
+		// Root signs in as root: the host is itself.
+		$host = $this->host($platform);
+
+		self::assertSame($host, $host->asRoot());
+
+		$asker = $this->host($platform, 'asker');
+
+		self::assertNull($asker->asRoot());
+
+		$refused = $this->oz($platform, ['server', 'provision', '--yes', '--web-server=none', '--db=none'], 'asker');
+
+		// The CLI wraps its words to the terminal: compared on one line.
+		self::assertStringContainsString(
+			'sign in as root, or as a user whose sudo asks no password',
+			(string) \preg_replace('~\s+~', ' ', $refused['output'])
+		);
+		self::assertNotSame(0, self::exec($platform, 'test -f /etc/ozone/provision.json')['code'], 'nothing was run');
 	}
 
 	/**
@@ -280,7 +330,9 @@ final class ServerOverSshTest extends TestCase
 	#[DataProvider('providePlatforms')]
 	public function testTheServerIsProvisionedOverSsh(string $platform): void
 	{
-		$result = $this->oz($platform, ['server', 'provision', '--yes', '--web-server=nginx', '--db=none', '--ssh-port=22']);
+		// As a user whose sudo asks no password: every step runs as root through it.
+		$args   = ['server', 'provision', '--yes', '--web-server=nginx', '--db=none', '--ssh-port=22'];
+		$result = $this->oz($platform, $args, 'ops');
 
 		self::assertSame(0, $result['code'], $result['output']);
 
@@ -321,7 +373,7 @@ final class ServerOverSshTest extends TestCase
 		self::assertStringStartsWith('nginx 1.', $facts['versions']['nginx']);
 		self::assertArrayNotHasKey('mysql', $facts['versions']);
 
-		$again = $this->oz($platform, ['server', 'provision', '--yes', '--web-server=nginx', '--db=none', '--ssh-port=22']);
+		$again = $this->oz($platform, $args, 'ops');
 
 		self::assertSame(0, $again['code'], $again['output']);
 		self::assertStringContainsString('0 step(s) applied', $again['output']);
@@ -359,15 +411,15 @@ final class ServerOverSshTest extends TestCase
 	}
 
 	/**
-	 * The SSH host of a platform, its container started on first use.
+	 * The SSH host of a platform as one of its users, its container started on first use.
 	 */
-	private function host(string $platform): SshHost
+	private function host(string $platform, string $user = 'root'): SshHost
 	{
 		if (!isset(self::$ports[$platform])) {
 			$this->start($platform);
 		}
 
-		return SshHost::fromTarget('root@127.0.0.1:' . self::$ports[$platform], self::$dir . '/id');
+		return SshHost::fromTarget($user . '@127.0.0.1:' . self::$ports[$platform], self::$dir . '/id');
 	}
 
 	private function start(string $platform): void
@@ -391,6 +443,9 @@ final class ServerOverSshTest extends TestCase
 		$prepare = self::exec($platform, $config['bootstrap']
 			. ' && mkdir -p /root/.ssh && chmod 700 /root/.ssh'
 			. ' && echo ' . \escapeshellarg($key) . ' > /root/.ssh/authorized_keys && chmod 600 /root/.ssh/authorized_keys'
+			. ' && ' . self::SUDOERS
+			. ' && for u in ops asker; do mkdir -p /home/$u/.ssh && echo ' . \escapeshellarg($key) . ' > /home/$u/.ssh/authorized_keys'
+			. ' && chmod 700 /home/$u/.ssh && chmod 600 /home/$u/.ssh/authorized_keys && chown -R $u:$u /home/$u/.ssh; done'
 			. ' && printf \'#!/bin/sh\necho "systemctl $*" >> /var/log/oz-systemctl.log\n\' > /usr/local/bin/systemctl'
 			. ' && chmod +x /usr/local/bin/systemctl');
 
@@ -429,10 +484,10 @@ final class ServerOverSshTest extends TestCase
 	 *
 	 * @return array{code: int, output: string}
 	 */
-	private function oz(string $platform, array $args): array
+	private function oz(string $platform, array $args, string $user = 'root'): array
 	{
 		// starts the container on first use
-		$target = $this->host($platform)->describe();
+		$target = $this->host($platform, $user)->describe();
 
 		$process = new Process(
 			[\PHP_BINARY, \dirname(__DIR__, 3) . '/bin/oz', ...$args, '--host=' . $target, '--identity=' . self::$dir . '/id'],
