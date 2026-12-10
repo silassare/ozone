@@ -494,6 +494,15 @@ return static function (NamespaceBuilder $ns): void {
 			->setMetaKey('field.label', 'Is Valid')
 			->setMetaKey('api.doc.description', 'Whether this session is still valid and usable.');
 
+		// What its owner is shown of it among their sessions, written once when it is kept.
+		$tb->string('user_agent')->max(255)->truncate()->nullable()
+			->setMetaKey('field.label', 'User Agent')
+			->setMetaKey('api.doc.description', 'The User-Agent of the request that opened it.');
+
+		$tb->string('ip')->max(45)->nullable()
+			->setMetaKey('field.label', 'IP')
+			->setMetaKey('api.doc.description', 'The address of the request that opened it, as it reached the server.');
+
 		$tb->timestamps();
 
 		// constraints
@@ -605,6 +614,57 @@ return static function (NamespaceBuilder $ns): void {
 		$tb->collectIndex(static function (TableBuilder $tb): void {
 			// Two writers based on one revision both ask for the next number: the database keeps one.
 			$tb->unique('namespace', 'key', 'number');
+		});
+	});
+
+	// A passkey: a credential a user's authenticator made for this site, signed in with in place of
+	// a password. Its private half never leaves the authenticator; what is kept is what checks its
+	// signatures.
+	$ns->table('oz_passkeys', static function (TableBuilder $tb): void {
+		$tb->getTable()->setPrivate();
+
+		$tb->plural('oz_passkeys')
+			->singular('oz_passkey')
+			->columnPrefix('passkey')
+			->meta('api.doc.description', 'A WebAuthn credential a user signs in with.');
+
+		// columns
+		$tb->id();
+
+		$tb->morph('owner', TypeUtils::morphAnyId(), null, false);
+
+		// base64url, as the browser names it: 1023 bytes at most, by WebAuthn.
+		$tb->string('credential_id')->min(1)->max(1400)
+			->setMetaKey('api.doc.description', 'The credential id, base64url.');
+
+		// What the credential is found and kept unique by: an id is too long for an index.
+		$tb->string('credential_hash')->min(64)->max(64)
+			->setMetaKey('api.doc.description', 'The SHA-256 of the credential id, in hex.');
+
+		$tb->string('name')->min(1)->max(60)->nullable()
+			->setMetaKey('field.label', 'Name')
+			->setMetaKey('api.doc.description', 'What the user calls it, when they named it.');
+
+		// What it was made on, so an unnamed passkey can be told from the others.
+		$tb->string('user_agent')->max(255)->truncate()->nullable()
+			->setMetaKey('api.doc.description', 'The user agent of the browser it was made in.');
+
+		$tb->map('public_key')->default([])
+			->setMetaKey('api.doc.description', 'Its algorithm and its public key.');
+
+		$tb->bigint('sign_count')->unsigned()->default(0)
+			->setMetaKey('api.doc.description', 'The authenticator\'s signature counter, last seen.');
+
+		$tb->timestamp('last_used_at')->nullable()
+			->setMetaKey('api.doc.description', 'When it last signed its owner in.');
+
+		$tb->bool('is_valid')->default(true);
+
+		$tb->timestamps();
+
+		// constraints
+		$tb->collectIndex(static function (TableBuilder $tb): void {
+			$tb->unique('credential_hash');
 		});
 	});
 

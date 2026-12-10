@@ -1,0 +1,39 @@
+{
+	"$comment": "What Chromium 153.0.8010.12's virtual authenticator (CDP WebAuthn, ctap2, internal, resident key, user verified) answered to navigator.credentials.create() then .get() on http://localhost:34657, one case per algorithm asked. Captured once; never written by OZone.",
+	"rpId": "localhost",
+	"origin": "http://localhost:34657",
+	"cases": {
+		"es256": {
+			"alg": -7,
+			"create": {
+				"challenge": "A2kiJSN5F1Hi-CBXj65xxprc9rvLnq0B1PFJfIEi5go",
+				"id": "NEqgsC2BWjEvpBVCZ4lzrZazhZ6dpHM98-mIGiNpXEU",
+				"clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoiQTJraUpTTjVGMUhpLUNCWGo2NXh4cHJjOXJ2TG5xMEIxUEZKZklFaTVnbyIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6MzQ2NTciLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+				"attestationObject": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YVikSZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2NFAAAAAQECAwQFBgcIAQIDBAUGBwgAIDRKoLAtgVoxL6QVQmeJc62Ws4WenaRzPfPpiBojaVxFpQECAyYgASFYIJOH7UIeGljCBgyF_pmlvyFnT43OzbghF8pXdTh4gHiRIlggRjgbziuIQmPpLDoQxUMlpyQMlT6ipIvIp_Fx9qogADg"
+			},
+			"get": {
+				"challenge": "M3_HE1Az3PZU4ZQjji3tOPP71Fu9svldvJL7lKBwxW4",
+				"id": "NEqgsC2BWjEvpBVCZ4lzrZazhZ6dpHM98-mIGiNpXEU",
+				"clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiTTNfSEUxQXozUFpVNFpRamppM3RPUFA3MUZ1OXN2bGR2Skw3bEtCd3hXNCIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6MzQ2NTciLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+				"authenticatorData": "SZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2MFAAAAAg",
+				"signature": "MEUCIG8le28r5cFnmkZ8a5KWV-eYNYm9J127jx7yy0HjmgT0AiEAsAZxkv5GbnRahYAeTEL5X9dSVwA4lddc1NmpC2qqIq4"
+			}
+		},
+		"rs256": {
+			"alg": -257,
+			"create": {
+				"challenge": "ErBcN9p7c3zANHs9eEzg4dNnbNuKWEQD1XD60D81NM4",
+				"id": "uVUqT8EkA6aAoajCAwGNn0l0Cq5AexTmkONM-4KCR7I",
+				"clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoiRXJCY045cDdjM3pBTkhzOWVFemc0ZE5uYk51S1dFUUQxWEQ2MEQ4MU5NNCIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6MzQ2NTciLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+				"attestationObject": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YVkBZ0mWDeWIDoxodDQXD2R2YFuP5K65ooYyx5lc87qDHZdjRQAAAAEBAgMEBQYHCAECAwQFBgcIACC5VSpPwSQDpoChqMIDAY2fSXQKrkB7FOaQ40z7goJHsqQBAwM5AQAgWQEA264UDg-eCoPeNsGtHFszVB6pvsB86n1ujOH2dHobLqttP0esdjSyClA6UI3YT0GuJpPdvXI3LI5uvCNkela_AabLC67VEvosgYRbZHuakCjRu-4Avt5B20hVkawdcoDpRNX1u1TjfFcAHjoXkvnhxJSvuUcgrHQFfhYeMqYmQxElIkjHQfnUZv8V0KG49Z4ah3LEPqbuiCyFP4CplyCWgybXiFvxqImrfaOEdYXrCJzRZHXbePM1paM5ADQGw98po1ifJzxVD_B8Xrz4O1CZuwMdA3FThnZMwxJqZ3JK7hrCuVZm-6K-IlG-EM9kr5Gedzxa1l0RWE1qxz8iTSOCUyFDAQAB"
+			},
+			"get": {
+				"challenge": "M5BOuYENaSgeLWAxfjuvv74Jq1grQwqR99oqFiDu2FE",
+				"id": "uVUqT8EkA6aAoajCAwGNn0l0Cq5AexTmkONM-4KCR7I",
+				"clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiTTVCT3VZRU5hU2dlTFdBeGZqdXZ2NzRKcTFnclF3cVI5OW9xRmlEdTJGRSIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6MzQ2NTciLCJjcm9zc09yaWdpbiI6ZmFsc2UsIm90aGVyX2tleXNfY2FuX2JlX2FkZGVkX2hlcmUiOiJkbyBub3QgY29tcGFyZSBjbGllbnREYXRhSlNPTiBhZ2FpbnN0IGEgdGVtcGxhdGUuIFNlZSBodHRwczovL2dvby5nbC95YWJQZXgifQ",
+				"authenticatorData": "SZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2MFAAAAAg",
+				"signature": "lyOdt-i74CGfNHhzUJFBE3lamkRCerIY--DxA-CI8lf2uQLcuDq-EtzHMzSL-DRDKfeY5nmxlQLlfdKZgOq0IHbDC31W6ZG0g2tbcWr8RdrKx63y6UmzNhfPDycleaZfj7ub41XN4qh-w6XCQX8kts9SQ9SS16ZLGtTwvhGJsODabl9dAbK_h6DfZMprbI9bTG4YPrQ-wQz_iUOoOvSoY9SLwHsR8n2NP9dLa9kdiK3yOFkQWH8_zFX0qVTHP4plIdaTeOsoBbSJHCTpFhpI2bBoiRA7NCb3cbPmvg5RG7MiHOtb8aGi6PBitgtyiCv9lPDpKeixkeDgd3z3Aw8Hng"
+			}
+		}
+	}
+}

@@ -531,7 +531,10 @@ final class Session implements BootHookReceiverInterface
 			// The entity of a new session exists only once it is kept.
 			$this->session_entry ??= new OZSession()
 				->setID($sid)
-				->setRequestSourceKey($this->request_source_key);
+				->setRequestSourceKey($this->request_source_key)
+				// What its owner recognizes it by, among their sessions.
+				->setUserAgent($this->context->getRequest()->getHeaderLine('User-Agent') ?: null)
+				->setIP($this->context->getUserIP());
 
 			$this->session_entry->setOwnerType($this->new_owner_type)
 				->setOwnerID($this->new_owner_id);

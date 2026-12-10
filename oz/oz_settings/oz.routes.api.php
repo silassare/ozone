@@ -17,7 +17,10 @@ use OZONE\Core\Auth\Services\AuthorizationService;
 use OZONE\Core\Auth\Services\EmailOwnershipVerificationService;
 use OZONE\Core\Auth\Services\Login;
 use OZONE\Core\Auth\Services\Logout;
+use OZONE\Core\Auth\Services\Passkeys;
 use OZONE\Core\Auth\Services\Password;
+use OZONE\Core\Auth\Services\Sessions;
+use OZONE\Core\Auth\Services\TwoFactorSetup;
 use OZONE\Core\Auth\Services\PhoneOwnershipVerificationService;
 use OZONE\Core\Auth\Services\SignUp;
 use OZONE\Core\Auth\Services\TNet;
@@ -38,6 +41,9 @@ return [
 	Login::class                             => true,
 	Logout::class                            => true,
 	Password::class                          => true,
+	TwoFactorSetup::class                    => true,
+	Sessions::class                          => true,
+	Passkeys::class                          => true,
 	AccountRecovery::class                   => true,
 	AuthorizationService::class              => true,
 	PhoneOwnershipVerificationService::class => true,

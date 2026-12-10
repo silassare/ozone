@@ -464,6 +464,29 @@
 
 ### Added
 
+- **Passkeys**, written in OZone with no dependency: a CBOR reader of what WebAuthn sends (RFC 8949,
+  definite lengths, nesting bounded), COSE keys turned into what OpenSSL verifies with (ES256 and
+  RS256, every platform authenticator offering one), authenticator data, and the two ceremonies
+  (`PasskeyCeremony`). The routes (`Passkeys`, `/passkeys`): a signed-in user lists, adds and
+  removes theirs; signing in with one is two calls, its options then the credential, and goes
+  through `AuthUsers::logUserIn()` as a password does, a second factor included, limited per
+  address as the password's sign-in is. A challenge is kept in the session for one ceremony, taken
+  once whatever the answer, and expires with the browser's timeout. The relying party is the page's
+  origin -- its `Origin`, where `OZ_CORS_ALLOWED_ORIGIN` lets it call the API -- or a domain above it
+  (`oz.auth.passkeys`: `OZ_PASSKEY_RP_ID`, `OZ_PASSKEY_RP_NAME`, `OZ_PASSKEY_TIMEOUT`). User
+  verification is required, attestation is not asked, a signature counter that does not move
+  forward is refused, and the user handle is an HMAC of the user, saying nothing of who they are.
+  A table, `oz_passkeys`: a project runs `oz migrations create` and `run`.
+- **Two-step sign-in is set up and turned off by its user** (`TwoFactorSetup`, `/2fa`): its state
+  (on, the method, a setup pending), a TOTP secret and its `otpauth://` address to start, the
+  app's first code to turn it on (tries counted against `OZ_2FA_CODE_TRY_MAX`), and the password to
+  turn it off. OZone checked the code at sign-in and left setup to each project.
+- **A signed-in user's sessions, listed and ended** (`Sessions`, `/sessions`): each by a reference
+  that is not its id, with the browser and system it was opened in, its IP, when it was opened and
+  last seen, and which one is this; one ends, or all the others. A session keeps its user agent and
+  IP (`oz_sessions`: `session_user_agent`, `session_ip`), named by `UserAgentLabel` ("Firefox",
+  "Linux"); a project runs `oz migrations create` and `run`.
+
 - **A server is provisioned as a user with sudo**: `SshHost::asRoot()` answers the host itself where
   it signs in as root, the same host through `sudo -n` where its user's sudo asks no password (every
   command, file reads and writes included, run as `sudo -n sh -c '...'`), and null otherwise. `oz
