@@ -16,6 +16,7 @@ namespace OZONE\Tests\Integration\Cli;
 use Override;
 use OZONE\Core\Cli\Cmd\DbCmd;
 use OZONE\Core\Cli\Server\Enums\PackageManager;
+use OZONE\Core\Cli\Server\HostFacts;
 use OZONE\Core\Cli\Server\Provisioner;
 use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -222,6 +223,16 @@ final class ServerProvisionTest extends TestCase
 		));
 
 		self::assertSame(0, $check['code'], $check['output']);
+
+		// What the host says it runs: the database, with the version the server itself prints.
+		$status = self::oz('debian', 'server status --json');
+		$facts  = \json_decode($status['output'], true)['data']['facts'] ?? null;
+
+		self::assertIsArray($facts, $status['output']);
+		$printed = self::exec('debian', 'PATH="$PATH:/usr/sbin:/sbin"; ' . HostFacts::VERSION_COMMANDS[$database]);
+
+		self::assertSame(HostFacts::version($database, $printed['output']), $facts['versions'][$database] ?? null);
+		self::assertMatchesRegularExpression('~^(MariaDB|MySQL|PostgreSQL) \d+\.\d+~', $facts['versions'][$database]);
 
 		// The file is kept: a second run leaves the administrator as it is.
 		$again = self::oz('debian', 'server provision --yes --web-server=none --db=' . $database . ' --ssh-port=2222');

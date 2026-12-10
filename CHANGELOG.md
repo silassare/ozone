@@ -464,6 +464,12 @@
 
 ### Added
 
+- **A host's facts say which web servers and databases it runs, with their versions**:
+  `HostFacts::$versions` (`versions` in `oz server status --json`), by the name a provision gives
+  each (`nginx`, `apache`, `caddy`, `mysql`, `postgresql`), as its product and version
+  (`nginx 1.26.3`, `MariaDB 11.8.3`, `PostgreSQL 17.6`), each asked of the program itself on the
+  host (`HostFacts::VERSION_COMMANDS`, read by `HostFacts::version()`). A MariaDB installed for
+  `mysql` keeps its own name. What is not installed is absent.
 - **A `date_relative` filter of the message syntax**: an instant relative to now, past or future
   ("now", "5 min ago", "in 3 days", "40 years ago"). The unit is the largest of minutes, hours, days,
   months of 30 days and years of 365 days the difference reaches (`MessageRenderer::RELATIVE_UNITS`),

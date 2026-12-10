@@ -314,6 +314,13 @@ final class ServerOverSshTest extends TestCase
 		self::assertGreaterThan(0, $facts['memory']);
 		self::assertNull($facts['node']);
 
+		// The web server it installed, at the version nginx itself prints; no database was asked for.
+		$printed = self::exec($platform, 'PATH="$PATH:/usr/sbin:/sbin"; nginx -v 2>&1');
+
+		self::assertSame(HostFacts::version('nginx', $printed['output']), $facts['versions']['nginx'] ?? null);
+		self::assertStringStartsWith('nginx 1.', $facts['versions']['nginx']);
+		self::assertArrayNotHasKey('mysql', $facts['versions']);
+
 		$again = $this->oz($platform, ['server', 'provision', '--yes', '--web-server=nginx', '--db=none', '--ssh-port=22']);
 
 		self::assertSame(0, $again['code'], $again['output']);
