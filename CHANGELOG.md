@@ -464,6 +464,8 @@
 
 ### Added
 
+- **`ProjectCmd::PREFIX_PATTERN`**: the pattern a project's prefix is checked against by `oz project
+  create`, public, for a tool that asks for one before running it.
 - **Passkeys**, written in OZone with no dependency: a CBOR reader of what WebAuthn sends (RFC 8949,
   definite lengths, nesting bounded), COSE keys turned into what OpenSSL verifies with (ES256 and
   RS256, every platform authenticator offering one), authenticator data, and the two ceremonies

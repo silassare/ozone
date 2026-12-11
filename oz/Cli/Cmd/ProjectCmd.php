@@ -53,14 +53,18 @@ final class ProjectCmd extends Command
 	 */
 	public const string SERVER_ROUTES_ENV = 'OZ_SERVER_ROUTES';
 
+	/**
+	 * A project's prefix: two characters, a letter then a letter or a digit, for a tool that asks
+	 * for one before running `project create`.
+	 */
+	public const string PREFIX_PATTERN = '#^[a-zA-Z][a-zA-Z0-9]$#';
+
 	private const string NAMESPACE_PLACEHOLDER = '_Default_';
 
 	#[Override]
 	protected function describe(): void
 	{
 		$this->description('Manage your ozone project.');
-
-		$project_prefix_reg = '#^[a-zA-Z][a-zA-Z0-9]$#';
 
 		// action: project create
 		$create = $this->action('create', 'Create new project.');
@@ -95,7 +99,7 @@ final class ProjectCmd extends Command
 			->prompt(true, 'Your new project prefix')
 			->required()
 			->string(2, 2)
-			->pattern($project_prefix_reg)
+			->pattern(self::PREFIX_PATTERN)
 			->def('SA');
 		$create->option('require')
 			->description(
