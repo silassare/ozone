@@ -20,6 +20,9 @@ use OZONE\Core\Cli\Server\Interfaces\HostInterface;
  * and Node it has, and the web servers and databases installed on it, with their versions. Read on
  * the host itself, so over SSH it is the server's and not the machine running `oz`. Each fact is
  * null where the host does not say.
+ *
+ * The machine's id tells whether two hosts are one machine: a server reached over SSH and the
+ * machine running `oz` are the same one when their ids are equal, whatever address reaches it.
  */
 final readonly class HostFacts
 {
@@ -27,13 +30,18 @@ final readonly class HostFacts
 	 * How the version of each web server and database a provision installs is asked, by the name the
 	 * provision gives it ({@see Provisioner::WEB_SERVERS}, {@see Provisioner::DATABASES}). The
 	 * system directories are added to the search path, where a non-root shell may not have them.
+	 *
+	 * A database is asked of its server and never of its client, which a machine has without one:
+	 * MySQL's daemon, and PostgreSQL's `postgres`, which Debian keeps out of the search path under
+	 * `/usr/lib/postgresql/<major>/bin`, the newest major read where several are.
 	 */
 	public const array VERSION_COMMANDS = [
 		'nginx'      => 'nginx -v 2>&1',
 		'apache'     => 'apache2 -v 2>/dev/null || httpd -v',
 		'caddy'      => 'caddy version',
 		'mysql'      => 'mariadbd --version 2>/dev/null || mysqld --version',
-		'postgresql' => 'psql --version',
+		'postgresql' => 'postgres --version 2>/dev/null'
+			. ' || "$(ls -d /usr/lib/postgresql/*/bin/postgres 2>/dev/null | sort -V | tail -n 1)" --version',
 	];
 
 	/**
@@ -47,6 +55,12 @@ final readonly class HostFacts
 	];
 
 	/**
+	 * Where a system keeps the machine's id, in the order they are read: systemd's, then the one
+	 * D-Bus keeps on a system without systemd.
+	 */
+	public const array MACHINE_ID_FILES = ['/etc/machine-id', '/var/lib/dbus/machine-id'];
+
+	/**
 	 * @param null|string $system the system's name and release, from `/etc/os-release`
 	 * @param null|int    $cpus   the processors it has
 	 * @param null|int    $memory its memory, in bytes
@@ -55,6 +69,8 @@ final readonly class HostFacts
 	 * @param array<string, string> $versions each web server and database installed, by its name in
 	 *                                        {@see self::VERSION_COMMANDS}, as its product and its
 	 *                                        version: `MariaDB 10.11.6`, `nginx 1.26.3`
+	 * @param null|string $machine_id the machine's id, 32 hexadecimal digits, from
+	 *                                {@see self::MACHINE_ID_FILES}
 	 */
 	public function __construct(
 		public ?string $system,
@@ -63,6 +79,7 @@ final readonly class HostFacts
 		public ?string $php,
 		public ?string $node,
 		public array $versions = [],
+		public ?string $machine_id = null,
 	) {}
 
 	/**
@@ -77,6 +94,7 @@ final readonly class HostFacts
 			self::output($host, 'php -r \'echo PHP_VERSION;\''),
 			null === ($node = self::output($host, 'node --version')) ? null : \ltrim($node, 'v'),
 			self::versions($host),
+			self::machineIdOf($host),
 		);
 	}
 
@@ -89,7 +107,8 @@ final readonly class HostFacts
 	 *     memory: null|int,
 	 *     php: null|string,
 	 *     node: null|string,
-	 *     versions: array<string, string>
+	 *     versions: array<string, string>,
+	 *     machine_id: null|string
 	 * }
 	 */
 	public function toArray(): array
@@ -100,7 +119,8 @@ final readonly class HostFacts
 			'memory'   => $this->memory,
 			'php'      => $this->php,
 			'node'     => $this->node,
-			'versions' => $this->versions,
+			'versions'   => $this->versions,
+			'machine_id' => $this->machine_id,
 		];
 	}
 
@@ -185,11 +205,39 @@ final readonly class HostFacts
 	}
 
 	/**
+	 * A machine's id as one of {@see self::MACHINE_ID_FILES} holds it: 32 hexadecimal digits on one
+	 * line, written in lowercase. Null for anything else, an empty file included: a container image
+	 * often ships one empty, to be filled at the first boot it never has.
+	 */
+	public static function machineId(string $content): ?string
+	{
+		$id = \strtolower(\trim($content));
+
+		return \preg_match('~^[0-9a-f]{32}$~', $id) ? $id : null;
+	}
+
+	/**
 	 * The memory in bytes from a `/proc/meminfo` file, which counts it in kibibytes.
 	 */
 	public static function memory(string $meminfo): ?int
 	{
 		return \preg_match('~^MemTotal:\s+(\d+)\s*kB~m', $meminfo, $m) ? (int) $m[1] * 1024 : null;
+	}
+
+	/**
+	 * The first machine's id a host keeps, in the order of {@see self::MACHINE_ID_FILES}.
+	 */
+	public static function machineIdOf(HostInterface $host): ?string
+	{
+		foreach (self::MACHINE_ID_FILES as $file) {
+			$id = self::machineId((string) $host->readFile($file));
+
+			if (null !== $id) {
+				return $id;
+			}
+		}
+
+		return null;
 	}
 
 	/**

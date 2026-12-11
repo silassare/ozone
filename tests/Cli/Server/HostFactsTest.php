@@ -40,6 +40,14 @@ final class HostFactsTest extends TestCase
 		self::assertNull(HostFacts::memory('nothing here'));
 	}
 
+	public function testTheMachineIdIsThirtyTwoHexadecimalDigits(): void
+	{
+		self::assertSame('0123456789abcdef0123456789abcdef', HostFacts::machineId("0123456789ABCDEF0123456789abcdef\n"));
+		self::assertNull(HostFacts::machineId(''), 'a container image ships it empty');
+		self::assertNull(HostFacts::machineId("uninitialized\n"), 'systemd writes this before the first boot');
+		self::assertNull(HostFacts::machineId('0123456789abcdef'));
+	}
+
 	#[DataProvider('provideAVersionIsReadAsItsProgramPrintsItCases')]
 	public function testAVersionIsReadAsItsProgramPrintsIt(string $name, string $printed, ?string $expected): void
 	{
@@ -76,7 +84,7 @@ final class HostFactsTest extends TestCase
 			'MySQL 8.4.3',
 		];
 
-		yield 'PostgreSQL' => ['postgresql', 'psql (PostgreSQL) 17.6 (Debian 17.6-0+deb13u1)', 'PostgreSQL 17.6'];
+		yield 'PostgreSQL' => ['postgresql', 'postgres (PostgreSQL) 17.6 (Debian 17.6-0+deb13u1)', 'PostgreSQL 17.6'];
 
 		yield 'what is not a version' => ['nginx', 'sh: nginx: not found', null];
 
@@ -90,8 +98,16 @@ final class HostFactsTest extends TestCase
 		self::assertSame(\PHP_VERSION, $facts->php);
 		self::assertGreaterThan(0, (int) $facts->cpus);
 		self::assertSame(
-			['system', 'cpus', 'memory', 'php', 'node', 'versions'],
+			['system', 'cpus', 'memory', 'php', 'node', 'versions', 'machine_id'],
 			\array_keys($facts->toArray())
 		);
+
+		$kept = null;
+
+		foreach (HostFacts::MACHINE_ID_FILES as $file) {
+			$kept ??= \is_readable($file) ? HostFacts::machineId((string) \file_get_contents($file)) : null;
+		}
+
+		self::assertSame($kept, $facts->machine_id);
 	}
 }

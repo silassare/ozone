@@ -500,6 +500,12 @@
   (`nginx 1.26.3`, `MariaDB 11.8.3`, `PostgreSQL 17.6`), each asked of the program itself on the
   host (`HostFacts::VERSION_COMMANDS`, read by `HostFacts::version()`). A MariaDB installed for
   `mysql` keeps its own name. What is not installed is absent.
+- **A host's facts say which machine it is**: `HostFacts::$machine_id` (`machine_id` in
+  `oz server status --json`), the 32 hexadecimal digits of `/etc/machine-id`, else of
+  `/var/lib/dbus/machine-id` on a system without systemd (`HostFacts::MACHINE_ID_FILES`, read by
+  `HostFacts::machineId()`). Two hosts with the same id are one machine, whatever address reaches
+  it: a server reached over SSH is the machine running `oz` when the ids agree. An empty file, as a
+  container image ships one, is no id.
 - **A `date_relative` filter of the message syntax**: an instant relative to now, past or future
   ("now", "5 min ago", "in 3 days", "40 years ago"). The unit is the largest of minutes, hours, days,
   months of 30 days and years of 365 days the difference reaches (`MessageRenderer::RELATIVE_UNITS`),
@@ -1174,6 +1180,12 @@
 - `REST\Enums\RESTFulAction`, the action table driving `RESTFulService` routes and docs (`REST\RESTFulApiDoc`); `RESTFulService::beforeAction()` / `afterAction()` hooks and `configureRoute()` for per-action guards, forms or middlewares; `RESTFulService::routeName()` accepts a `RESTFulAction`.
 
 ### Fixed
+
+- **A host's facts read PostgreSQL off its server, never its client**: `HostFacts` asked `psql
+  --version`, which a machine with the client alone answers, so it said such a machine had
+  PostgreSQL. It now asks `postgres`, on the search path or where Debian keeps it
+  (`/usr/lib/postgresql/<major>/bin`, the newest major where several are), as MySQL is asked of its
+  daemon.
 
 - **`oz server provision --db=mysql` starts MariaDB**: it was enabled under its package's name,
   `mariadb-server`, which no distribution names a service; it is `mariadb`

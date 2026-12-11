@@ -153,6 +153,74 @@ final class ServerOverSshTest extends TestCase
 	}
 
 	/**
+	 * The machine's id is the server's, read from systemd's file, else from the one D-Bus keeps; an
+	 * id that is not one, as an image ships it, is no id.
+	 */
+	#[DataProvider('providePlatforms')]
+	public function testTheMachineIdIsTheServersOwn(string $platform): void
+	{
+		$host = $this->host($platform);
+		$id   = \bin2hex(\random_bytes(16));
+		$dbus = \bin2hex(\random_bytes(16));
+
+		self::assertSame(0, self::exec($platform, 'mkdir -p /var/lib/dbus && printf \'%s\\n\' ' . $dbus
+			. ' > /var/lib/dbus/machine-id && : > /etc/machine-id')['code']);
+		self::assertSame($dbus, HostFacts::of($host)->machine_id, 'an empty systemd file is passed over');
+
+		self::assertSame(0, self::exec($platform, 'printf \'%s\\n\' ' . $id . ' > /etc/machine-id')['code']);
+		self::assertSame($id, HostFacts::of($host)->machine_id);
+
+		self::assertSame(0, self::exec($platform, 'rm -f /etc/machine-id /var/lib/dbus/machine-id')['code']);
+		self::assertNull(HostFacts::of($host)->machine_id);
+	}
+
+	/**
+	 * A database is read off its server, never its client: a machine with PostgreSQL's client alone
+	 * has no PostgreSQL, and one with its server has it, at the version the server prints.
+	 */
+	#[DataProvider('providePlatforms')]
+	public function testADatabaseIsReadOffItsServerNotItsClient(string $platform): void
+	{
+		$host    = $this->host($platform);
+		$apt     = 'debian' === $platform;
+		$install = static fn (string $deb, string $apk): array => self::exec(
+			$platform,
+			$apt ? 'DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ' . $deb : 'apk add -q ' . $apk
+		);
+
+		try {
+			if ($apt) {
+				self::assertSame(0, self::exec($platform, 'apt-get update -qq')['code']);
+			}
+
+			$client = $install('postgresql-client', 'postgresql-client');
+
+			self::assertSame(0, $client['code'], $client['output']);
+			self::assertSame(0, self::exec($platform, 'command -v psql')['code']);
+			self::assertArrayNotHasKey('postgresql', HostFacts::of($host)->versions, 'the client is no database');
+
+			$server = $install('postgresql', 'postgresql');
+
+			self::assertSame(0, $server['code'], $server['output']);
+
+			$printed = self::exec(
+				$platform,
+				'postgres --version 2>/dev/null || "$(ls -d /usr/lib/postgresql/*/bin/postgres | sort -V | tail -n 1)" --version'
+			)['output'];
+
+			self::assertStringStartsWith('PostgreSQL ', (string) HostFacts::version('postgresql', $printed));
+			self::assertSame(HostFacts::version('postgresql', $printed), HostFacts::of($host)->versions['postgresql'] ?? null);
+		} finally {
+			self::exec(
+				$platform,
+				$apt
+					? 'DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq \'postgresql*\' && apt-get autoremove -y -qq'
+					: 'apk del -q postgresql postgresql-client'
+			);
+		}
+	}
+
+	/**
 	 * A user whose sudo asks no password acts as root through it, files included; one whose sudo
 	 * asks for a password does not, and provisioning as that user is refused, saying why.
 	 */
