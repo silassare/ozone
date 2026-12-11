@@ -18,9 +18,11 @@ use OZONE\Core\Cli\Db\DatabaseAdmin;
 use OZONE\Core\Testing\DbTestConfig;
 use OZONE\Core\Testing\OZTestProject;
 use PDO;
+use PDOException;
 use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
 
 /**
  * `oz db check-admin` against the real servers: an administrator passes only by doing what a
@@ -88,6 +90,61 @@ final class DbCheckAdminTest extends TestCase
 	}
 
 	/**
+	 * A user given one database, as a provider hands one out, proves it may make its tables and
+	 * leaves none; one who may only read it is refused at the table; and a database it was not
+	 * given is refused at the connection.
+	 */
+	#[DataProvider('provideServers')]
+	public function testAUserGivenOneDatabaseProvesItsTables(DbTestConfig $server): void
+	{
+		// Random: a container's process id is the same every run.
+		$name  = 'oz_given_' . \bin2hex(\random_bytes(4));
+		$pass  = \bin2hex(\random_bytes(12));
+		$admin = $server->admin();
+		$pdo   = self::adminPdo($server);
+
+		$admin->createOwned($name, $name, $pass);
+
+		$given = $reader = null;
+
+		try {
+			$given = DatabaseAdmin::connect($server->rdbms, $server->host, $server->port, $name, $pass, $name);
+
+			self::assertSame($name, $given->database);
+			$given->proveTables();
+			self::assertSame([], self::tablesOf($server, $name));
+
+			// Read only: the same user, left only reading the database. On PostgreSQL that is the
+			// database handed to the administrator, whose public schema then follows it.
+			if ($server->isMySQL()) {
+				$pdo->exec(\sprintf('REVOKE ALL PRIVILEGES ON `%1$s`.* FROM \'%1$s\'@\'%%\'', $name));
+				$pdo->exec(\sprintf('GRANT SELECT ON `%1$s`.* TO \'%1$s\'@\'%%\'', $name));
+			} else {
+				$pdo->exec(\sprintf('ALTER DATABASE "%s" OWNER TO "%s"', $name, $server->adminCredentials()[0]));
+			}
+
+			$reader = DatabaseAdmin::connect($server->rdbms, $server->host, $server->port, $name, $pass, $name);
+
+			try {
+				$reader->proveTables();
+				self::fail('A user who may only read was let make a table.');
+			} catch (RuntimeException $e) {
+				self::assertStringContainsString('could not create a table', $e->getMessage());
+			}
+
+			self::assertSame([], self::tablesOf($server, $name));
+
+			$this->expectException(PDOException::class);
+			DatabaseAdmin::connect($server->rdbms, $server->host, $server->port, $name, $pass, $name . '_not');
+		} finally {
+			// PostgreSQL drops no database a session is still in.
+			$given = $reader = null;
+			$admin->dropDatabase($name);
+			$admin->dropUser($name);
+		}
+	}
+
+	/**
 	 * The servers configured for the tests.
 	 *
 	 * @return array<string, array{DbTestConfig}>
@@ -120,15 +177,31 @@ final class DbCheckAdminTest extends TestCase
 	}
 
 	/**
+	 * The tables a check left in a database.
+	 *
+	 * @return list<string>
+	 */
+	private static function tablesOf(DbTestConfig $server, string $database): array
+	{
+		$statement = self::adminPdo($server, $database)->prepare($server->isMySQL()
+			? 'SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = ?'
+			: 'SELECT tablename FROM pg_tables WHERE schemaname = \'public\' AND current_database() = ?');
+		$statement->execute([$database]);
+
+		/** @var list<string> */
+		return $statement->fetchAll(PDO::FETCH_COLUMN);
+	}
+
+	/**
 	 * A connection as the server's administrator, for what the tests set up beside the command.
 	 */
-	private static function adminPdo(DbTestConfig $server): PDO
+	private static function adminPdo(DbTestConfig $server, string $database = 'postgres'): PDO
 	{
 		[$user, $pass] = $server->adminCredentials();
 
 		$dsn = $server->isMySQL()
 			? \sprintf('mysql:host=%s;port=%d', $server->host, $server->port)
-			: \sprintf('pgsql:host=%s;port=%d;dbname=postgres', $server->host, $server->port);
+			: \sprintf('pgsql:host=%s;port=%d;dbname=%s', $server->host, $server->port, $database);
 
 		return new PDO($dsn, $user, $pass, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 	}

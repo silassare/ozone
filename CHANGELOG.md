@@ -529,6 +529,11 @@
   `/etc/ozone/db-admin.<type>.env` (`Provisioner::dbAdminEnv()`), readable by root alone, under the
   names `oz db create` reads: `set -a; . /etc/ozone/db-admin.mysql.env` and the command runs. Run
   again, it is kept. The database step installs PHP's driver for it too.
+- **A database given to one user is proved too**: `DatabaseAdmin::connect()` takes the database to
+  connect to, as that database's user, and how long to wait for the connection (`$timeout`,
+  `DatabaseAdmin::CONNECT_TIMEOUT`, 10 s); `proveTables()` then makes a throwaway table, writes a
+  row in it, alters it and drops it, naming the step the user could not do. What a provider hands
+  out as one database and its user is checked for what a project's migrations need of it.
 - **`oz db check-admin` proves a server's administrator** (`--rdbms`, `--host`, `--port`, the
   administrator from the environment as for `oz db create`): it makes a throwaway database and user
   with the grant between them and takes both away, so it passes only where `oz db create` would. A

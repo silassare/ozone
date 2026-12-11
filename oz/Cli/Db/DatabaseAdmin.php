@@ -16,6 +16,7 @@ namespace OZONE\Core\Cli\Db;
 use Gobl\DBAL\Drivers\MySQL\MySQL;
 use Gobl\DBAL\Drivers\PostgreSQL\PostgreSQL;
 use InvalidArgumentException;
+use LogicException;
 use PDO;
 use RuntimeException;
 use SensitiveParameter;
@@ -23,7 +24,8 @@ use Throwable;
 
 /**
  * A database server as its administrator reaches it: what only an administrator may do, which is
- * making a database, a user and the grant between them, and taking them away again.
+ * making a database, a user and the grant between them, and taking them away again. Or one database
+ * as the user it was given to reaches it, which can only prove it may make its tables.
  *
  * MySQL and PostgreSQL; SQLite has no server, and a database there is a file. Every name is checked
  * against {@see self::IDENTIFIER} before it is written into a statement, since a name cannot be bound
@@ -47,13 +49,24 @@ final class DatabaseAdmin
 	/** The port each server listens on unless told otherwise. */
 	public const array DEFAULT_PORTS = [MySQL::NAME => 3306, PostgreSQL::NAME => 5432];
 
-	/** What the names of {@see self::proveRights()}'s throwaway database and user start with. */
+	/** What the names of {@see self::proveRights()}'s and {@see self::proveTables()}'s throwaways start with. */
 	public const string CHECK_PREFIX = 'oz_check_';
 
-	private function __construct(private readonly PDO $pdo, public readonly string $type) {}
+	/** How long a connection is waited for, in seconds, unless told otherwise. */
+	public const int CONNECT_TIMEOUT = 10;
+
+	private function __construct(
+		private readonly PDO $pdo,
+		public readonly string $type,
+		public readonly ?string $database = null
+	) {}
 
 	/**
-	 * Connects as the administrator, to the server rather than to a database of it.
+	 * Connects as the administrator, to the server rather than to a database of it; or, given a
+	 * database, to that database as the user it was given to.
+	 *
+	 * @param null|string $database the database to connect to: none for the server's administrator
+	 * @param int         $timeout  how long the connection is waited for, in seconds
 	 */
 	public static function connect(
 		string $type,
@@ -61,7 +74,9 @@ final class DatabaseAdmin
 		int $port,
 		string $user,
 		#[SensitiveParameter]
-		string $pass
+		string $pass,
+		?string $database = null,
+		int $timeout = self::CONNECT_TIMEOUT
 	): self {
 		if (!\in_array($type, self::TYPES, true)) {
 			throw new InvalidArgumentException(\sprintf(
@@ -72,12 +87,16 @@ final class DatabaseAdmin
 		}
 
 		$port = $port > 0 ? $port : self::DEFAULT_PORTS[$type];
+		$name = null === $database ? null : self::name($database);
 		$dsn  = MySQL::NAME === $type
-			? \sprintf('mysql:host=%s;port=%d', $host, $port)
+			? \sprintf('mysql:host=%s;port=%d%s', $host, $port, null === $name ? '' : ';dbname=' . $name)
 			// PostgreSQL connects to a database always: `postgres` is the one every server has.
-			: \sprintf('pgsql:host=%s;port=%d;dbname=postgres', $host, $port);
+			: \sprintf('pgsql:host=%s;port=%d;dbname=%s', $host, $port, $name ?? 'postgres');
 
-		return new self(new PDO($dsn, $user, $pass, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]), $type);
+		return new self(new PDO($dsn, $user, $pass, [
+			PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+			PDO::ATTR_TIMEOUT => \max(1, $timeout),
+		]), $type, $name);
 	}
 
 	public function databaseExists(string $name): bool
@@ -225,6 +244,60 @@ final class DatabaseAdmin
 				$name,
 				$t->getMessage()
 			), 0, $t);
+		}
+	}
+
+	/**
+	 * Proves the user may do what a project's migrations do in the database it was connected to:
+	 * makes a throwaway table, writes a row in it, changes it, then takes it away. Nothing is left in
+	 * the database either way.
+	 *
+	 * @throws LogicException   connected to no database
+	 * @throws RuntimeException naming the step that failed
+	 */
+	public function proveTables(): void
+	{
+		if (null === $this->database) {
+			throw new LogicException('Connected to no database: there is no database to make a table in.');
+		}
+
+		// Random, so two checks at once and a project's own tables never meet.
+		$table = self::CHECK_PREFIX . \bin2hex(\random_bytes(6));
+		$q     = MySQL::NAME === $this->type ? '`%s`' : '"%s"';
+		$name  = \sprintf($q, $table);
+		$steps = [
+			'create a table' => \sprintf('CREATE TABLE %s (id INT NOT NULL PRIMARY KEY)', $name),
+			'write a row'    => \sprintf('INSERT INTO %s (id) VALUES (1)', $name),
+			'alter a table'  => \sprintf('ALTER TABLE %s ADD COLUMN note VARCHAR(8) NULL', $name),
+		];
+
+		$failed = null;
+		$made   = false;
+
+		foreach ($steps as $step => $sql) {
+			try {
+				$this->pdo->exec($sql);
+				$made = true;
+			} catch (Throwable $t) {
+				$failed = new RuntimeException(\sprintf('The user could not %s: %s', $step, $t->getMessage()), 0, $t);
+
+				break;
+			}
+		}
+
+		// Only a table made is taken away: MySQL refuses even `DROP ... IF EXISTS` without the right.
+		try {
+			$made && $this->pdo->exec(\sprintf('DROP TABLE %s', $name));
+		} catch (Throwable $t) {
+			throw new RuntimeException(\sprintf(
+				'The user made the table "%s" but could not take it away again: drop it by hand. %s',
+				$table,
+				$t->getMessage()
+			), 0, $failed ?? $t);
+		}
+
+		if (null !== $failed) {
+			throw $failed;
 		}
 	}
 
