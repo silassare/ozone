@@ -227,6 +227,51 @@ final class ProjectCreateTest extends TestCase
 		}
 	}
 
+	/**
+	 * A folder that already holds a `composer.json` keeps it, and gets what the project needs that
+	 * it does not say: the namespace's autoload above all, without which no class of the project
+	 * loads, and OZone's requirement.
+	 */
+	public function testAComposerJsonAlreadyThereIsKeptAndCompleted(): void
+	{
+		$dir = \sys_get_temp_dir() . '/oz-create-kept-' . \bin2hex(\random_bytes(4));
+
+		\mkdir($dir);
+
+		try {
+			\file_put_contents($dir . '/composer.json', (string) \json_encode([
+				'name'         => 'acme/kept',
+				'require'      => ['acme/lib' => '^1.0'],
+				'repositories' => [['type' => 'path', 'url' => '../lib']],
+				'autoload'     => ['psr-4' => ['Acme\\Lib\\' => 'lib/']],
+			]));
+
+			$create = new Process([
+				\PHP_BINARY,
+				\dirname(__DIR__, 3) . '/bin/oz',
+				'project',
+				'create',
+				'--root-dir=' . $dir,
+				'--name=kept',
+				'--namespace=Acme\\Shop',
+				'--class-name=SampleApp',
+				'--prefix=SA',
+			], $dir);
+			$create->mustRun();
+
+			$composer = \json_decode((string) \file_get_contents($dir . '/composer.json'), true);
+
+			self::assertSame(['Acme\\Lib\\' => 'lib/', 'Acme\\Shop\\' => ['app']], $composer['autoload']['psr-4']);
+			self::assertSame('acme/kept', $composer['name']);
+			self::assertSame('^1.0', $composer['require']['acme/lib']);
+			self::assertArrayHasKey('silassare/ozone', $composer['require']);
+			self::assertArrayHasKey('php', $composer['require']);
+			self::assertSame([['type' => 'path', 'url' => '../lib']], $composer['repositories']);
+		} finally {
+			new Process(['rm', '-rf', $dir])->run();
+		}
+	}
+
 	public function testApiScopePrivateDirectoryExists(): void
 	{
 		self::assertDirectoryExists(self::path('scopes/api'));

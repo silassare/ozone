@@ -815,8 +815,14 @@ final class ProjectCmd extends Command
 			->exists()
 			->check($composer_config_path)
 		) {
-			$content         = \file_get_contents($composer_config_path);
-			$composer_config = \json_decode($content, true, 512, \JSON_THROW_ON_ERROR);
+			$content  = \file_get_contents($composer_config_path);
+			$existing = \json_decode($content, true, 512, \JSON_THROW_ON_ERROR);
+			$created  = \json_decode($project_composer, true, 512, \JSON_THROW_ON_ERROR);
+
+			// What the project needs and the file does not say yet -- its namespace's autoload above
+			// all, without which none of its classes load -- is added; what the file says is kept,
+			// in its own order, so its diff shows only what was added.
+			$composer_config = \array_replace_recursive($existing, $created, $existing);
 
 			$oz_composer_file = \dirname(OZ_OZONE_DIR) . DS . 'composer.json';
 			$oz_composer      = \json_decode(\file_get_contents($oz_composer_file), true, 512, \JSON_THROW_ON_ERROR);

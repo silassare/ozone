@@ -1183,6 +1183,12 @@
 
 ### Fixed
 
+- **`oz project create` completes a `composer.json` already in the folder**: it added OZone's
+  requirement and kept the rest, so the project's namespace was never mapped to `app/` and none of
+  its classes loaded. What the created file would say and the kept one does not -- the namespace's
+  PSR-4 autoload, the PHP requirement and platform -- is now added, and what the kept file says
+  wins, in its own order.
+
 - **A host's facts read PostgreSQL off its server, never its client**: `HostFacts` asked `psql
   --version`, which a machine with the client alone answers, so it said such a machine had
   PostgreSQL. It now asks `postgres`, on the search path or where Debian keeps it
