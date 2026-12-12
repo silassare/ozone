@@ -1472,11 +1472,13 @@ everywhere (the `Makefile`'s own comments say what each one skips):
   `make test-integration` -- **a feature is done**: one class or one case of the suite that covers
   it. A path given as `FILE` wins over the suite the target selects, so it names a file of that
   suite.
-- `make test`, then `make ci` -- **end of a cycle, and before anything is handed over**: every
+- `make test`, then `make ci` -- **in a batch, at a milestone the owner names, and before a release or
+  a deploy**: every
   suite, the service and runtime servers included. Start it in the background and carry on working.
 
 The tiers are about re-running, never about writing: a feature's test is written with the feature.
-A failure in a narrowed run is repeated with the full target before it is believed or reported.
+A failure in a narrowed run is fixed once from what it said; the full target confirms it in the next
+batch, never in a rerun loop.
 
 - **Never create a `phpunit.xml`**: PHPUnit prefers it over `phpunit.xml.dist`, it is git-ignored, and
   it would silently decide which servers the suites see. The targets pass `-c phpunit.xml.dist`;
