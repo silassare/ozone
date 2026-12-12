@@ -11,6 +11,10 @@
 public/static
 public/*/static
 **/blate_cache/*
+# What `oz db backup` writes at the project's root, as `oz migrations run` asks it before it migrates:
+# a copy of the database, which may hold its users' data.
+/backup-*.db
+/backup-*.sql
 **/ozone*.log
 
 # cs fixer

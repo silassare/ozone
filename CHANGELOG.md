@@ -464,6 +464,10 @@
 
 ### Added
 
+- **A new project's `.gitignore` leaves the database backups out**: `/backup-*.db` and
+  `/backup-*.sql`, what `oz db backup` writes at the project's root before `oz migrations run`
+  migrates. A copy of the database may hold its users' data and has no place in the repository.
+
 - **A certificate proved through DNS, as a wildcard needs**: `oz server provision --tls-dns=cloudflare
   --tls-dns-token-file=<file>` installs certbot's DNS plugin, writes the provider's API token on the
   host readable by root alone (`HostInterface::writeSecret()`, the token travelling as the file's
