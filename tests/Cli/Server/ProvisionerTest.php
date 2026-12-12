@@ -104,6 +104,9 @@ final class ProvisionerTest extends TestCase
 			'web server'     => [['web_server' => 'lighttpd']],
 			'database'       => [['database' => 'oracle']],
 			'tls no email'   => [['domains' => ['example.com']]],
+			'dns unknown'    => [['domains' => ['example.com'], 'tls_email' => 'ops@example.com', 'tls_dns' => 'nowhere']],
+			'dns no domain'  => [['tls_email' => 'ops@example.com', 'tls_dns' => 'cloudflare']],
+			'wildcard http'  => [['domains' => ['*.example.com'], 'tls_email' => 'ops@example.com']],
 		];
 	}
 
@@ -567,6 +570,40 @@ final class ProvisionerTest extends TestCase
 
 		self::assertNotNull($command);
 		self::assertStringContainsString('--apache', $command);
+	}
+
+	public function testAWildcardIsProvedThroughTheDnsProviderWithItsPluginAndCredentials(): void
+	{
+		$plan = new Provisioner(
+			PackageManager::APT,
+			domains: ['*.dev.example.com'],
+			tls_email: 'ops@example.com',
+			tls_dns: 'cloudflare'
+		)->plan();
+
+		$commands = self::stepCommands($plan, 'tls');
+		$certbot  = (string) \array_last($commands);
+		$file     = Provisioner::dnsCredentialsPath('cloudflare');
+
+		self::assertStringContainsString('python3-certbot-dns-cloudflare', $commands[0]);
+		self::assertStringContainsString('test -s ' . $file, $commands[1]);
+		self::assertStringContainsString('certbot certonly --dns-cloudflare', $certbot);
+		self::assertStringContainsString("--dns-cloudflare-credentials '" . $file . "'", $certbot);
+		self::assertStringContainsString("--cert-name 'dev.example.com'", $certbot);
+		self::assertStringContainsString("-d '*.dev.example.com'", $certbot);
+		self::assertStringNotContainsString('--nginx', $certbot);
+	}
+
+	public function testTheDnsCredentialsHoldTheTokenOnOneLineAndRefuseAnythingElse(): void
+	{
+		self::assertSame(
+			'dns_cloudflare_api_token = abc123' . \PHP_EOL,
+			Provisioner::dnsCredentials('cloudflare', " abc123\n")
+		);
+
+		$this->expectException(InvalidArgumentException::class);
+
+		Provisioner::dnsCredentials('cloudflare', "abc\ndns_cloudflare_email = x");
 	}
 
 	public function testFedoraUsesFirewalldAndHttpd(): void

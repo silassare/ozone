@@ -64,6 +64,7 @@ final class ServerCmd extends Command
 			!$args->get('no-firewall'),
 			self::nodeMajor($args->get('node')),
 			!$args->get('no-db-admin'),
+			'' === (string) $args->get('tls-dns') ? null : (string) $args->get('tls-dns'),
 		);
 
 		$plan     = $provisioner->plan();
@@ -104,6 +105,29 @@ final class ServerCmd extends Command
 
 			if ('y' !== $answer && 'yes' !== $answer) {
 				$cli->info('Cancelled.');
+
+				return;
+			}
+		}
+
+		// The DNS provider's token, read from a file and never from an argument, written on the host
+		// for certbot before anything runs.
+		$dns = (string) $args->get('tls-dns');
+
+		if ('' !== $dns) {
+			$token_file = (string) $args->get('tls-dns-token-file');
+			$token      = '' === $token_file ? false : @\file_get_contents($token_file);
+
+			if (false === $token) {
+				$cli->error('--tls-dns needs the file holding the provider\'s API token (--tls-dns-token-file).');
+
+				return;
+			}
+
+			$path = Provisioner::dnsCredentialsPath($dns);
+
+			if (!$host->writeSecret($path, Provisioner::dnsCredentials($dns, $token))) {
+				$cli->error(\sprintf('Could not write %s on %s.', $path, $host->describe()));
 
 				return;
 			}
@@ -226,6 +250,15 @@ final class ServerCmd extends Command
 			->description('Make no administrator for the database (--db): its root signs in by its socket only.')
 			->bool()
 			->def(false);
+
+		$provision->option('tls-dns', '', [], 14)
+			->description('Prove the certificate through this DNS provider\'s API (cloudflare), as a wildcard needs.')
+			->string()
+			->def('');
+		$provision->option('tls-dns-token-file', '', [], 15)
+			->description('The file holding that provider\'s API token, written on the host for certbot alone.')
+			->string()
+			->def('');
 
 		self::withHostOptions($provision);
 		$provision->handler($this->provision(...));

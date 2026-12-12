@@ -72,6 +72,15 @@ final readonly class Provisioner
 	public const string DB_ADMIN_DIR = '/etc/ozone';
 
 	public const array WEB_SERVERS = ['nginx', 'apache', 'caddy', 'none'];
+
+	/**
+	 * The DNS providers a certificate may be proved through, by name, with what certbot needs of
+	 * each: its plugin, and the line of its credentials file holding the API token. A DNS challenge
+	 * is the only one a wildcard name (`*.example.com`) can be issued with.
+	 */
+	public const array TLS_DNS_PROVIDERS = [
+		'cloudflare' => ['plugin' => 'dns-cloudflare', 'token' => 'dns_cloudflare_api_token'],
+	];
 	public const array DATABASES   = ['mysql', 'postgresql', 'none'];
 
 	/**
@@ -86,6 +95,8 @@ final readonly class Provisioner
 	 * @param bool           $firewall   whether to configure the firewall
 	 * @param null|int       $node       the Node major version to install and pin, or null for none
 	 * @param bool           $db_admin   whether to make the database's administrator, {@see self::DB_ADMIN_USER}
+	 * @param null|string    $tls_dns    the DNS provider the certificate is proved through, one of
+	 *                                   {@see self::TLS_DNS_PROVIDERS}; null to prove it over HTTP
 	 */
 	public function __construct(
 		private PackageManager $manager,
@@ -99,6 +110,7 @@ final readonly class Provisioner
 		private bool $firewall = true,
 		private ?int $node = null,
 		private bool $db_admin = true,
+		private ?string $tls_dns = null,
 	) {
 		if (!$this->manager->isServerTarget()) {
 			throw new InvalidArgumentException(\sprintf(
@@ -140,6 +152,76 @@ final readonly class Provisioner
 		if (!empty($this->domains) && '' === $this->tls_email) {
 			throw new InvalidArgumentException('A TLS certificate needs an email address (--tls-email).');
 		}
+
+		if (null !== $this->tls_dns && !isset(self::TLS_DNS_PROVIDERS[$this->tls_dns])) {
+			throw new InvalidArgumentException(\sprintf(
+				'Unknown DNS provider "%s": %s.',
+				$this->tls_dns,
+				\implode(', ', \array_keys(self::TLS_DNS_PROVIDERS))
+			));
+		}
+
+		if (null !== $this->tls_dns && empty($this->domains)) {
+			throw new InvalidArgumentException('--tls-dns proves a certificate: name its domains (--domains).');
+		}
+
+		if (null === $this->tls_dns) {
+			foreach ($this->domains as $domain) {
+				if (\str_starts_with($domain, '*.')) {
+					throw new InvalidArgumentException(\sprintf(
+						'A wildcard name (%s) is proved through DNS only: name the provider (--tls-dns).',
+						$domain
+					));
+				}
+			}
+		}
+	}
+
+	/**
+	 * Where a DNS provider's credentials are kept for certbot, readable by root alone: written by
+	 * whoever runs the plan ({@see HostInterface::writeSecret()}), before it runs.
+	 *
+	 * @param string $provider one of {@see self::TLS_DNS_PROVIDERS}
+	 */
+	public static function dnsCredentialsPath(string $provider): string
+	{
+		return \sprintf('%s/certbot-%s.ini', self::DB_ADMIN_DIR, $provider);
+	}
+
+	/**
+	 * What that file holds for an API token.
+	 *
+	 * @param string $provider one of {@see self::TLS_DNS_PROVIDERS}
+	 */
+	public static function dnsCredentials(string $provider, string $token): string
+	{
+		$known = self::TLS_DNS_PROVIDERS[$provider] ?? null;
+
+		if (null === $known) {
+			throw new InvalidArgumentException(\sprintf('Unknown DNS provider "%s".', $provider));
+		}
+
+		// A file's last newline is not part of the token; a line break inside it would add a line.
+		$token = \trim($token);
+
+		if ('' === $token || 1 === \preg_match('~[\\r\\n]~', $token)) {
+			throw new InvalidArgumentException('A DNS provider\'s API token is one line of text.');
+		}
+
+		return $known['token'] . ' = ' . $token . \PHP_EOL;
+	}
+
+	/**
+	 * The name certbot keeps a certificate under, `/etc/letsencrypt/live/<name>/`: the first
+	 * domain, a wildcard's without its `*.`, so a web server's configuration can name the files.
+	 *
+	 * @param list<string> $domains
+	 */
+	public static function certName(array $domains): string
+	{
+		$first = (string) ($domains[0] ?? '');
+
+		return \str_starts_with($first, '*.') ? \substr($first, 2) : $first;
 	}
 
 	/**
@@ -519,14 +601,46 @@ final readonly class Provisioner
 		}
 
 		$package  = (string) $this->manager->servicePackage('certbot');
-		$commands = [$this->manager->installCommand([$package])];
-
-		$args = '';
+		$args     = '';
 
 		foreach ($this->domains as $domain) {
 			$args .= ' -d ' . \escapeshellarg($domain);
 		}
 
+		if (null !== $this->tls_dns) {
+			$plugin      = self::TLS_DNS_PROVIDERS[$this->tls_dns]['plugin'];
+			$credentials = self::dnsCredentialsPath($this->tls_dns);
+
+			$plan->add(new ProvisionStep(
+				'tls',
+				\sprintf(
+					'A certificate for %s, proved through %s\'s DNS.',
+					\implode(', ', $this->domains),
+					$this->tls_dns
+				),
+				[
+					$this->manager->installCommand([$package, (string) $this->manager->servicePackage('certbot-' . $plugin)]),
+					// Written before the plan runs, by whoever holds the token: said plainly when not.
+					\sprintf(
+						'test -s %1$s || { echo "%1$s is missing: it holds the DNS provider\'s API token." >&2; exit 1; }',
+						$credentials
+					),
+					\sprintf(
+						'certbot certonly --%s --%s-credentials %s --non-interactive --agree-tos -m %s --cert-name %s%s',
+						$plugin,
+						$plugin,
+						\escapeshellarg($credentials),
+						\escapeshellarg($this->tls_email),
+						\escapeshellarg(self::certName($this->domains)),
+						$args
+					),
+				],
+			));
+
+			return;
+		}
+
+		$commands   = [$this->manager->installCommand([$package])];
 		$commands[] = \sprintf(
 			'certbot %s --non-interactive --agree-tos -m %s%s',
 			'apache' === $this->web_server ? '--apache' : '--nginx',

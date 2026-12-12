@@ -101,6 +101,13 @@ interface HostInterface extends ShellRunnerInterface
 	public function writeFile(string $path, string $content): bool;
 
 	/**
+	 * Writes a file only its owner may read (`0600` from its creation, never wider), creating its
+	 * directory; false on failure. For a secret a tool on the host reads, such as an API token:
+	 * the content travels as the file's content and never as an argument of a command.
+	 */
+	public function writeSecret(string $path, string $content): bool;
+
+	/**
 	 * Copies a file of the machine running `oz` to the host, creating the directory; false on failure.
 	 */
 	public function upload(string $local_path, string $path): bool;

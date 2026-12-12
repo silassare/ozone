@@ -464,6 +464,13 @@
 
 ### Added
 
+- **A certificate proved through DNS, as a wildcard needs**: `oz server provision --tls-dns=cloudflare
+  --tls-dns-token-file=<file>` installs certbot's DNS plugin, writes the provider's API token on the
+  host readable by root alone (`HostInterface::writeSecret()`, the token travelling as the file's
+  content and never as an argument), and runs `certbot certonly` under `--cert-name` the first
+  domain without its `*.` (`Provisioner::certName()`). A wildcard name without `--tls-dns` is refused,
+  since a challenge over HTTP cannot prove it.
+
 - **`ProjectCmd::PREFIX_PATTERN`**: the pattern a project's prefix is checked against by `oz project
   create`, public, for a tool that asks for one before running it.
 - **Passkeys**, written in OZone with no dependency: a CBOR reader of what WebAuthn sends (RFC 8949,

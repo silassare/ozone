@@ -180,6 +180,39 @@ final class LocalHost implements HostInterface
 	}
 
 	#[Override]
+	public function writeSecret(string $path, string $content): bool
+	{
+		$dir = \dirname($path);
+
+		if (!\is_dir($dir) && !@\mkdir($dir, 0o700, true) && !\is_dir($dir)) {
+			return false;
+		}
+
+		// Made anew, owner-only before a byte is written: an older file may be wider.
+		if (\file_exists($path) && !@\unlink($path)) {
+			return false;
+		}
+
+		$previous = \umask(0o077);
+
+		try {
+			$handle = @\fopen($path, 'xb');
+
+			if (false === $handle) {
+				return false;
+			}
+
+			$written = false !== @\fwrite($handle, $content);
+
+			\fclose($handle);
+
+			return $written && @\chmod($path, 0o600);
+		} finally {
+			\umask($previous);
+		}
+	}
+
+	#[Override]
 	public function upload(string $local_path, string $path): bool
 	{
 		if (\realpath($local_path) === \realpath($path)) {

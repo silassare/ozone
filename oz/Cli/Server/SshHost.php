@@ -336,6 +336,20 @@ final readonly class SshHost implements HostInterface
 	}
 
 	#[Override]
+	public function writeSecret(string $path, string $content): bool
+	{
+		$command = \sprintf(
+			'umask 077 && mkdir -p %s && rm -f %s && cat > %s && chmod 600 %s',
+			\escapeshellarg(\dirname($path)),
+			\escapeshellarg($path),
+			\escapeshellarg($path),
+			\escapeshellarg($path)
+		);
+
+		return 0 === $this->exec($command, $content)[0];
+	}
+
+	#[Override]
 	public function upload(string $local_path, string $path): bool
 	{
 		$stream = @\fopen($local_path, 'rb');

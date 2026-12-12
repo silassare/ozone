@@ -252,6 +252,11 @@ enum PackageManager: string
 				self::DNF, self::PACMAN, self::APK, self::BREW, self::UNKNOWN => 'redis',
 			},
 			'certbot'    => 'certbot',
+			// certbot's DNS plugins, named `python3-` where Python's packages are.
+			'certbot-dns-cloudflare' => match ($this) {
+				self::APT, self::DNF, self::UNKNOWN => 'python3-certbot-dns-cloudflare',
+				self::PACMAN, self::APK, self::BREW => 'certbot-dns-cloudflare',
+			},
 			'ufw'        => 'ufw',
 			'firewalld'  => 'firewalld',
 			default      => null,
