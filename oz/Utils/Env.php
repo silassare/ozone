@@ -176,7 +176,19 @@ class Env
 
 		// The path is absolute (see the constructor): no running app is needed to write it, so a tool
 		// can edit a project's .env from outside (OZONE\Core\Testing\OZTestProject::writeEnv()).
-		new FilesManager(\dirname($this->path))->wf(\basename($this->path), (string) $editor);
+		//
+		// Written whole, beside the file it replaces: a process starting while it is written reads
+		// the old file or the new one, never one cut short, which would be a project with no database
+		// and no origin. Through a link to the file it points at, as a release's `.env` is the
+		// shared one, and with that file's permissions, as a `.env` holds secrets.
+		$target = \realpath($this->path) ?: $this->path;
+		$perms  = \is_file($target) ? \fileperms($target) : false;
+
+		new FilesManager(\dirname($target))->writeAtomic(
+			\basename($target),
+			(string) $editor,
+			false === $perms ? null : $perms & 0o777,
+		);
 
 		$this->env = null;
 

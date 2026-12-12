@@ -189,6 +189,62 @@ final class EnvWithoutAppTest extends TestCase
 		}
 	}
 
+	/**
+	 * A patch replaces the file whole: a process that opened it before still reads all of what it
+	 * held, where one writing into it would leave that reader a file cut short.
+	 */
+	public function testAPatchReplacesTheFileWhole(): void
+	{
+		$file = \tempnam(\sys_get_temp_dir(), 'oz_env_whole_');
+
+		\file_put_contents($file, "OZ_PROBE_KEPT=yes\n");
+
+		$reader = \fopen($file, 'rb');
+
+		try {
+			self::assertNotFalse($reader);
+
+			new Env($file)->patch(['OZ_PROBE_ADDED' => 'written']);
+
+			self::assertSame("OZ_PROBE_KEPT=yes\n", \stream_get_contents($reader));
+			self::assertSame('written', new Env($file)->get('OZ_PROBE_ADDED'));
+			self::assertSame([\basename($file)], \array_values(\array_filter(
+				\scandir(\dirname($file)) ?: [],
+				static fn (string $name): bool => \str_starts_with($name, \basename($file)),
+			)));
+		} finally {
+			\is_resource($reader) && \fclose($reader);
+			\unlink($file);
+		}
+	}
+
+	/**
+	 * A `.env` that is a link, as a release's is to the shared one, is patched where it points, and
+	 * keeps its permissions.
+	 */
+	public function testAPatchWritesThroughALinkAndKeepsTheFileMode(): void
+	{
+		$real = \tempnam(\sys_get_temp_dir(), 'oz_env_real_');
+		$link = $real . '.link';
+
+		\file_put_contents($real, "OZ_PROBE_KEPT=yes\n");
+		\chmod($real, 0o600);
+		\symlink($real, $link);
+
+		try {
+			new Env($link)->patch(['OZ_PROBE_ADDED' => 'written']);
+
+			\clearstatcache();
+
+			self::assertTrue(\is_link($link));
+			self::assertSame('written', new Env($real)->get('OZ_PROBE_ADDED'));
+			self::assertSame(0o600, \fileperms($real) & 0o777);
+		} finally {
+			\unlink($link);
+			\unlink($real);
+		}
+	}
+
 	private function export(array $values): void
 	{
 		foreach ($values as $key => $value) {

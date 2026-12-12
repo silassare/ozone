@@ -113,12 +113,15 @@ class FilesManager extends FSUtils
 	 * which may be on a volume shared between instances. The temporary file is created in the same
 	 * directory on purpose: `rename()` is only atomic within one filesystem.
 	 *
-	 * @param string $path    the file to write
-	 * @param string $content the content
+	 * @param string   $path    the file to write
+	 * @param string   $content the content
+	 * @param null|int $mode    the file's permissions, {@see self::FILE_PERMISSIONS} by default:
+	 *                          given before the file takes its place, so it is never readable by
+	 *                          more than that
 	 *
 	 * @throws RuntimeException when the file cannot be written
 	 */
-	public function writeAtomic(string $path, string $content): static
+	public function writeAtomic(string $path, string $content, ?int $mode = null): static
 	{
 		$abs_path = $this->resolve($path);
 		$tmp_path = $abs_path . '.' . \bin2hex(\random_bytes(6)) . '.tmp';
@@ -127,7 +130,7 @@ class FilesManager extends FSUtils
 			throw new RuntimeException(\sprintf('Unable to write at: "%s".', $tmp_path));
 		}
 
-		\chmod($tmp_path, self::FILE_PERMISSIONS);
+		\chmod($tmp_path, $mode ?? self::FILE_PERMISSIONS);
 
 		if (!\rename($tmp_path, $abs_path)) {
 			@\unlink($tmp_path);

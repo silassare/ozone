@@ -1183,6 +1183,11 @@
 
 ### Fixed
 
+- **`Env::patch()` writes a `.env` whole**: it truncated the file and wrote it again, so a process
+  starting in between read a project with part of its settings, or none. It now writes beside the
+  file and puts it in its place (`FilesManager::writeAtomic()`, which takes the file's permissions),
+  through a link to the file it points at, as a release's `.env` is the shared one, and keeping
+  that file's permissions.
 - **`oz project create` completes a `composer.json` already in the folder**: it added OZone's
   requirement and kept the rest, so the project's namespace was never mapped to `app/` and none of
   its classes loaded. What the created file would say and the kept one does not -- the namespace's
