@@ -35,7 +35,7 @@ use SplFileInfo;
 final class CatalogTest extends TestCase
 {
 	/**
-	 * Constants and environment variable names that look like message codes.
+	 * Constants, environment variable names and code prefixes that look like message codes.
 	 */
 	private const array NOT_MESSAGES = [
 		'OZ_APP_DIR',
@@ -43,6 +43,9 @@ final class CatalogTest extends TestCase
 		'OZ_APP_SECRET',
 		'OZ_BOOTING_PROJECT',
 		'OZ_CLI_PROJECT',
+		'OZ_DATE_RELATIVE_',
+		'OZ_DB_ADMIN_PASS',
+		'OZ_DB_ADMIN_USER',
 		'OZ_OZONE_DIR',
 		'OZ_OZONE_IS_CLI',
 		'OZ_OZONE_IS_WEB_CONTEXT',
@@ -142,7 +145,8 @@ final class CatalogTest extends TestCase
 	 */
 	private static function placeholders(string $text): array
 	{
-		\preg_match_all('~\{(\w+)~', $text, $m);
+		// `{name}` or `{name, plural, ...}`: a branch such as `{il y a # jour}` names nothing.
+		\preg_match_all('~\{(\w+)\s*[,}]~', $text, $m);
 
 		$names = \array_values(\array_unique($m[1]));
 		\sort($names);

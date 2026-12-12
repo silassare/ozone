@@ -1183,6 +1183,10 @@
 
 ### Fixed
 
+- **Passkeys speak English and French**: the errors of reading an authenticator's answer
+  (`OZ_PASSKEY_CBOR_*`, `OZ_PASSKEY_DATA_INVALID`, `OZ_PASSKEY_KEY_*`, `OZ_PASSKEY_NO_ORIGIN`,
+  `OZ_PASSKEY_RP_ID_NOT_THIS_HOST`) and the texts of the `oz_passkeys` table and of a session's
+  browser and IP address are in both catalogs; they showed their code.
 - **`Env::patch()` writes a `.env` whole**: it truncated the file and wrote it again, so a process
   starting in between read a project with part of its settings, or none. It now writes beside the
   file and puts it in its place (`FilesManager::writeAtomic()`, which takes the file's permissions),
