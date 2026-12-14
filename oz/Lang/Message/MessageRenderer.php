@@ -16,6 +16,7 @@ namespace OZONE\Core\Lang\Message;
 use IntlDateFormatter;
 use NumberFormatter;
 use OZONE\Core\Exceptions\RuntimeException;
+use OZONE\Core\Utils\DateTimeUtils;
 use Stringable;
 
 /**
@@ -218,8 +219,8 @@ final class MessageRenderer
 	}
 
 	/**
-	 * An instant for the language, in UTC (the server always works in UTC; a client writes it in its
-	 * viewer's timezone): `date` for a medium date, `date: "long"`, `date: "short", "short"` for a date
+	 * An instant for the language, in the project's time zone (`OZ_PROJECT_TIME_ZONE`; a client
+	 * writes it in its viewer's): `date` for a medium date, `date: "long"`, `date: "short", "short"` for a date
 	 * and a time, `date: "none", "short"` for a time alone. Without ext-intl, ISO 8601 in UTC. What is
 	 * not an instant is written as it is.
 	 */
@@ -251,7 +252,7 @@ final class MessageRenderer
 				'full'   => IntlDateFormatter::FULL,
 			];
 
-			$formatted = new IntlDateFormatter($this->lang, $styles[$date], $styles[$time], 'UTC')->format($seconds);
+			$formatted = new IntlDateFormatter($this->lang, $styles[$date], $styles[$time], DateTimeUtils::projectTimeZone())->format($seconds);
 
 			// A plain space where ICU writes a narrow no-break one (before "PM"), as V8 writes it:
 			// a text written here and again by a client is then the same string.

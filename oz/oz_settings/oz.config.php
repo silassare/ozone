@@ -43,6 +43,14 @@ return [
 	 * Show a welcome page at the root URL in web context when no route found.
 	 */
 	'OZ_SHOW_WELCOME_PAGE'      => true,
+	/**
+	 * The project's time zone, by its IANA name (`Africa/Porto-Novo`): the local time of what the
+	 * server writes for people to read -- a date in a mail or a message -- and of a cron schedule
+	 * that names none. Dates stored and exchanged stay in UTC, which PHP runs in.
+	 *
+	 * @default 'UTC'
+	 */
+	'OZ_PROJECT_TIME_ZONE'      => 'UTC',
 
 	/**
 	 * The absolute path of the PHP command-line binary OZone starts a PHP process with (an async

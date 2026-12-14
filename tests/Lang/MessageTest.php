@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace OZONE\Tests\Lang;
 
+use OZONE\Core\App\Settings;
 use OZONE\Core\Exceptions\RuntimeException;
 use OZONE\Core\Lang\Message\MessageParser;
 use OZONE\Core\Lang\Message\MessageRenderer;
@@ -172,6 +173,27 @@ final class MessageTest extends TestCase
 	public function testADateFilterWritesAnInstantInUtc(string $text, array $data, string $lang, string $expected): void
 	{
 		self::assertSame($expected, self::render($text, $data, $lang, true));
+	}
+
+	/**
+	 * What the server writes for people to read is in the project's local time, one hour ahead of
+	 * UTC in Porto-Novo; a name that is no time zone is refused by the setting's name.
+	 */
+	public function testADateFilterWritesTheInstantInTheProjectsTimeZone(): void
+	{
+		Settings::set('oz.config', 'OZ_PROJECT_TIME_ZONE', 'Africa/Porto-Novo', null, false);
+
+		try {
+			self::assertSame('3:13 PM', self::render('{d | date: "none", "short"}', ['d' => 1790000000], 'en', true));
+
+			Settings::set('oz.config', 'OZ_PROJECT_TIME_ZONE', 'Africa/Nowhere', null, false);
+
+			$this->expectExceptionMessageIsOrContains('"OZ_PROJECT_TIME_ZONE" names no time zone');
+
+			self::render('{d | date}', ['d' => 1790000000], 'en', true);
+		} finally {
+			Settings::unset('oz.config', 'OZ_PROJECT_TIME_ZONE', null, false);
+		}
 	}
 
 	/**

@@ -15,6 +15,7 @@ namespace OZONE\Tests\Cron;
 
 use DateTime;
 use DateTimeZone;
+use OZONE\Core\App\Settings;
 use OZONE\Core\Cli\Cron\Schedule;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
@@ -276,6 +277,31 @@ final class ScheduleTest extends TestCase
 		$s = new Schedule()->between('00:00', '23:59');
 
 		self::assertTrue($s->shouldRun());
+	}
+
+	/**
+	 * A schedule that names no time zone reads its window in the project's: a minute around now in
+	 * Kiritimati, fourteen hours ahead of UTC, is now there and not in UTC.
+	 */
+	public function testAWindowIsReadInTheProjectsTimeZone(): void
+	{
+		$there = new DateTime('now', new DateTimeZone('Pacific/Kiritimati'));
+		$from  = (clone $there)->modify('-1 minute')->format('H:i');
+		$to    = (clone $there)->modify('+1 minute')->format('H:i');
+
+		// Too near midnight there, the window would wrap: nothing this asserts would hold.
+		if ($from > $to) {
+			self::markTestSkipped('Midnight in Kiritimati.');
+		}
+
+		Settings::set('oz.config', 'OZ_PROJECT_TIME_ZONE', 'Pacific/Kiritimati', null, false);
+
+		try {
+			self::assertTrue(new Schedule()->between($from, $to)->shouldRun());
+			self::assertFalse(new Schedule()->between($from, $to)->timezone('UTC')->shouldRun());
+		} finally {
+			Settings::unset('oz.config', 'OZ_PROJECT_TIME_ZONE', null, false);
+		}
 	}
 
 	/**

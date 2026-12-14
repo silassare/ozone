@@ -28,6 +28,7 @@ use PHPUnit\Framework\TestCase;
  *  - Unsetting a key removes it from the settings file
  *  - Setting with --source writes to the version-controlled source dir (app/settings/)
  *  - Setting with a scope name writes to the correct scope stateful settings dir
+ *  - `oz settings get` saying the value the project reads
  *  - `oz settings export` answering the declarations, and `--client` the keys a browser may read
  *
  * @internal
@@ -189,6 +190,28 @@ final class SettingsCmdTest extends TestCase
 		self::assertFileExists($source_file);
 		$settings = (static fn ($file) => require $file)($source_file);
 		self::assertSame('source-value', $settings['SOURCE_KEY']);
+	}
+
+	/**
+	 * `get` says the value the project reads, its source settings over OZone's declaration: the
+	 * project's time zone, UTC until it is set.
+	 */
+	public function testGetSaysTheValueTheProjectReads(): void
+	{
+		$read = static function (): mixed {
+			$proc = self::$proj->oz('settings', 'get', '-g=oz.config', '-k=OZ_PROJECT_TIME_ZONE', '--json');
+			$proc->mustRun();
+
+			return \json_decode($proc->getOutput(), true, 512, \JSON_THROW_ON_ERROR)['data']['value'] ?? null;
+		};
+
+		self::assertSame('UTC', $read());
+
+		self::$proj->oz('settings', 'set', '--source', '-g=oz.config', '-k=OZ_PROJECT_TIME_ZONE', '-v=Africa/Porto-Novo')
+			->mustRun();
+
+		self::assertSame('Africa/Porto-Novo', $read());
+		self::assertSame('"Africa/Porto-Novo"', \trim(self::$proj->oz('settings', 'get', '-g=oz.config', '-k=OZ_PROJECT_TIME_ZONE')->mustRun()->getOutput()));
 	}
 
 	/**

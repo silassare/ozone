@@ -50,7 +50,8 @@ final class Schedule implements Stringable
 
 	private string $dayOfWeek;
 
-	private DateTimeZone|string $timezone = 'UTC';
+	/** The time zone it is evaluated in; the project's where none is set. */
+	private DateTimeZone|string|null $timezone = null;
 
 	/** @var array<callable():bool> */
 	private array $only_if = [];
@@ -484,7 +485,7 @@ final class Schedule implements Stringable
 		$this->setPosition(3, '28-31');
 
 		return $this->when(function (): bool {
-			$now = DateTimeUtils::now($this->timezone);
+			$now = DateTimeUtils::now($this->timezone ?? DateTimeUtils::projectTimeZone());
 
 			return $now->getDay() === $now->endOfMonth()->getDay();
 		});
@@ -636,9 +637,10 @@ final class Schedule implements Stringable
 	private function inTimeInterval(string $startTime, string $endTime): Closure
 	{
 		return function () use ($startTime, $endTime): bool {
-			$now   = DateTimeUtils::now($this->timezone);
-			$start = DateTimeUtils::parse($startTime, $this->timezone);
-			$end   = DateTimeUtils::parse($endTime, $this->timezone);
+			$zone  = $this->timezone ?? DateTimeUtils::projectTimeZone();
+			$now   = DateTimeUtils::now($zone);
+			$start = DateTimeUtils::parse($startTime, $zone);
+			$end   = DateTimeUtils::parse($endTime, $zone);
 
 			if ($end->lessThan($start)) {
 				if ($start->greaterThan($now)) {

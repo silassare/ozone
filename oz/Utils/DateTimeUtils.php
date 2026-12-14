@@ -15,6 +15,9 @@ namespace OZONE\Core\Utils;
 
 use DateTimeImmutable;
 use DateTimeZone;
+use OZONE\Core\App\Settings;
+use OZONE\Core\Exceptions\RuntimeException;
+use Throwable;
 
 /**
  * Lightweight immutable date/time helper.
@@ -115,6 +118,23 @@ final class DateTimeUtils
 	public function between(self $start, self $end): bool
 	{
 		return $this->dt >= $start->dt && $this->dt <= $end->dt;
+	}
+
+	/**
+	 * The project's time zone (`OZ_PROJECT_TIME_ZONE`): the local time of what the server writes for
+	 * people to read, and of a cron schedule that names none.
+	 *
+	 * @throws RuntimeException when the setting names no time zone
+	 */
+	public static function projectTimeZone(): DateTimeZone
+	{
+		$name = Settings::get('oz.config', 'OZ_PROJECT_TIME_ZONE');
+
+		try {
+			return new DateTimeZone(\is_string($name) && '' !== $name ? $name : 'UTC');
+		} catch (Throwable $t) {
+			throw new RuntimeException(\sprintf('The setting "OZ_PROJECT_TIME_ZONE" names no time zone: %s', \var_export($name, true)), null, $t);
+		}
 	}
 
 	/**

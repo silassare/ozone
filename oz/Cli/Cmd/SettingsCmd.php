@@ -30,6 +30,23 @@ use PHPUtils\Json;
 final class SettingsCmd extends Command
 {
 	/**
+	 * Says a setting's value, merged from every source as the project reads it in its root scope.
+	 */
+	public function get(KliArgs $args): void
+	{
+		$group = (string) $args->get('group');
+		$key   = (string) $args->get('key');
+		$value = Settings::get($group, $key);
+		$cli   = $this->getCli();
+
+		if ($args->get('json')) {
+			$cli->writeJson(['group' => $group, 'key' => $key, 'value' => $value]);
+		}
+
+		$cli->writeLn((string) \json_encode($value, \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE));
+	}
+
+	/**
 	 * Sets a new setting in the project.
 	 */
 	public function set(
@@ -185,6 +202,19 @@ final class SettingsCmd extends Command
 			->def(false);
 		self::withJsonSupport($export);
 		$export->handler($this->export(...));
+
+		// action: read a setting
+		$get = $this->action('get', 'Say a setting of the project, merged from every source, in its root scope.');
+		$get->option('group', 'g', [], 1)
+			->required()
+			->description('The setting group.')
+			->string();
+		$get->option('key', 'k', [], 2)
+			->required()
+			->description('The setting key.')
+			->string();
+		self::withJsonSupport($get);
+		$get->handler($this->get(...));
 
 		// action: set a setting
 		$set = $this->action('set', 'Set a setting in the project.');
