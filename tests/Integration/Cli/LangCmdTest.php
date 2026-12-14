@@ -48,6 +48,8 @@ final class LangCmdTest extends TestCase
 		$proj->setSetting('lang/oz.en', 'OZ_ERROR_INVALID_FORM', 'Please check the form.');
 		$proj->setSetting('lang/oz.en', 'MY_APP_WELCOME', 'Welcome, {name}.');
 		$proj->setSetting('lang/oz.lang.list', 'ar', true);
+		// A language switched off, which only the list answers.
+		$proj->setSetting('lang/oz.lang.list', 'es', false);
 
 		self::$proj = $proj;
 	}
@@ -107,6 +109,28 @@ final class LangCmdTest extends TestCase
 
 		// Every text of it falls back to the default language, as the server's would.
 		self::assertSame([], $catalogs['ar']);
+	}
+
+	public function testListsEveryLanguageSwitchedOnOrOff(): void
+	{
+		$proc = self::requireProject()->oz('lang', 'list', '--json');
+		$proc->run();
+
+		self::assertSame(0, $proc->getExitCode(), self::outputOf($proc));
+
+		$out = \json_decode($proc->getOutput(), true, 512, \JSON_THROW_ON_ERROR);
+
+		self::assertIsArray($out);
+
+		$languages = [];
+
+		foreach ($out['data']['languages'] as $language) {
+			$languages[$language['lang']] = $language;
+		}
+
+		self::assertSame(['lang' => 'en', 'enabled' => true, 'default' => true, 'dir' => 'ltr', 'catalog' => true], $languages['en']);
+		self::assertSame(['lang' => 'ar', 'enabled' => true, 'default' => false, 'dir' => 'rtl', 'catalog' => false], $languages['ar']);
+		self::assertFalse($languages['es']['enabled']);
 	}
 
 	public function testSaysWhichFiltersTheTextsMayUse(): void

@@ -65,6 +65,30 @@ final class LangCmd extends Command
 		}
 	}
 
+	/**
+	 * Lists every language the list names, switched on or off.
+	 */
+	public function list(KliArgs $args): void
+	{
+		$languages = Polyglot::listLanguages();
+		$cli       = $this->getCli();
+
+		if ($args->get('json')) {
+			$cli->writeJson(['languages' => $languages]);
+		}
+
+		foreach ($languages as $language) {
+			$cli->writeLn(\sprintf(
+				'%-8s %-4s %s%s%s',
+				$language['lang'],
+				$language['dir'],
+				$language['enabled'] ? 'enabled' : 'off',
+				$language['default'] ? ', the default' : '',
+				$language['catalog'] ? '' : ', no catalog'
+			));
+		}
+	}
+
 	#[Override]
 	protected function describe(): void
 	{
@@ -80,5 +104,12 @@ final class LangCmd extends Command
 			->bool()
 			->def(false);
 		$export->handler($this->export(...));
+
+		$list = $this->action(
+			'list',
+			'List every language the list names, switched on or off, with its direction and whether it has a catalog.'
+		);
+		self::withJsonSupport($list);
+		$list->handler($this->list(...));
 	}
 }

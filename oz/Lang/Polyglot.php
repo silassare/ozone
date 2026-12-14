@@ -421,6 +421,38 @@ final class Polyglot implements BootHookReceiverInterface, RouteProviderInterfac
 	}
 
 	/**
+	 * Every language the list names, switched on or off, in its order: what a tool that edits the
+	 * list shows. Each says whether it is enabled, whether it is the default, which way it is
+	 * written, and whether a catalog of any source holds its texts -- a language without one shows
+	 * the default's words for every text.
+	 *
+	 * @return list<array{lang: string, enabled: bool, default: bool, dir: string, catalog: bool}>
+	 */
+	public static function listLanguages(): array
+	{
+		$default = self::getDefaultLanguage();
+		$out     = [];
+
+		foreach (self::getAvailableLanguages() as $lang => $value) {
+			$lang = (string) $lang;
+
+			if ('default' === $lang) {
+				continue;
+			}
+
+			$out[] = [
+				'lang'    => $lang,
+				'enabled' => true === $value,
+				'default' => $lang === $default,
+				'dir'     => self::direction($lang),
+				'catalog' => Settings::has('lang/oz.' . $lang),
+			];
+		}
+
+		return $out;
+	}
+
+	/**
 	 * Parse user browser 'Accept-Language' header and advice
 	 * for the best to use according to available languages.
 	 *
