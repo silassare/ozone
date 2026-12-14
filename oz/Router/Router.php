@@ -15,6 +15,7 @@ namespace OZONE\Core\Router;
 
 use InvalidArgumentException;
 use OZONE\Core\App\Context;
+use OZONE\Core\Domains\CustomDomains;
 use OZONE\Core\App\Settings;
 use OZONE\Core\Exceptions\ForbiddenException;
 use OZONE\Core\Exceptions\InvalidFormException;
@@ -268,6 +269,10 @@ final class Router
 	 *
 	 * A host parameter not given takes its value from the host being served when the route matches
 	 * that host: a link from a tenant's page to another page of the same tenant names no tenant.
+	 *
+	 * On an attached domain the host served is the one it is routed as
+	 * ({@see CustomDomains::routingHost()}), so a link to the same tenant keeps the domain the
+	 * visitor asked for.
 	 */
 	public function buildRouteHost(Context $context, string $route_name, array $params = []): ?string
 	{
@@ -277,7 +282,7 @@ final class Router
 			return null;
 		}
 
-		$served = $context->getRequest()->getUri()->getHost();
+		$served = CustomDomains::routingHost($context);
 		$host   = $route->buildHost($context, $params + ($route->matchHost($served) ?? []));
 
 		if (null === $host || 0 === \strcasecmp($host, $served)) {
@@ -449,7 +454,8 @@ final class Router
 	{
 		$request = $context->getRequest();
 		$uri     = $request->getUri();
-		$result  = $this->find($request->getMethod(), $uri->getPath(), host: $uri->getHost());
+		// An attached domain is routed as the host its pattern builds, so the pattern's routes match it.
+		$result  = $this->find($request->getMethod(), $uri->getPath(), host: CustomDomains::routingHost($context));
 
 		// A request a maintenance holds is let through by its route's authentication or not at all:
 		// with no route to ask, it is answered as maintenance, before a listener of the two events

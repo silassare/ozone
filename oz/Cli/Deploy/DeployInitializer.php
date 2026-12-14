@@ -17,8 +17,10 @@ use InvalidArgumentException;
 use OZONE\Core\App\Context;
 use OZONE\Core\App\InstanceLayout;
 use OZONE\Core\App\Settings;
+use OZONE\Core\Domains\CustomDomains;
 use OZONE\Core\Cli\Process;
 use OZONE\Core\Cli\Server\LocalHost;
+use OZONE\Core\Cli\Server\Provisioner;
 use OZONE\Core\Cli\Utils\Requirements;
 use OZONE\Core\Http\Uri;
 use OZONE\Core\OZone;
@@ -66,6 +68,9 @@ final readonly class DeployInitializer
 	 */
 	public const string CRON_DAEMON = 'daemon';
 
+	/** How often the certificates of the custom domains are put in place (`oz domains certify`). */
+	public const string CERTIFY_EVERY = '*:0/5';
+
 	/**
 	 * @param string       $target   {@see self::TARGET_DOCKER} or {@see self::TARGET_BARE}
 	 * @param string       $ci       {@see self::CI_GITHUB} or {@see self::CI_NONE}
@@ -82,6 +87,8 @@ final readonly class DeployInitializer
 	 *                               project's paths and the PHP-FPM pool's version are this one's
 	 * @param null|list<Program> $programs the programs to write units for, the long-lived ones;
 	 *                                     by default those `oz.programs` declares
+	 * @param string       $web_server for a bare server: the web server to write the sites for, one of
+	 *                                  {@see Provisioner::WEB_SERVERS} but `none`
 	 */
 	public function __construct(
 		private string $target = self::TARGET_DOCKER,
@@ -95,6 +102,7 @@ final readonly class DeployInitializer
 		private string $cron = self::CRON_TIMER,
 		private ?string $php = null,
 		private ?array $programs = null,
+		private string $web_server = 'nginx',
 	) {
 		if (!\in_array($this->target, [self::TARGET_DOCKER, self::TARGET_BARE], true)) {
 			throw new InvalidArgumentException(\sprintf('Unknown deploy target "%s".', $this->target));
@@ -106,6 +114,10 @@ final readonly class DeployInitializer
 
 		if (!\in_array($this->cron, [self::CRON_TIMER, self::CRON_DAEMON], true)) {
 			throw new InvalidArgumentException(\sprintf('Unknown cron set-up "%s".', $this->cron));
+		}
+
+		if ('none' === $this->web_server || !\in_array($this->web_server, Provisioner::WEB_SERVERS, true)) {
+			throw new InvalidArgumentException(\sprintf('Unknown web server "%s".', $this->web_server));
 		}
 	}
 
@@ -247,35 +259,18 @@ final readonly class DeployInitializer
 		}
 
 		foreach ($sites as $server_name => $served) {
-			[$first] = $served;
+			$this->planSite($plan, $server_name, $project_name, $served);
+		}
 
-			if (1 === \count($served) && '' === $first['path']) {
-				$plan->add(new DeployFile(
-					self::nginxVhostPath($first['scope']),
-					DeployTemplates::render('nginx.vhost.conf', [
-						'scope'         => $first['scope'],
-						'project'       => $project_name,
-						'server_name'   => $server_name,
-						'document_root' => $first['document_root'],
-						'pool_name'     => $first['pool'],
-						'max_body_size' => $this->max_body,
-					]),
-					false,
-					\sprintf('nginx vhost for the "%s" scope', $first['scope'])
-				));
+		$custom = $this->customDomainsScope();
 
-				continue;
-			}
-
-			$plan->add(new DeployFile(
-				self::nginxVhostPath($first['scope']),
-				self::sharedVhost($server_name, $project_name, $this->max_body, $served),
-				false,
-				\sprintf(
-					'nginx vhost for the scopes %s, each at its path',
-					\implode(', ', \array_map(static fn (array $one): string => '"' . $one['scope'] . '"', $served))
-				)
-			));
+		if (null !== $custom) {
+			$this->planCustomDomains($plan, $project_name, $slug, [
+				'scope'         => $custom,
+				'path'          => self::scopePath($custom),
+				'document_root' => $app->getScope($custom)->getDocumentRootDir()->getRoot(),
+				'pool'          => $slug . '-' . $custom,
+			]);
 		}
 
 		foreach ($this->scopes() as $scope_name) {
@@ -349,6 +344,30 @@ final readonly class DeployInitializer
 			}
 		}
 
+		// Root's, since certificates are root's: a timer putting the custom domains' certificates in
+		// place, as `oz domains certify` refuses to run as anyone else.
+		if (null !== $custom) {
+			$certify_tokens = [
+				'project'     => $project_name,
+				'unit'        => $slug . '-domains',
+				'project_dir' => $project,
+				'php'         => $php,
+				'oz'          => $oz,
+				'every'       => self::CERTIFY_EVERY,
+			];
+
+			$templates = ['service' => 'systemd.domains.service', 'timer' => 'systemd.domains.timer'];
+
+			foreach ($templates as $kind => $template) {
+				$plan->add(new DeployFile(
+					'deploy' . DS . 'systemd' . DS . $slug . '-domains.' . $kind,
+					DeployTemplates::render($template, $certify_tokens),
+					false,
+					\sprintf('systemd %s for `oz domains certify`, as root', $kind)
+				));
+			}
+		}
+
 		$plan->add(new DeployFile(
 			'deploy' . DS . 'systemd' . DS . $slug . '-worker@.service',
 			DeployTemplates::render('systemd.worker.service', [
@@ -404,6 +423,266 @@ final readonly class DeployInitializer
 			false,
 			'logrotate for .ozone/logs'
 		));
+	}
+
+	/**
+	 * Whether a host serves one scope, at its root: what an Apache or a Caddy site is generated for.
+	 * Several scopes on a host, or one below its root, are served each at its path, which only the
+	 * nginx site does yet.
+	 *
+	 * @param string                                                                          $web_server
+	 * @param string                                                                          $server_name
+	 * @param list<array{scope: string, path: string, document_root: string, pool: string}> $served
+	 *
+	 * @throws InvalidArgumentException when the web server is not nginx and the host is not alone at its root
+	 */
+	public static function assertAloneAtTheRoot(string $web_server, string $server_name, array $served): bool
+	{
+		$alone = 1 === \count($served) && '' === $served[0]['path'];
+
+		if ('nginx' !== $web_server && !$alone) {
+			throw new InvalidArgumentException(\sprintf(
+				'%s serves %s, each at its path: only the nginx site is generated for that yet (--web-server=nginx).',
+				$server_name,
+				\implode(', ', \array_map(
+					static fn (array $one): string => \sprintf('"%s" at "%s/"', $one['scope'], $one['path']),
+					$served
+				))
+			));
+		}
+
+		return $alone;
+	}
+
+	/**
+	 * The site of one host, for the web server chosen: one scope at its root, or several scopes (or
+	 * one below its root) each at its path, which only the nginx site knows how to serve.
+	 *
+	 * @param list<array{scope: string, path: string, document_root: string, pool: string}> $served
+	 */
+	private function planSite(DeployPlan $plan, string $server_name, string $project_name, array $served): void
+	{
+		[$first] = $served;
+		$alone   = self::assertAloneAtTheRoot($this->web_server, $server_name, $served);
+		$reason = \sprintf('%s site for the "%s" scope', $this->web_server, $first['scope']);
+
+		if (!$alone) {
+			$plan->add(new DeployFile(
+				self::sitePath($this->web_server, $server_name),
+				self::sharedVhost($server_name, $project_name, $this->max_body, $served),
+				false,
+				\sprintf(
+					'nginx vhost for the scopes %s, each at its path',
+					\implode(', ', \array_map(static fn (array $one): string => '"' . $one['scope'] . '"', $served))
+				)
+			));
+
+			return;
+		}
+
+		$tokens = [
+			'scope'         => $first['scope'],
+			'project'       => $project_name,
+			'server_name'   => $server_name,
+			'document_root' => $first['document_root'],
+			'pool_name'     => $first['pool'],
+			'max_body_size' => $this->max_body,
+			'acme_webroot'  => Provisioner::ACME_WEBROOT,
+			'certs_dir'     => Provisioner::CERTS_DIR,
+		];
+
+		$plan->add(new DeployFile(
+			self::sitePath($this->web_server, $server_name),
+			match ($this->web_server) {
+				'apache' => DeployTemplates::render('apache.vhost.conf', [
+					...$tokens,
+					'max_body_bytes' => (string) self::bytesOf($this->max_body),
+					'apache_common'  => self::apacheCommon($first['pool']),
+				]),
+				'caddy'  => DeployTemplates::render('caddy.vhost.conf', [
+					...$tokens,
+					'caddy_common' => self::caddyCommon($first['document_root'], $first['pool'], $this->max_body),
+				]),
+				default  => DeployTemplates::render('nginx.vhost.conf', $tokens),
+			},
+			false,
+			'nginx' === $this->web_server ? \sprintf('nginx vhost for the "%s" scope', $first['scope']) : $reason
+		));
+	}
+
+	/**
+	 * The site answering the hosts no other names, for the scope taking custom domains.
+	 *
+	 * @param array{scope: string, path: string, document_root: string, pool: string} $one
+	 */
+	private function planCustomDomains(DeployPlan $plan, string $project_name, string $slug, array $one): void
+	{
+		$tokens = [
+			'scope'         => $one['scope'],
+			'project'       => $project_name,
+			'name'          => $slug,
+			'document_root' => $one['document_root'],
+			'max_body_size' => $this->max_body,
+			'acme_webroot'  => Provisioner::ACME_WEBROOT,
+			'certs_dir'     => Provisioner::CERTS_DIR,
+		];
+
+		self::assertAloneAtTheRoot($this->web_server, 'The custom domains site', [$one]);
+
+		// Apache answers a host no site names with the first site loaded: the name sorts it first.
+		$name = ('apache' === $this->web_server ? '000-' : '') . $slug . '-custom-domains';
+
+		$plan->add(new DeployFile(
+			self::sitePath($this->web_server, $name),
+			match ($this->web_server) {
+				'apache' => DeployTemplates::render('apache.custom-domains.conf', [
+					...$tokens,
+					'max_body_bytes' => (string) self::bytesOf($this->max_body),
+					'apache_common'  => self::apacheCommon($one['pool']),
+				]),
+				'caddy'  => DeployTemplates::render('caddy.custom-domains.conf', [
+					...$tokens,
+					'caddy_common' => self::caddyCommon($one['document_root'], $one['pool'], $this->max_body),
+				]),
+				default  => DeployTemplates::render('nginx.custom-domains.conf', [
+					...$tokens,
+					'locations' => self::sharedLocations([$one]),
+				]),
+			},
+			false,
+			\sprintf('%s site answering the custom domains of the "%s" scope', $this->web_server, $one['scope'])
+		));
+	}
+
+	/**
+	 * The scope taking custom domains (`OZ_CUSTOM_DOMAINS_ENABLED`, read with the scope's own
+	 * settings as {@see self::serverName()} reads its origin); null when none does.
+	 *
+	 * @throws InvalidArgumentException when several do: the hosts nobody names go to one site
+	 */
+	private function customDomainsScope(): ?string
+	{
+		$taking = [];
+
+		foreach ($this->scopes() as $scope_name) {
+			if (OZone::inScope(app()->getScope($scope_name), static fn (): bool => CustomDomains::isEnabled(), true)) {
+				$taking[] = $scope_name;
+			}
+		}
+
+		if (\count($taking) > 1) {
+			throw new InvalidArgumentException(\sprintf(
+				'The scopes %s all take custom domains, and the hosts no site names go to one of them: turn'
+					. ' OZ_CUSTOM_DOMAINS_ENABLED on in one scope only.',
+				\implode(', ', \array_map(static fn (string $one): string => '"' . $one . '"', $taking))
+			));
+		}
+
+		return $taking[0] ?? null;
+	}
+
+	/**
+	 * Where the bare target writes a site of a web server, relative to the project directory.
+	 */
+	private static function sitePath(string $web_server, string $name): string
+	{
+		return 'deploy' . DS . $web_server . DS . $name . ('caddy' === $web_server ? '.caddy' : '.conf');
+	}
+
+	/**
+	 * What an Apache site of a scope at its root holds beside its document root: certbot's answers,
+	 * PHP through the scope's pool, OZone's own paths, no dotfile, and every other path that is no
+	 * file to the entry point.
+	 */
+	private static function apacheCommon(string $pool): string
+	{
+		$acme = Provisioner::ACME_WEBROOT;
+		$sock = self::fpmSocket($pool);
+
+		return <<<APACHE
+				# The answers to certbot's HTTP challenges, whatever web server reads them.
+				Alias /.well-known/acme-challenge/ {$acme}/.well-known/acme-challenge/
+				<Directory {$acme}>
+					Require all granted
+				</Directory>
+
+				<FilesMatch "\\.php$">
+					SetHandler "proxy:unix:{$sock}|fcgi://localhost"
+				</FilesMatch>
+
+				RewriteEngine On
+				RewriteRule ^/\\.well-known/acme-challenge/ - [L]
+				# OZone's routes, even where a file of that name was left in the document root.
+				RewriteRule ^/(robots\\.txt|\\.well-known/oz-domain)$ /index.php [PT,L]
+				# Nothing but the entry point is served, and a dotfile has no business being reachable.
+				RewriteRule (^|/)\\. - [F]
+				RewriteCond %{DOCUMENT_ROOT}%{REQUEST_URI} !-f
+				RewriteCond %{DOCUMENT_ROOT}%{REQUEST_URI} !-d
+				RewriteRule ^ /index.php [PT,L]
+			APACHE;
+	}
+
+	/**
+	 * What a Caddy site of a scope at its root holds: the same as {@see self::apacheCommon()}.
+	 */
+	private static function caddyCommon(string $document_root, string $pool, string $max_body): string
+	{
+		$acme  = Provisioner::ACME_WEBROOT;
+		$sock  = self::fpmSocket($pool);
+		$bytes = self::bytesOf($max_body);
+
+		return <<<CADDY
+				root * {$document_root}
+
+				request_body {
+					max_size {$bytes}
+				}
+
+				# The answers to certbot's HTTP challenges, whatever web server reads them.
+				handle /.well-known/acme-challenge/* {
+					root * {$acme}
+					file_server
+				}
+
+				handle {
+					# OZone's routes, even where a file of that name was left in the document root.
+					rewrite /robots.txt /index.php
+					rewrite /.well-known/oz-domain /index.php
+
+					# Nothing but the entry point is served, and a dotfile has no business being reachable.
+					@hidden path_regexp hidden (^|/)\\.
+					respond @hidden 403
+
+					php_fastcgi unix/{$sock}
+					file_server
+				}
+			CADDY;
+	}
+
+	/**
+	 * The socket a scope's PHP-FPM pool listens on, as `php-fpm.pool.conf` declares it.
+	 */
+	private static function fpmSocket(string $pool): string
+	{
+		return '/run/php/' . $pool . '.sock';
+	}
+
+	/**
+	 * A size as PHP and nginx write it (`64M`, `512K`, `1G`, or bytes) in bytes, as Apache and Caddy
+	 * take it.
+	 */
+	private static function bytesOf(string $size): int
+	{
+		if (1 !== \preg_match('~^(\d+)\s*([KMG]?)B?$~i', \trim($size), $m)) {
+			throw new InvalidArgumentException(\sprintf('"%s" is not a size.', $size));
+		}
+
+		return (int) $m[1] * match (\strtoupper($m[2])) {
+			'K'     => 1024,
+			'M'     => 1024 ** 2,
+			'G'     => 1024 ** 3,
+			default => 1,
+		};
 	}
 
 	/**
@@ -469,7 +748,7 @@ final readonly class DeployInitializer
 	 */
 	public static function nginxVhostPath(string $scope_name): string
 	{
-		return 'deploy' . DS . 'nginx' . DS . self::serverName($scope_name) . '.conf';
+		return self::sitePath('nginx', self::serverName($scope_name));
 	}
 
 	/**
@@ -493,6 +772,7 @@ final readonly class DeployInitializer
 			'server_name'   => $server_name,
 			'max_body_size' => $max_body,
 			'locations'     => self::sharedLocations($served),
+			'acme_webroot'  => Provisioner::ACME_WEBROOT,
 		]);
 	}
 
@@ -511,7 +791,7 @@ final readonly class DeployInitializer
 
 		foreach ($served as $one) {
 			$root = \rtrim($one['document_root'], '/');
-			$sock = 'unix:/run/php/' . $one['pool'] . '.sock';
+			$sock = 'unix:' . self::fpmSocket($one['pool']);
 
 			if ('' === $one['path']) {
 				$text .= <<<NGINX

@@ -19,6 +19,7 @@ use Kli\KliArgs;
 use Kli\Types\KliTypeNumber;
 use Kli\Types\KliTypeString;
 use Override;
+use OZONE\Core\Cli\Cli;
 use OZONE\Core\Cli\Command;
 use OZONE\Core\Cli\Process;
 use OZONE\Core\Cli\Server\LocalHost;
@@ -27,6 +28,7 @@ use OZONE\Core\Maintenance\Maintenance;
 use OZONE\Core\Queue\JobsManager;
 use OZONE\Core\Queue\JobState;
 use OZONE\Core\Queue\Queue;
+use Throwable;
 
 /**
  * Class JobsCmd.
@@ -48,6 +50,38 @@ final class JobsCmd extends Command
 			$queue_type = new KliTypeString();
 			$queue_type->pattern('~^(' . \implode('|', \array_keys(Queue::getQueues())) . ')$~')
 				->def(Queue::DEFAULT);
+
+			// how many jobs each queue holds, by state
+			$jobs_status = $this->action('status', 'Count the jobs of each queue of each store, by state.');
+
+			self::withJsonSupport($jobs_status);
+
+			$jobs_status->handler(function (): void {
+				$cli    = $this->getCli();
+				$report = ['paused' => Maintenance::jobsPaused(), 'stores' => self::status()];
+
+				if (Cli::inJsonMode()) {
+					$cli->writeJson($report);
+				}
+
+				$report['paused'] && $cli->info('A maintenance pauses the jobs.');
+
+				foreach ($report['stores'] as $store) {
+					$cli->writeLn(null === $store['error'] ? $store['name'] : $store['name'] . ': ' . $store['error']);
+
+					foreach ($store['queues'] as $queue) {
+						$cli->writeLn(\sprintf(
+							'  %s: %d pending, %d running (%d stale), %d failed, %d dead-letter',
+							$queue['name'],
+							$queue['counts']['pending'],
+							$queue['counts']['running'],
+							$queue['stale'],
+							$queue['counts']['failed'],
+							$queue['counts']['dead_letter']
+						));
+					}
+				}
+			});
 
 			// this is responsible for running jobs added to the queue
 			$jobs_run = $this->action('run', 'Run jobs.');
@@ -232,6 +266,52 @@ final class JobsCmd extends Command
 
 			$jobs_supervisor->handler(self::supervisor(...));
 		}
+	}
+
+	/**
+	 * Every store, and in each the jobs of every queue this project knows -- its own and cron's -- by
+	 * state, with the running ones whose lock has expired (stale). A store that cannot be read is
+	 * reported with its error, and the others still are.
+	 *
+	 * @return list<array{
+	 *     name: string,
+	 *     error: null|string,
+	 *     queues: list<array{name: string, counts: array<string, int>, stale: int}>
+	 * }>
+	 */
+	private static function status(): array
+	{
+		$names = \array_values(\array_unique([
+			Queue::DEFAULT,
+			Queue::CRON_SYNC,
+			Queue::CRON_ASYNC,
+			...\array_map('strval', \array_keys(Queue::getQueues())),
+		]));
+		$stores = [];
+
+		foreach (JobsManager::getStores() as $store) {
+			$queues = [];
+			$error  = null;
+
+			try {
+				foreach ($names as $name) {
+					$counts = [];
+
+					foreach (JobState::cases() as $state) {
+						$counts[\strtolower($state->name)] = $store->count($name, $state);
+					}
+
+					$queues[] = ['name' => $name, 'counts' => $counts, 'stale' => \count($store->listStale($name))];
+				}
+			} catch (Throwable $t) {
+				$queues = [];
+				$error  = $t->getMessage();
+			}
+
+			$stores[] = ['name' => $store->getName(), 'error' => $error, 'queues' => $queues];
+		}
+
+		return $stores;
 	}
 
 	private static function finish(KliArgs $args): void

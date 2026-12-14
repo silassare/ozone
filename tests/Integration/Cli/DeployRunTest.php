@@ -507,6 +507,113 @@ final class DeployRunTest extends TestCase
 	}
 
 	/**
+	 * A release given its own `.env` on the standard input holds it, readable by its owner alone,
+	 * and links none: what it says is never printed.
+	 */
+	public function testAReleaseGivenItsOwnEnvHoldsItAndLinksNone(): void
+	{
+		$env     = (string) \file_get_contents(self::$root . \DIRECTORY_SEPARATOR . '.env');
+		$content = $env . \PHP_EOL . 'OZ_DEPLOY_PROBE="never-printed-value"' . \PHP_EOL;
+		$proc    = self::deploy(['--release=e1', '--env-file=-']);
+
+		$proc->setInput($content);
+		$proc->mustRun();
+
+		$file = ReleaseLayout::releaseDir(self::$root, 'e1') . \DIRECTORY_SEPARATOR . '.env';
+
+		self::assertSame('e1', ReleaseLayout::currentRelease(self::$root));
+		self::assertFalse(\is_link($file), 'the release holds its own .env');
+		self::assertStringEqualsFile($file, $content);
+		self::assertSame(0o600, \fileperms($file) & 0o777);
+		self::assertStringNotContainsString('never-printed-value', $proc->getOutput() . $proc->getErrorOutput());
+	}
+
+	/**
+	 * In JSON mode a failed deploy answers one object saying where it failed and where `current` is.
+	 */
+	public function testAFailedDeployAnswersInJsonWhereItFailed(): void
+	{
+		self::deploy(['--release=j1'])->mustRun();
+
+		$proc = self::deploy(['--release=j2', '--health-url=http://127.0.0.1:1/health', '--json']);
+		$proc->run();
+
+		$answer = \json_decode($proc->getOutput(), true);
+
+		self::assertNotSame(0, $proc->getExitCode());
+		self::assertIsArray($answer);
+		self::assertSame(1, $answer['error']);
+		self::assertSame('health', $answer['data']['failed_step']);
+		self::assertSame('j1', $answer['data']['rolled_back_to']);
+		self::assertSame('j1', $answer['data']['live']);
+	}
+
+	/**
+	 * Each release says where it came from: the repository, the ref, and the commit checked out.
+	 */
+	public function testReleasesAreListedWithTheirRecords(): void
+	{
+		self::deploy(['--release=rec1'])->mustRun();
+
+		$proc = self::oz(['deploy', 'releases', '--root=' . self::$root, '--json']);
+		$proc->mustRun();
+
+		$record = \json_decode($proc->getOutput(), true)['data']['records']['rec1'] ?? null;
+
+		self::assertIsArray($record);
+		self::assertSame('repository', $record['source']);
+		self::assertSame('main', $record['ref']);
+		self::assertMatchesRegularExpression('~^[0-9a-f]{40}$~', (string) $record['commit']);
+	}
+
+	/**
+	 * The status asks the live release itself for its maintenance, its cron and its queues.
+	 */
+	public function testTheStatusIsAskedOfTheLiveRelease(): void
+	{
+		self::deploy(['--release=st1'])->mustRun();
+
+		$proc = self::oz(['deploy', 'status', '--root=' . self::$root, '--json']);
+		$proc->mustRun();
+
+		$data = \json_decode($proc->getOutput(), true)['data'] ?? null;
+
+		self::assertIsArray($data);
+		self::assertSame('st1', $data['current']);
+		self::assertSame('repository', $data['record']['source']);
+		self::assertArrayHasKey('maintenance', $data['maintenance']);
+		self::assertArrayHasKey('mode', $data['cron']);
+		self::assertArrayHasKey('stores', $data['jobs']);
+	}
+
+	/**
+	 * The logs are the files of the shared `.ozone/logs`, shown by name and never by path.
+	 */
+	public function testTheLogsAreListedAndShownByName(): void
+	{
+		$dir = InstanceLayout::path(self::$root, InstanceLayout::LOGS);
+
+		@\mkdir($dir, 0o775, true);
+		\file_put_contents($dir . '/probe.log', "first\nsecond\nlast\n");
+
+		$list = self::oz(['deploy', 'logs', '--root=' . self::$root, '--json']);
+		$list->mustRun();
+
+		self::assertContains('probe.log', \array_column(\json_decode($list->getOutput(), true)['data']['files'], 'name'));
+
+		$shown = self::oz(['deploy', 'logs', '--root=' . self::$root, '--file=probe.log', '--lines=2', '--json']);
+		$shown->mustRun();
+
+		self::assertSame(['second', 'last'], \json_decode($shown->getOutput(), true)['data']['lines']);
+
+		$refused = self::oz(['deploy', 'logs', '--root=' . self::$root, '--file=../../.env']);
+		$refused->run();
+
+		self::assertNotSame(0, $refused->getExitCode());
+		self::assertStringNotContainsString('OZ_DB', $refused->getOutput() . $refused->getErrorOutput());
+	}
+
+	/**
 	 * The maintenance file of the deploy root, shared by its releases.
 	 */
 	private static function maintenanceFile(): string

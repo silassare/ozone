@@ -110,6 +110,27 @@ final class DeploySourcesTest extends TestCase
 		self::assertLive('archive', 'second');
 	}
 
+	/**
+	 * A prebuilt tree is released as it is: nothing is installed, the repository and the local
+	 * `.env` stay behind, and its record says so.
+	 */
+	public function testADistIsReleasedAsItIs(): void
+	{
+		$proc = self::deploy(['--dist=' . self::$proj->getPath(), '--ref=' . self::$first_commit, '--release=dist']);
+		$proc->mustRun();
+
+		$release = ReleaseLayout::releaseDir(self::$root, 'dist');
+		$record  = ReleaseLayout::record(self::$root, 'dist');
+
+		self::assertLive('dist', 'second');
+		self::assertStringNotContainsString('[dependencies]', $proc->getOutput());
+		self::assertDirectoryDoesNotExist($release . '/.git');
+		self::assertTrue(\is_link($release . '/.env'), 'the deploy root\'s .env, linked');
+		self::assertNotNull($record);
+		self::assertSame('dist', $record['source']);
+		self::assertSame(self::$first_commit, $record['commit']);
+	}
+
 	public function testExactlyOneSourceIsRequired(): void
 	{
 		foreach ([[], ['--repository=' . self::$base . '/repo.git', '--archive=' . self::$base . '/repo.tar.gz']] as $args) {
@@ -119,6 +140,7 @@ final class DeploySourcesTest extends TestCase
 
 			self::assertNotSame(0, $proc->getExitCode());
 			self::assertStringContainsString('--repository', $proc->getOutput() . $proc->getErrorOutput());
+			self::assertStringContainsString('--dist', $proc->getOutput() . $proc->getErrorOutput());
 			self::assertDirectoryDoesNotExist(ReleaseLayout::releaseDir(self::$root, 'refused'));
 		}
 	}

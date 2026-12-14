@@ -84,6 +84,21 @@ final readonly class Provisioner
 	public const array DATABASES   = ['mysql', 'postgresql', 'none'];
 
 	/**
+	 * Where certbot writes the answer to an HTTP challenge (`certbot --webroot`), under
+	 * `.well-known/acme-challenge/`: any web server proves a host by serving that path of every
+	 * host from here, which is what lets one way of asking work for nginx, Apache and Caddy alike.
+	 */
+	public const string ACME_WEBROOT = '/var/lib/ozone/acme';
+
+	/**
+	 * Where the web server finds each host's certificate, `<dir>/<host>/fullchain.pem` and
+	 * `privkey.pem`, whoever holds it: a link to certbot's own directory for a host proved over
+	 * HTTP, the files themselves for one given by hand. One path per host, so the web server's
+	 * configuration names it once (`$ssl_server_name` in nginx) and never by who issued it.
+	 */
+	public const string CERTS_DIR = '/etc/ozone/certs';
+
+	/**
 	 * @param PackageManager $manager    the package manager to write the plan for
 	 * @param string         $mode       {@see self::MODE_BARE} or {@see self::MODE_DOCKER}
 	 * @param string         $web_server one of {@see self::WEB_SERVERS}
@@ -97,6 +112,8 @@ final readonly class Provisioner
 	 * @param bool           $db_admin   whether to make the database's administrator, {@see self::DB_ADMIN_USER}
 	 * @param null|string    $tls_dns    the DNS provider the certificate is proved through, one of
 	 *                                   {@see self::TLS_DNS_PROVIDERS}; null to prove it over HTTP
+	 * @param list<string>   $tls_http   hosts each given a certificate of its own, proved over HTTP
+	 *                                   through {@see self::ACME_WEBROOT}, besides the one of $domains
 	 */
 	public function __construct(
 		private PackageManager $manager,
@@ -111,6 +128,7 @@ final readonly class Provisioner
 		private ?int $node = null,
 		private bool $db_admin = true,
 		private ?string $tls_dns = null,
+		private array $tls_http = [],
 	) {
 		if (!$this->manager->isServerTarget()) {
 			throw new InvalidArgumentException(\sprintf(
@@ -163,6 +181,44 @@ final readonly class Provisioner
 
 		if (null !== $this->tls_dns && empty($this->domains)) {
 			throw new InvalidArgumentException('--tls-dns proves a certificate: name its domains (--domains).');
+		}
+
+		foreach ($this->tls_http as $host) {
+			if (!self::isCertifiableHost($host)) {
+				throw new InvalidArgumentException(\sprintf(
+					'%s cannot be proved over HTTP: a host name is, and a wildcard only through DNS.',
+					$host
+				));
+			}
+		}
+
+		if (!empty($this->tls_http)) {
+			if ('' === $this->tls_email) {
+				throw new InvalidArgumentException('A TLS certificate needs an email address (--tls-email).');
+			}
+
+			if (self::MODE_BARE !== $this->mode || 'none' === $this->web_server) {
+				throw new InvalidArgumentException(
+					'--tls-http proves a host through the web server this server runs: a bare server with'
+						. ' one (--web-server).'
+				);
+			}
+		}
+
+		// Over HTTP, certbot proves the domains through the web server it configures, and renews
+		// them through it: a bare server without one has nothing to prove them with. Certbot's
+		// standalone challenge would bind port 80 itself, which works on the day and fails at every
+		// renewal once anything serves port 80, so it is refused here rather than half-supported.
+		if (
+			null === $this->tls_dns
+			&& !empty($this->domains)
+			&& self::MODE_BARE === $this->mode
+			&& 'none' === $this->web_server
+		) {
+			throw new InvalidArgumentException(
+				'--domains proved over HTTP needs the web server this server runs (--web-server),'
+					. ' or a proof through DNS (--tls-dns).'
+			);
 		}
 
 		if (null === $this->tls_dns) {
@@ -222,6 +278,54 @@ final readonly class Provisioner
 		$first = (string) ($domains[0] ?? '');
 
 		return \str_starts_with($first, '*.') ? \substr($first, 2) : $first;
+	}
+
+	/**
+	 * Where the web server reads a host's certificate and key: {@see self::CERTS_DIR}.
+	 */
+	public static function certDir(string $host): string
+	{
+		return self::CERTS_DIR . '/' . \strtolower($host);
+	}
+
+	/**
+	 * Whether a host can be given a certificate of its own over HTTP: a host name of two labels at
+	 * least, none of them a wildcard, nothing a shell or a path could read otherwise.
+	 */
+	public static function isCertifiableHost(string $host): bool
+	{
+		return \strlen($host) <= 253
+			&& 1 === \preg_match('~^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$~D', $host);
+	}
+
+	/**
+	 * The command that has the web server read its certificates again: run once a certificate is
+	 * issued, renewed, given or removed.
+	 */
+	public function reloadCommand(): string
+	{
+		return \sprintf('systemctl reload %s', \escapeshellarg((string) $this->manager->serviceName($this->web_server)));
+	}
+
+	/**
+	 * The certificate steps alone, for a server already prepared: what `oz domains certify` runs.
+	 */
+	public function tlsPlan(): ProvisionPlan
+	{
+		$plan = new ProvisionPlan();
+
+		$this->planTls($plan);
+
+		return $plan;
+	}
+
+	/**
+	 * The name of the step asking a host's own certificate, recorded in the manifest: forgotten
+	 * when that certificate is removed, so the host can be asked again.
+	 */
+	public static function tlsHttpStepName(string $host): string
+	{
+		return 'tls:http:' . \strtolower($host);
 	}
 
 	/**
@@ -596,10 +700,73 @@ final readonly class Provisioner
 	 */
 	private function planTls(ProvisionPlan $plan): void
 	{
-		if (empty($this->domains)) {
-			return;
+		if (!empty($this->domains)) {
+			$this->planSharedTls($plan);
 		}
 
+		if (!empty($this->tls_http)) {
+			$this->planHostsTls($plan);
+		}
+	}
+
+	/**
+	 * A certificate of its own for each host of `$tls_http`, proved over HTTP: one certbot run per
+	 * host, so a host that cannot be proved (its name points elsewhere, a CAA record refuses the
+	 * authority) fails its own step and none of the others'.
+	 *
+	 * `--webroot` and not a web server's plugin: certbot writes the challenge's answer into
+	 * {@see self::ACME_WEBROOT}, which every web server serves the same way, and edits no web
+	 * server's configuration. The reload is saved in certbot's renewal configuration
+	 * (`--deploy-hook`), so a renewal reloads the web server too.
+	 */
+	private function planHostsTls(ProvisionPlan $plan): void
+	{
+		$reload = $this->reloadCommand();
+
+		$plan->add(new ProvisionStep(
+			'tls:http',
+			\sprintf('certbot, and %s, where the web server finds the answers to HTTP challenges.', self::ACME_WEBROOT),
+			[
+				$this->manager->installCommand([(string) $this->manager->servicePackage('certbot')]),
+				\sprintf('mkdir -p %s %s', self::ACME_WEBROOT, self::CERTS_DIR),
+				\sprintf('chmod 755 %s', self::ACME_WEBROOT),
+			],
+		));
+
+		foreach ($this->tls_http as $host) {
+			$host = \strtolower($host);
+			$dir  = self::certDir($host);
+
+			$plan->add(new ProvisionStep(
+				self::tlsHttpStepName($host),
+				\sprintf('A certificate of its own for %s, proved over HTTP, then the web server reloaded.', $host),
+				[
+					\sprintf(
+						'certbot certonly --webroot -w %s --non-interactive --agree-tos -m %s --keep-until-expiring'
+						. ' --cert-name %s --deploy-hook %s -d %s',
+						\escapeshellarg(self::ACME_WEBROOT),
+						\escapeshellarg($this->tls_email),
+						\escapeshellarg($host),
+						\escapeshellarg($reload),
+						\escapeshellarg($host)
+					),
+					// Whatever was there before (a certificate given by hand) gives way to certbot's.
+					\sprintf(
+						'rm -rf %1$s && ln -s %2$s %1$s',
+						\escapeshellarg($dir),
+						\escapeshellarg('/etc/letsencrypt/live/' . $host)
+					),
+					$reload,
+				],
+			));
+		}
+	}
+
+	/**
+	 * One certificate for every domain of `$domains`.
+	 */
+	private function planSharedTls(ProvisionPlan $plan): void
+	{
 		$package  = (string) $this->manager->servicePackage('certbot');
 		$args     = '';
 
@@ -640,13 +807,38 @@ final readonly class Provisioner
 			return;
 		}
 
-		$commands   = [$this->manager->installCommand([$package])];
-		$commands[] = \sprintf(
-			'certbot %s --non-interactive --agree-tos -m %s%s',
-			'apache' === $this->web_server ? '--apache' : '--nginx',
-			\escapeshellarg($this->tls_email),
-			$args
-		);
+		$commands = [$this->manager->installCommand([$package])];
+
+		if ('caddy' === $this->web_server) {
+			// certbot has no Caddy plugin: the challenge is answered from the webroot, as a host of
+			// its own is, and the certificate is linked where the web server reads it.
+			$name       = self::certName($this->domains);
+			$reload     = $this->reloadCommand();
+			$commands[] = \sprintf('mkdir -p %s %s', self::ACME_WEBROOT, self::CERTS_DIR);
+			$commands[] = \sprintf('chmod 755 %s', self::ACME_WEBROOT);
+			$commands[] = \sprintf(
+				'certbot certonly --webroot -w %s --non-interactive --agree-tos -m %s --keep-until-expiring'
+				. ' --cert-name %s --deploy-hook %s%s',
+				\escapeshellarg(self::ACME_WEBROOT),
+				\escapeshellarg($this->tls_email),
+				\escapeshellarg($name),
+				\escapeshellarg($reload),
+				$args
+			);
+			$commands[] = \sprintf(
+				'rm -rf %1$s && ln -s %2$s %1$s',
+				\escapeshellarg(self::certDir($name)),
+				\escapeshellarg('/etc/letsencrypt/live/' . $name)
+			);
+			$commands[] = $reload;
+		} else {
+			$commands[] = \sprintf(
+				'certbot %s --non-interactive --agree-tos -m %s%s',
+				'apache' === $this->web_server ? '--apache' : '--nginx',
+				\escapeshellarg($this->tls_email),
+				$args
+			);
+		}
 
 		$plan->add(new ProvisionStep(
 			'tls',

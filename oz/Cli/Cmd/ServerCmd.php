@@ -65,6 +65,7 @@ final class ServerCmd extends Command
 			self::nodeMajor($args->get('node')),
 			!$args->get('no-db-admin'),
 			'' === (string) $args->get('tls-dns') ? null : (string) $args->get('tls-dns'),
+			\array_map(\strtolower(...), Utils::parseList((string) $args->get('tls-http'))),
 		);
 
 		$plan     = $provisioner->plan();
@@ -257,6 +258,11 @@ final class ServerCmd extends Command
 			->def('');
 		$provision->option('tls-dns-token-file', '', [], 15)
 			->description('The file holding that provider\'s API token, written on the host for certbot alone.')
+			->string()
+			->def('');
+
+		$provision->option('tls-http', '', [], 16)
+			->description('Comma-separated hosts each given a certificate of its own, proved over HTTP (any web server).')
 			->string()
 			->def('');
 

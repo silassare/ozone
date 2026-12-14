@@ -15,6 +15,7 @@ namespace OZONE\Tests\Cli\Deploy;
 
 use OZONE\Core\Cli\Deploy\ReleaseLayout;
 use OZONE\Core\Cli\Deploy\Releaser;
+use OZONE\Core\Cli\Server\LocalHost;
 use OZONE\Core\Exceptions\RuntimeException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
@@ -198,6 +199,168 @@ final class ReleaserTest extends TestCase
 		}
 	}
 
+	/**
+	 * A prebuilt tree installs nothing, and is made readable as a checkout is before anything else
+	 * runs in it.
+	 */
+	public function testAPrebuiltTreeInstallsNoDependencyAndIsMadeReadable(): void
+	{
+		$releaser = new Releaser(self::ROOT, '', archive: '/tmp/dist.tar.gz', release: 'd1', prebuilt: true);
+		$names    = self::stepNames($releaser);
+
+		self::assertSame(Releaser::SOURCE_DIST, $releaser->source());
+		self::assertNotContains('dependencies', $names);
+		self::assertSame(
+			['prepare', 'checkout', Releaser::STEP_RECORD, Releaser::STEP_PERMISSIONS, 'link-shared'],
+			\array_slice($names, 0, 5)
+		);
+		self::assertSame(
+			["chmod -R u+rwX,go+rX,go-w '/srv/app/releases/d1'"],
+			self::commandsOf($releaser, Releaser::STEP_PERMISSIONS)
+		);
+		self::assertContains('dependencies', self::stepNames(new Releaser(self::ROOT, '', archive: '/tmp/a.tar.gz')));
+		self::assertNotContains(Releaser::STEP_PERMISSIONS, self::stepNames(new Releaser(self::ROOT, self::REPO)));
+	}
+
+	/**
+	 * Where the project is a directory of the code deployed, the state is linked there and every
+	 * `oz` command runs there; the swap still moves `current` to the release itself.
+	 */
+	public function testTheProjectMayBeADirectoryOfTheRelease(): void
+	{
+		$releaser = new Releaser(self::ROOT, self::REPO, release: 'p1', maintenance: true, project: 'backend');
+		$project  = "'/srv/app/releases/p1/backend'";
+
+		self::assertStringContainsString(
+			"ln -s '/srv/app/data' " . "'/srv/app/releases/p1/backend/data'",
+			\implode("\n", self::commandsOf($releaser, 'link-shared'))
+		);
+
+		foreach (['dependencies', 'link-public', 'orm', 'migrations', 'build', Releaser::STEP_DOCTOR] as $step) {
+			self::assertStringStartsWith('cd ' . $project . ' && ', self::commandsOf($releaser, $step)[0], $step);
+		}
+
+		self::assertStringContainsString(
+			"'/srv/app/releases/p1/backend/vendor/bin/oz' maintenance on",
+			self::commandsOf($releaser, Releaser::STEP_MAINTENANCE_ON)[0]
+		);
+		self::assertSame(
+			"ln -sfn '/srv/app/releases/p1' '/srv/app/current.new'",
+			self::commandsOf($releaser, Releaser::STEP_GO_LIVE)[0]
+		);
+	}
+
+	public function testAProjectDirectoryOutsideTheReleaseIsRefused(): void
+	{
+		foreach (['../up', '/abs', 'a/../b', 'a//b', 'a/'] as $project) {
+			try {
+				new Releaser(self::ROOT, self::REPO, project: $project);
+
+				self::fail('refused: ' . $project);
+			} catch (RuntimeException $e) {
+				self::assertStringContainsString('not a relative path inside the release', $e->getMessage());
+			}
+		}
+
+		self::assertTrue(Releaser::isProjectDir('apps/backend'));
+	}
+
+	/**
+	 * A release given its own `.env` links none: the file is written into it by the host's secret
+	 * writer, so what it holds is in no command, and the deploy root needs no `.env` of its own.
+	 */
+	public function testAReleaseGivenItsOwnEnvLinksNoneAndNoCommandHoldsIt(): void
+	{
+		$secret   = 'OZ_DB_PASS="s3cr3t-value"';
+		$releaser = new Releaser(self::ROOT, self::REPO, release: 'e1', env: $secret);
+		$names    = self::stepNames($releaser);
+		$shared   = \implode("\n", self::commandsOf($releaser, 'link-shared'));
+
+		self::assertStringContainsString("rm -rf '/srv/app/releases/e1/.env'", $shared);
+		self::assertStringNotContainsString("ln -s '/srv/app/.env'", $shared);
+		self::assertSame([], self::commandsOf($releaser, Releaser::STEP_ENV), 'owner alone: nothing to change');
+		self::assertSame(
+			(int) \array_search('link-shared', $names, true) + 1,
+			\array_search(Releaser::STEP_ENV, $names, true)
+		);
+
+		foreach ($releaser->steps() as $step) {
+			self::assertStringNotContainsString('s3cr3t', \implode("\n", $step->commands) . $step->reason);
+		}
+
+		$grouped = new Releaser(self::ROOT, self::REPO, release: 'e1', env: $secret, env_group: 'www-data');
+
+		self::assertSame(
+			["chgrp 'www-data' '/srv/app/releases/e1/.env'", "chmod 640 '/srv/app/releases/e1/.env'"],
+			self::commandsOf($grouped, Releaser::STEP_ENV)
+		);
+		self::assertStringContainsString("ln -s '/srv/app/.env'", \implode("\n", self::commandsOf(
+			new Releaser(self::ROOT, self::REPO, release: 'e1'),
+			'link-shared'
+		)));
+	}
+
+	public function testAGroupThatIsNoNameIsRefused(): void
+	{
+		$this->expectException(RuntimeException::class);
+		$this->expectExceptionMessageMatches('~is not a group name~');
+
+		new Releaser(self::ROOT, self::REPO, env: 'A=1', env_group: 'www; rm -rf /');
+	}
+
+	/**
+	 * The record step is a command the host runs: run here for real on a checkout, it writes what
+	 * {@see ReleaseLayout::record()} reads, the commit read from the checkout itself.
+	 */
+	public function testTheRecordSaysWhereTheReleaseCameFrom(): void
+	{
+		$root = \sys_get_temp_dir() . \DIRECTORY_SEPARATOR . 'oz_record_' . \bin2hex(\random_bytes(6));
+		$host = new LocalHost();
+
+		try {
+			$git = ReleaseLayout::releaseDir($root, 'g1');
+
+			\mkdir($git, 0o775, true);
+			self::mustRun($host, \sprintf(
+				'cd %s && git init --quiet && git -c user.email=t@example.com -c user.name=T commit --quiet'
+					. ' --allow-empty -m first && git rev-parse HEAD > ../head',
+				\escapeshellarg($git)
+			));
+
+			$head = \trim((string) \file_get_contents(ReleaseLayout::releasesDir($root) . '/head'));
+
+			self::mustRun($host, self::commandsOf(
+				new Releaser($root, self::REPO, ref: 'main', release: 'g1', project: 'backend'),
+				Releaser::STEP_RECORD
+			)[0]);
+
+			$record = ReleaseLayout::record($root, 'g1');
+
+			self::assertNotNull($record);
+			self::assertSame(Releaser::SOURCE_REPOSITORY, $record['source']);
+			self::assertSame('main', $record['ref']);
+			self::assertSame($head, $record['commit']);
+			self::assertSame('backend', $record['project']);
+			self::assertEqualsWithDelta(\time(), $record['made_at'], 60);
+
+			// An archive's ref is its commit when it is a full hash, as a caller that made it passes it.
+			\mkdir(ReleaseLayout::releaseDir($root, 'a1'));
+			self::mustRun($host, self::commandsOf(
+				new Releaser($root, '', ref: $head, release: 'a1', archive: '/tmp/x.tar.gz', prebuilt: true),
+				Releaser::STEP_RECORD
+			)[0]);
+
+			$record = ReleaseLayout::record($root, 'a1');
+
+			self::assertNotNull($record);
+			self::assertSame(Releaser::SOURCE_DIST, $record['source']);
+			self::assertSame($head, $record['commit']);
+			self::assertNull(ReleaseLayout::record($root, 'no-such-release'));
+		} finally {
+			$host->run(\sprintf('rm -rf %s', \escapeshellarg($root)));
+		}
+	}
+
 	public function testMigrationsCanBeSkipped(): void
 	{
 		self::assertNotContains('migrations', self::stepNames(new Releaser(self::ROOT, self::REPO, migrations: false)));
@@ -271,6 +434,68 @@ final class ReleaserTest extends TestCase
 		self::assertStringContainsString("'/srv/app/current'", $prune);
 	}
 
+	/**
+	 * A release that went live stays live when the prune after it fails: an old release kept one
+	 * deploy too long is said, and is no reason to take the new one down. Run for real, on this
+	 * machine: a prebuilt archive, `oz` run by a PHP that does nothing, and the previous release
+	 * holding a directory its owner cannot empty.
+	 */
+	public function testAFailedPruneIsReportedAndLeavesTheReleaseLive(): void
+	{
+		if (\function_exists('posix_geteuid') && 0 === \posix_geteuid()) {
+			self::markTestSkipped('Root removes a directory its owner cannot: the prune would not fail.');
+		}
+
+		$host = new LocalHost();
+		$root = \sys_get_temp_dir() . \DIRECTORY_SEPARATOR . 'oz_prune_' . \bin2hex(\random_bytes(6));
+		$tree = $root . '-tree';
+		$tar  = $root . '.tar.gz';
+		$prev = ReleaseLayout::releaseDir($root, '20260102000000');
+
+		try {
+			self::mustRun($host, \sprintf(
+				'mkdir -p %1$s %2$s/locked && touch %2$s/locked/file %1$s/index.php && chmod 555 %2$s/locked'
+					. ' && ln -s %2$s %3$s && touch %4$s/.env && tar -czf %5$s -C %1$s .',
+				\escapeshellarg($tree),
+				\escapeshellarg($prev),
+				\escapeshellarg(ReleaseLayout::currentLink($root)),
+				\escapeshellarg($root),
+				\escapeshellarg($tar)
+			));
+
+			$releaser = new Releaser(
+				$root,
+				'',
+				'',
+				'20260103000000',
+				keep: 1,
+				migrations: false,
+				php: '/bin/true',
+				archive: $tar,
+				prebuilt: true,
+			);
+
+			$ran = $releaser->run($host);
+
+			self::assertSame(
+				ReleaseLayout::releaseDir($root, '20260103000000'),
+				\readlink(ReleaseLayout::currentLink($root))
+			);
+			self::assertContains(Releaser::STEP_GO_LIVE, $ran['steps']);
+			self::assertNotContains(Releaser::STEP_PRUNE, $ran['steps']);
+			self::assertCount(1, $ran['warnings']);
+			self::assertSame(Releaser::STEP_PRUNE, $ran['warnings'][0]['step']);
+			self::assertStringContainsString('ermission denied', $ran['warnings'][0]['output']);
+		} finally {
+			$host->run(\sprintf(
+				'chmod -R u+w %1$s; rm -rf %1$s %2$s %3$s',
+				\escapeshellarg($root),
+				\escapeshellarg($tree),
+				\escapeshellarg($tar)
+			));
+		}
+	}
+
 	public function testTheReleaseNameIsSortableAndOverridable(): void
 	{
 		self::assertMatchesRegularExpression('~^\d{14}$~', new Releaser(self::ROOT, self::REPO)->releaseName());
@@ -336,6 +561,13 @@ final class ReleaserTest extends TestCase
 			@\rmdir(ReleaseLayout::releasesDir($root));
 			@\rmdir($root);
 		}
+	}
+
+	private static function mustRun(LocalHost $host, string $command): void
+	{
+		$output = '';
+
+		self::assertSame(0, $host->run($command, $output), $command . "\n" . $output);
 	}
 
 	/**

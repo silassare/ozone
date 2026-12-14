@@ -493,6 +493,13 @@ parent of another, sharing path, name, guards and middlewares without a group bl
   the host being served; an anonymous call (`callAnonymously()`, section 13) is sent to its scope's
   `OZ_DEFAULT_ORIGIN`. The API doc gives such a route an operation-level `servers` entry
   (`OperationBuilder::documentHost()`).
+- **Custom domains** (`Domains\CustomDomains`, `oz_domains`, off unless `OZ_CUSTOM_DOMAINS_ENABLED`):
+  an attached domain is matched as the host its pattern builds with its values
+  (`CustomDomains::routingHost()`, which `Router::handle()` and `buildRouteHost()` read instead of
+  the URI's host), so a link to the same tenant keeps the domain. Whether it reaches is asked of the
+  domain (`/.well-known/oz-domain`), never of its DNS. Its certificate is put in place by
+  `oz domains certify`, as root, through the provisioner's per-host steps (`--tls-http`): requests
+  and cron never run anything privileged.
 - Not found -> `RouteNotFound` -> `NotFoundException`; wrong method -> `RouteMethodNotAllowed` ->
   `MethodNotAllowedException`, except an OPTIONS preflight, which passes.
 - **Interceptors** (`RouteInterceptorInterface`) run after guards and middlewares; the first, by
@@ -1394,6 +1401,12 @@ they need a project. Each command documents its options (`oz <cmd> --help`): `pr
   `oz deploy run --maintenance [--retry-after=]` holds the instance from just before the migrations
   to after go-live and restart, before the health check; it is refused when the live release's `oz`
   cannot answer `maintenance status`, and a failure in between leaves maintenance on and says so.
+- **A release given its own `.env` (`oz deploy run --env-file`) holds it and links none**: a `.env`
+  written beside the releases would be read at once by the release still serving (`Env` reads the
+  file each process), so new settings would go live before the migrations, and stay after a
+  rollback. It goes through `HostInterface::writeSecret()`, never a command line, and the
+  `Releaser` keeps it out of every step and error. Where a release came from is its record
+  (`ReleaseLayout::record()`), written by the `record` step, read by `deploy releases|status`.
 - **`oz users grant`** gives a role to an existing user (`Roles::assign()`, restoring a revoked one): the
   way to make the first super admin, never a web installer. `oz doctor check` warns while an installed
   project has none.
@@ -1410,7 +1423,7 @@ they need a project. Each command documents its options (`oz <cmd> --help`): `pr
   detected `PackageManager` (so `--dry-run` is honest and every distribution is asserted from one
   machine), and everything that reads or runs on the target goes through `Cli\Server\Interfaces\HostInterface`:
   `LocalHost` (this machine) or `SshHost` (`--host=user@host[:port]`, `--identity`, on `oz server provision|status`
-  and `oz deploy run|rollback|releases`). Detection, the `ProvisionStep` checks (`fn (HostInterface $host)`), the
+  and `oz deploy run|rollback|releases|logs|status`). Detection, the `ProvisionStep` checks (`fn (HostInterface $host)`), the
   manifest, the root check and `ReleaseLayout` all take the host: **never read the target with PHP's file
   functions**, or `--host` acts on the wrong machine. `SshHost` uses the system client (agent, one reused
   connection, host keys accepted on first sight), plain POSIX shell (BusyBox answers too) and standard input
@@ -1444,7 +1457,9 @@ they need a project. Each command documents its options (`oz <cmd> --help`): `pr
   check` on the target server, so a plugin's check that fails there (a program the project runs and the
   server lacks) stops the release: a check belongs in the doctor, never in a step of its own. A failed
   health check moves
-  `current` back; `prune` never removes what `current` resolves to. `.env`, `data/` and `.ozone/` live
+  `current` back; `prune` never removes what `current` resolves to, and its failure is reported
+  (`Releaser::run()` answers it under `warnings`) and never rolls back a release that went live.
+  `.env`, `data/` and `.ozone/` live
   in the deploy root and are linked into each release. A rollback does **not** undo a migration.
 
 ---

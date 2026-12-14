@@ -24,6 +24,7 @@ use OZONE\Core\Auth\Services\TwoFactorSetup;
 use OZONE\Core\Auth\Services\PhoneOwnershipVerificationService;
 use OZONE\Core\Auth\Services\SignUp;
 use OZONE\Core\Auth\Services\TNet;
+use OZONE\Core\Domains\Services\CustomDomainsService;
 use OZONE\Core\Forms\Resume\Services\ResumableFormService;
 use OZONE\Core\FS\Services\UploadFiles;
 use OZONE\Core\REST\Services\ApiDocService;
@@ -51,4 +52,5 @@ return [
 	ApiDocService::class                     => true,
 	AccessRightsService::class               => true,
 	ResumableFormService::class              => true,
+	CustomDomainsService::class              => true,
 ];

@@ -110,6 +110,17 @@ final class ProvisionManifest
 	}
 
 	/**
+	 * Drops a step's record, once what it put on the host is taken away again: a later run then
+	 * applies it anew rather than skipping what is no longer there.
+	 */
+	public function forget(string $step): self
+	{
+		unset($this->steps[$step]);
+
+		return $this;
+	}
+
+	/**
 	 * Writes the manifest, creating its directory.
 	 *
 	 * @return bool false when the file could not be written (a run without root, typically)

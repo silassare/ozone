@@ -23,7 +23,8 @@ use OZONE\Core\Cli\Server\LocalHost;
  *
  * ```
  * {root}/
- *   releases/20260912181500/   one checkout, never written to again once live
+ *   releases/20260912181500/   one checkout, never written to again once live, with its record
+ *                              (`.oz-release.json`: where its code came from, and when)
  *   current -> releases/...    the symlink the web server and the workers follow
  *   data/                      state, shared by every release and never inside one
  *   .ozone/                    caches, logs and build output, likewise
@@ -39,6 +40,9 @@ final class ReleaseLayout
 {
 	public const string RELEASES = 'releases';
 	public const string CURRENT  = 'current';
+
+	/** The file in a release that says where its code came from ({@see self::record()}). */
+	public const string RECORD = '.oz-release.json';
 
 	/**
 	 * The directories a release links to instead of holding.
@@ -160,6 +164,48 @@ final class ReleaseLayout
 		}
 
 		return $releases[$index - 1];
+	}
+
+	/**
+	 * The record of one release.
+	 */
+	public static function recordFile(string $root, string $name): string
+	{
+		return self::releaseDir($root, $name) . DS . self::RECORD;
+	}
+
+	/**
+	 * Where a release's code came from and when it was made, as `oz deploy run` wrote it; null for a
+	 * release made before releases had a record, or whose record cannot be read.
+	 *
+	 * @return null|array{
+	 *     release: string,
+	 *     source: string,
+	 *     ref: null|string,
+	 *     commit: null|string,
+	 *     project: string,
+	 *     made_at: int
+	 * }
+	 */
+	public static function record(string $root, string $name, ?HostInterface $host = null): ?array
+	{
+		$content = ($host ?? new LocalHost())->readFile(self::recordFile($root, $name));
+		$data    = null === $content ? null : \json_decode($content, true);
+
+		if (!\is_array($data) || !isset($data['source'], $data['made_at']) || !\is_string($data['source'])) {
+			return null;
+		}
+
+		$text = static fn (mixed $value): ?string => \is_string($value) && '' !== $value ? $value : null;
+
+		return [
+			'release' => $name,
+			'source'  => $data['source'],
+			'ref'     => $text($data['ref'] ?? null),
+			'commit'  => $text($data['commit'] ?? null),
+			'project' => \is_string($data['project'] ?? null) ? $data['project'] : '',
+			'made_at' => (int) $data['made_at'],
+		];
 	}
 
 	/**

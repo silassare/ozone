@@ -107,6 +107,12 @@ final class ProvisionerTest extends TestCase
 			'dns unknown'    => [['domains' => ['example.com'], 'tls_email' => 'ops@example.com', 'tls_dns' => 'nowhere']],
 			'dns no domain'  => [['tls_email' => 'ops@example.com', 'tls_dns' => 'cloudflare']],
 			'wildcard http'  => [['domains' => ['*.example.com'], 'tls_email' => 'ops@example.com']],
+			'host wildcard'  => [['tls_http' => ['*.example.com'], 'tls_email' => 'ops@example.com']],
+			'host shell'     => [['tls_http' => ['a.example.com;reboot'], 'tls_email' => 'ops@example.com']],
+			'host no email'  => [['tls_http' => ['shop.example.com']]],
+			'host no server' => [['tls_http' => ['shop.example.com'], 'tls_email' => 'ops@example.com', 'web_server' => 'none']],
+			'host docker'    => [['tls_http' => ['shop.example.com'], 'tls_email' => 'ops@example.com', 'mode' => 'docker']],
+			'http no server' => [['domains' => ['example.com'], 'tls_email' => 'ops@example.com', 'web_server' => 'none']],
 		];
 	}
 
@@ -572,6 +578,55 @@ final class ProvisionerTest extends TestCase
 		self::assertStringContainsString('--apache', $command);
 	}
 
+	public function testWithoutAWebServerDomainsAreStillProvedThroughDns(): void
+	{
+		$plan = new Provisioner(
+			PackageManager::APT,
+			web_server: 'none',
+			domains: ['example.com'],
+			tls_email: 'ops@example.com',
+			tls_dns: 'cloudflare'
+		)->plan();
+
+		$certbot = \array_last(self::stepCommands($plan, 'tls'));
+
+		self::assertNotNull($certbot);
+		self::assertStringStartsWith('certbot certonly --dns-cloudflare', $certbot);
+	}
+
+	public function testCaddyIsProvedThroughTheWebrootSinceCertbotHasNoPluginForIt(): void
+	{
+		$plan = new Provisioner(
+			PackageManager::APT,
+			web_server: 'caddy',
+			domains: ['example.com', 'www.example.com'],
+			tls_email: 'ops@example.com'
+		)->plan();
+
+		$commands = self::stepCommands($plan, 'tls');
+		$certbot  = '';
+
+		foreach ($commands as $command) {
+			self::assertStringNotContainsString('--nginx', $command);
+			self::assertStringNotContainsString('--apache', $command);
+
+			if (\str_starts_with($command, 'certbot')) {
+				$certbot = $command;
+			}
+		}
+
+		self::assertStringStartsWith('certbot certonly --webroot', $certbot);
+		self::assertStringContainsString("-w '" . Provisioner::ACME_WEBROOT . "'", $certbot);
+		self::assertStringContainsString("--cert-name 'example.com'", $certbot);
+		self::assertStringContainsString("-d 'example.com'", $certbot);
+		self::assertStringContainsString("-d 'www.example.com'", $certbot);
+		self::assertContains(
+			"rm -rf '/etc/ozone/certs/example.com' && ln -s '/etc/letsencrypt/live/example.com' '/etc/ozone/certs/example.com'",
+			$commands
+		);
+		self::assertSame("systemctl reload 'caddy'", \array_last($commands));
+	}
+
 	public function testAWildcardIsProvedThroughTheDnsProviderWithItsPluginAndCredentials(): void
 	{
 		$plan = new Provisioner(
@@ -592,6 +647,99 @@ final class ProvisionerTest extends TestCase
 		self::assertStringContainsString("--cert-name 'dev.example.com'", $certbot);
 		self::assertStringContainsString("-d '*.dev.example.com'", $certbot);
 		self::assertStringNotContainsString('--nginx', $certbot);
+	}
+
+	public function testAWildcardByDnsAndHostsOfTheirOwnOverHttpAreAskedInOnePreparation(): void
+	{
+		$plan = new Provisioner(
+			PackageManager::APT,
+			domains: ['*.crm.example.com'],
+			tls_email: 'ops@example.com',
+			tls_dns: 'cloudflare',
+			tls_http: ['shop.example.org', 'www.example.net'],
+		)->plan();
+
+		$names = self::stepNames($plan);
+
+		// The wildcard keeps its one step; each host gets its own, so one host that cannot be
+		// proved fails alone.
+		self::assertContains('tls', $names);
+		self::assertContains('tls:http', $names);
+		self::assertContains(Provisioner::tlsHttpStepName('shop.example.org'), $names);
+		self::assertContains(Provisioner::tlsHttpStepName('www.example.net'), $names);
+		self::assertLessThan(
+			\array_search(Provisioner::tlsHttpStepName('shop.example.org'), $names, true),
+			\array_search('tls:http', $names, true)
+		);
+
+		$wildcard = (string) \array_last(self::stepCommands($plan, 'tls'));
+
+		self::assertStringContainsString("-d '*.crm.example.com'", $wildcard);
+		self::assertStringNotContainsString('shop.example.org', $wildcard);
+
+		[$certbot, $link, $reload] = self::stepCommands($plan, Provisioner::tlsHttpStepName('shop.example.org'));
+
+		self::assertStringStartsWith('certbot certonly --webroot', $certbot);
+		self::assertStringContainsString("-w '" . Provisioner::ACME_WEBROOT . "'", $certbot);
+		self::assertStringContainsString("--cert-name 'shop.example.org'", $certbot);
+		self::assertStringContainsString("-d 'shop.example.org'", $certbot);
+		self::assertStringNotContainsString('www.example.net', $certbot);
+		// A renewal reloads the web server too: the hook is saved with the certificate.
+		self::assertStringContainsString("--deploy-hook 'systemctl reload '\\''nginx'\\'''", $certbot);
+		self::assertStringNotContainsString('--nginx', $certbot);
+		self::assertSame(
+			"rm -rf '/etc/ozone/certs/shop.example.org' && ln -s '/etc/letsencrypt/live/shop.example.org'"
+				. " '/etc/ozone/certs/shop.example.org'",
+			$link
+		);
+		self::assertSame("systemctl reload 'nginx'", $reload);
+	}
+
+	#[DataProvider('provideAHostOverHttpReloadsTheWebServerItRunsCases')]
+	public function testAHostOverHttpReloadsTheWebServerItRuns(PackageManager $manager, string $web, string $service): void
+	{
+		$provisioner = new Provisioner($manager, web_server: $web, tls_email: 'ops@example.com', tls_http: ['a.example.com']);
+		$commands    = self::stepCommands($provisioner->tlsPlan(), Provisioner::tlsHttpStepName('a.example.com'));
+
+		self::assertSame(\sprintf("systemctl reload '%s'", $service), \array_last($commands));
+		self::assertStringStartsWith('certbot certonly --webroot', $commands[0]);
+	}
+
+	public static function provideAHostOverHttpReloadsTheWebServerItRunsCases(): iterable
+	{
+		return [
+			'nginx'         => [PackageManager::APT, 'nginx', 'nginx'],
+			'apache debian' => [PackageManager::APT, 'apache', 'apache2'],
+			'apache fedora' => [PackageManager::DNF, 'apache', 'httpd'],
+			'caddy'         => [PackageManager::APT, 'caddy', 'caddy'],
+		];
+	}
+
+	public function testTheCertificateStepsAloneAreWhatAPreparedServerIsAsked(): void
+	{
+		$plan = new Provisioner(PackageManager::APT, tls_email: 'ops@example.com', tls_http: ['a.example.com'])
+			->tlsPlan();
+
+		self::assertSame(['tls:http', 'tls:http:a.example.com'], self::stepNames($plan));
+	}
+
+	public function testAForgottenStepIsAppliedAgain(): void
+	{
+		$dir      = \sys_get_temp_dir() . '/oz_plan_forget_' . \bin2hex(\random_bytes(4));
+		$manifest = ProvisionManifest::load($dir . '/provision.json');
+		$step     = new ProvisionStep('tls:http:a.example.com', 'A certificate.', ['true']);
+
+		try {
+			$manifest->record($step, $step->commands)->save();
+
+			self::assertTrue(ProvisionManifest::load($dir . '/provision.json')->has($step->name));
+
+			$manifest->forget($step->name)->save();
+
+			self::assertFalse(ProvisionManifest::load($dir . '/provision.json')->has($step->name));
+		} finally {
+			Sandbox::remove($dir);
+		}
 	}
 
 	public function testTheDnsCredentialsHoldTheTokenOnOneLineAndRefuseAnythingElse(): void

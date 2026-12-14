@@ -14,14 +14,17 @@ declare(strict_types=1);
 namespace OZONE\Tests\Cli\Deploy;
 
 use InvalidArgumentException;
+use OZONE\Core\App\Settings;
 use OZONE\Core\Cli\Deploy\DeployFile;
 use OZONE\Core\Cli\Deploy\DeployInitializer;
 use OZONE\Core\Cli\Deploy\DeployPlan;
 use OZONE\Core\Cli\Deploy\DeployTemplates;
+use OZONE\Core\Cli\Server\Provisioner;
 use OZONE\Core\Exceptions\RuntimeException;
 use OZONE\Core\Programs\Enums\ProgramMode;
 use OZONE\Core\Programs\Program;
 use OZONE\Tests\Support\ExecutableTree;
+use Override;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -41,6 +44,19 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(DeployTemplates::class)]
 final class DeployInitializerTest extends TestCase
 {
+	private ?string $taking = null;
+
+	#[Override]
+	protected function tearDown(): void
+	{
+		if (null !== $this->taking) {
+			Settings::unset('oz.domains', 'OZ_CUSTOM_DOMAINS_ENABLED', app()->getScope($this->taking));
+			$this->taking = null;
+		}
+
+		parent::tearDown();
+	}
+
 	#[DataProvider('provideBadOptionsAreRefusedCases')]
 	public function testBadOptionsAreRefused(array $args): void
 	{
@@ -65,6 +81,8 @@ final class DeployInitializerTest extends TestCase
 				true,
 				'hourly',
 			]],
+			'web server' => [[DeployInitializer::TARGET_BARE, 'web_server' => 'lighttpd']],
+			'no web server' => [[DeployInitializer::TARGET_BARE, 'web_server' => 'none']],
 		];
 	}
 
@@ -307,9 +325,19 @@ final class DeployInitializerTest extends TestCase
 
 	public function testNoGeneratedFileKeepsAnUnreplacedToken(): void
 	{
-		foreach ([DeployInitializer::TARGET_BARE, DeployInitializer::TARGET_DOCKER] as $target) {
-			$plan = new DeployInitializer($target, DeployInitializer::CI_GITHUB)->plan();
+		$this->takeCustomDomains();
 
+		$plans = [
+			new DeployInitializer(DeployInitializer::TARGET_DOCKER, DeployInitializer::CI_GITHUB)->plan(),
+		];
+
+		foreach (Provisioner::WEB_SERVERS as $web_server) {
+			if ('none' !== $web_server) {
+				$plans[] = new DeployInitializer(DeployInitializer::TARGET_BARE, web_server: $web_server)->plan();
+			}
+		}
+
+		foreach ($plans as $plan) {
 			foreach ($plan->files() as $file) {
 				self::assertDoesNotMatchRegularExpression(
 					'~__[A-Z][A-Z0-9_]*__~',
@@ -318,6 +346,133 @@ final class DeployInitializerTest extends TestCase
 				);
 			}
 		}
+	}
+
+	public function testEverySiteAnswersCertbotFromTheAcmeWebrootAndSendsOzDomainToTheEntryPoint(): void
+	{
+		$this->takeCustomDomains();
+
+		$checked = 0;
+
+		foreach (['nginx', 'apache', 'caddy'] as $web_server) {
+			$plan = new DeployInitializer(DeployInitializer::TARGET_BARE, web_server: $web_server)->plan();
+
+			foreach (self::sites($plan, $web_server) as $path => $content) {
+				++$checked;
+
+				self::assertStringContainsString(Provisioner::ACME_WEBROOT, $content, $path);
+				self::assertStringContainsString('/.well-known/acme-challenge/', $content, $path);
+				self::assertStringContainsString('.well-known/oz-domain', $content, $path);
+			}
+		}
+
+		self::assertGreaterThanOrEqual(6, $checked, 'a site per host and the custom domains site, per web server');
+	}
+
+	public function testTheNginxRulesComeBeforeTheDotfileRefusal(): void
+	{
+		$this->takeCustomDomains();
+
+		$sites = self::sites(new DeployInitializer(DeployInitializer::TARGET_BARE)->plan(), 'nginx');
+
+		foreach ($sites as $path => $content) {
+			$deny = (int) \strpos($content, 'location ~ /\. {');
+
+			// `.well-known` starts with a dot: a regex location listed first would refuse it.
+			self::assertGreaterThan(0, $deny, $path);
+			self::assertLessThan($deny, \strpos($content, 'location ^~ /.well-known/acme-challenge/ {'), $path);
+		}
+	}
+
+	public function testNoCustomDomainsSiteNorTimerUnlessAScopeTakesThem(): void
+	{
+		$paths = \implode(' ', \array_map(
+			static fn(DeployFile $f): string => $f->path,
+			new DeployInitializer(DeployInitializer::TARGET_BARE)->plan()->files()
+		));
+
+		self::assertStringNotContainsString('custom-domains', $paths);
+		self::assertStringNotContainsString('-domains.', $paths);
+	}
+
+	public function testTheNginxCustomDomainsSiteIsTheDefaultServerReadingEachHostsCertificate(): void
+	{
+		$scope = $this->takeCustomDomains();
+		$site  = self::customDomainsSite(new DeployInitializer(DeployInitializer::TARGET_BARE)->plan(), 'nginx');
+
+		self::assertStringContainsString('listen 80 default_server;', $site);
+		self::assertStringContainsString('listen 443 ssl default_server;', $site);
+		self::assertStringContainsString(
+			'ssl_certificate     ' . Provisioner::CERTS_DIR . '/$ssl_server_name/fullchain.pem;',
+			$site
+		);
+		self::assertStringContainsString(
+			'ssl_certificate_key ' . Provisioner::CERTS_DIR . '/$ssl_server_name/privkey.pem;',
+			$site
+		);
+		// the scope's own entry point, with its own pool
+		self::assertStringContainsString('-' . $scope . '.sock', $site);
+	}
+
+	public function testApacheAndCaddyCustomDomainsSitesAnswerEveryHost(): void
+	{
+		$this->takeCustomDomains();
+
+		$plan = new DeployInitializer(DeployInitializer::TARGET_BARE, web_server: 'apache')->plan();
+		$site = self::customDomainsSite($plan, 'apache');
+
+		self::assertStringContainsString('<VirtualHost *:80>', $site);
+
+		// Apache answers an unnamed host with the first site loaded: its name sorts it first.
+		foreach ($plan->files() as $file) {
+			if (\str_contains($file->path, 'custom-domains')) {
+				self::assertStringStartsWith('000-', \basename($file->path));
+			}
+		}
+
+		$site = self::customDomainsSite(
+			new DeployInitializer(DeployInitializer::TARGET_BARE, web_server: 'caddy')->plan(),
+			'caddy'
+		);
+
+		self::assertMatchesRegularExpression('~^http:// \{$~m', $site);
+	}
+
+	public function testTheDomainsTimerRunsCertifyAsRootInTheProject(): void
+	{
+		$this->takeCustomDomains();
+
+		$service = null;
+		$timer   = null;
+
+		foreach (new DeployInitializer(DeployInitializer::TARGET_BARE)->plan()->files() as $file) {
+			if (\str_ends_with($file->path, '-domains.service')) {
+				$service = $file->content;
+			} elseif (\str_ends_with($file->path, '-domains.timer')) {
+				$timer = $file->content;
+			}
+		}
+
+		self::assertNotNull($service);
+		self::assertNotNull($timer);
+		self::assertStringContainsString("\nUser=root\n", $service);
+		self::assertStringContainsString(
+			'WorkingDirectory=' . app()->getProjectDir()->getRoot() . "\n",
+			$service
+		);
+		self::assertMatchesRegularExpression('~^ExecStart=\S+ \S+/vendor/bin/oz domains certify$~m', $service);
+		self::assertStringContainsString('OnCalendar=' . DeployInitializer::CERTIFY_EVERY . "\n", $timer);
+	}
+
+	public function testApacheAndCaddyAreNotGeneratedForAHostServingSeveralScopes(): void
+	{
+		$this->expectException(InvalidArgumentException::class);
+		$this->expectExceptionMessageMatches('~only the nginx site~');
+
+		DeployInitializer::assertAloneAtTheRoot('caddy', 'shared.test', [
+			['scope' => 'www', 'path' => '', 'document_root' => '/srv/www', 'pool' => 'p-www'],
+			['scope' => 'api', 'path' => '/api', 'document_root' => '/srv/api', 'pool' => 'p-api'],
+		]);
 	}
 
 	public function testCiIsOptional(): void
@@ -362,6 +517,49 @@ final class DeployInitializerTest extends TestCase
 
 		self::assertStringContainsString('/var/www/probe/.ozone/logs/*.log {', $rendered);
 		self::assertStringContainsString('su deploy deploy', $rendered);
+	}
+
+	/**
+	 * Turns custom domains on in the first scope generated for, until the test ends.
+	 */
+	private function takeCustomDomains(): string
+	{
+		$scope = new DeployInitializer(DeployInitializer::TARGET_BARE)->scopes()[0];
+
+		Settings::set('oz.domains', 'OZ_CUSTOM_DOMAINS_ENABLED', true, app()->getScope($scope));
+
+		$this->taking = $scope;
+
+		return $scope;
+	}
+
+	/**
+	 * The sites a plan writes for a web server, by path.
+	 *
+	 * @return array<string, string>
+	 */
+	private static function sites(DeployPlan $plan, string $web_server): array
+	{
+		$sites = [];
+
+		foreach ($plan->files() as $file) {
+			if (\str_starts_with($file->path, 'deploy' . \DIRECTORY_SEPARATOR . $web_server . \DIRECTORY_SEPARATOR)) {
+				$sites[$file->path] = $file->content;
+			}
+		}
+
+		return $sites;
+	}
+
+	private static function customDomainsSite(DeployPlan $plan, string $web_server): string
+	{
+		foreach (self::sites($plan, $web_server) as $path => $content) {
+			if (\str_contains($path, 'custom-domains')) {
+				return $content;
+			}
+		}
+
+		self::fail(\sprintf('No %s site for the custom domains.', $web_server));
 	}
 
 	/**

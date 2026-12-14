@@ -469,6 +469,31 @@ final class ServerOverSshTest extends TestCase
 	}
 
 	/**
+	 * An archive of this machine is copied to the server for the run, and the copy goes once the
+	 * run is over, whatever the run did: here a file that is no archive, so the release fails at
+	 * its extraction, after the copy was made.
+	 */
+	#[DataProvider('providePlatforms')]
+	public function testTheArchiveUploadedForADeployIsRemovedAfterTheRun(string $platform): void
+	{
+		$host    = $this->host($platform);
+		$archive = self::$dir . '/not-an-archive.tar.gz';
+
+		\file_put_contents($archive, 'not gzip');
+		$host->run('rm -rf /srv/drop && mkdir -p /srv/drop && touch /srv/drop/.env');
+
+		$run = $this->oz($platform, ['deploy', 'run', '--root=/srv/drop', '--archive=' . $archive, '--php=/bin/true']);
+
+		self::assertNotSame(0, $run['code'], $run['output']);
+		self::assertStringContainsString('Deploy step', $run['output']);
+
+		$left = '';
+
+		self::assertSame(0, $host->run('ls -A /srv/drop/uploads', $left));
+		self::assertSame('', \trim($left));
+	}
+
+	/**
 	 * @return iterable<string, array{string}>
 	 */
 	public static function providePlatforms(): iterable

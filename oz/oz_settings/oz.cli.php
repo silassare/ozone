@@ -25,6 +25,7 @@ use OZONE\Core\Cli\Cmd\ScopesCmd;
 use OZONE\Core\Cli\Cmd\ServerCmd;
 use OZONE\Core\Cli\Cmd\ServicesCmd;
 use OZONE\Core\Cli\Cmd\SettingsCmd;
+use OZONE\Core\Domains\Cli\DomainsCmd;
 use OZONE\Core\Maintenance\Cli\MaintenanceCmd;
 use OZONE\Core\Migrations\Cli\MigrationsCmd;
 use OZONE\Core\Queue\Cli\JobsCmd;
@@ -47,4 +48,5 @@ return [
 	'plugins'     => PluginsCmd::class,
 	'revisions'   => RevisionsCmd::class,
 	'maintenance' => MaintenanceCmd::class,
+	'domains'     => DomainsCmd::class,
 ];

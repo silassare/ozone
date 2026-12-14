@@ -234,6 +234,38 @@ class Env
 	}
 
 	/**
+	 * An env file holding these variables, each written as a file would hold it: a bare word or a
+	 * number as it is, so it reads back as the bool or the number it says, and anything else quoted,
+	 * so it reads back as the string given.
+	 *
+	 * @param array<string, string> $values by name; a name must be one {@see self::VAR_NAME_PATTERN}
+	 *                                      allows, and a value cannot hold a line break
+	 *
+	 * @throws RuntimeException naming a variable a file cannot hold
+	 */
+	public static function documentOf(array $values): string
+	{
+		$editor = EnvParser::fromString('')->edit();
+
+		foreach ($values as $key => $value) {
+			if (!\preg_match(self::VAR_NAME_PATTERN, $key)) {
+				throw new RuntimeException(\sprintf('"%s" is not a name an env file can hold.', $key));
+			}
+
+			if (\str_contains($value, "\n") || \str_contains($value, "\r")) {
+				throw new RuntimeException(\sprintf(
+					'The value of "%s" holds a line break, which an env file cannot.',
+					$key
+				));
+			}
+
+			$editor->upset($key, $value, false, self::needsQuotes($value));
+		}
+
+		return \ltrim((string) $editor) . \PHP_EOL;
+	}
+
+	/**
 	 * Whether a value has to be written quoted, which also stops the parser reading it as a number
 	 * or a boolean: everything that is not a bare word or a number is.
 	 */

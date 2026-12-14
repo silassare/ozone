@@ -16,6 +16,7 @@ use OZONE\Core\Auth\Auth;
 use OZONE\Core\Auth\Auth2FA;
 use OZONE\Core\Cli\Cron\CronRunner;
 use OZONE\Core\Collections\EntityCollections;
+use OZONE\Core\Domains\CustomDomains;
 use OZONE\Core\FS\Assets;
 use OZONE\Core\FS\Filters\ImageFileFilterHandler;
 use OZONE\Core\FS\Scan\FileScan;
@@ -45,4 +46,5 @@ return [
 	FileScan::class               => true,
 	Messenger::class              => true,
 	ImageFileFilterHandler::class => true,
+	CustomDomains::class          => true,
 ];

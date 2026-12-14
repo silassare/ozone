@@ -16,6 +16,7 @@ namespace OZONE\Core\Cli\Cmd;
 use Kli\KliArgs;
 use Kli\Types\KliTypeNumber;
 use Override;
+use OZONE\Core\Cli\Cli;
 use OZONE\Core\Cli\Command;
 use OZONE\Core\Cli\Cron\Cron;
 use OZONE\Core\Cli\Cron\CronRunner;
@@ -57,6 +58,41 @@ final class CronCmd extends Command
 
 			$work->handler(self::work(...));
 
+			// action: what runs cron, when it last ran, and its tasks
+			$status = $this->action('status', 'Say what runs cron, when it last ran, and its tasks.');
+
+			self::withJsonSupport($status);
+
+			$status->handler(function (): void {
+				$cli    = $this->getCli();
+				$report = self::report();
+
+				if (Cli::inJsonMode()) {
+					$cli->writeJson($report);
+				}
+
+				$last = $report['last_tick'];
+
+				$cli->writeLn(\sprintf(
+					'Runner:    %s (%s)',
+					$report['mode'],
+					$report['scheduled'] ? 'scheduled' : 'no scheduler'
+				));
+				$cli->writeLn(\sprintf(
+					'Last tick: %s',
+					null === $last ? 'never' : \gmdate('Y-m-d H:i:s', $last['at']) . ' UTC, by ' . $last['runner']
+				));
+
+				foreach ($report['tasks'] as $task) {
+					$cli->writeLn(\sprintf(
+						'  %s  [%s]  %s',
+						$task['name'],
+						\implode(', ', $task['schedules']),
+						$task['description']
+					));
+				}
+			});
+
 			// action: start a specific cron task
 			$start = $this->action('start', 'Start a specific cron task.');
 			$start->option('name', 'n')
@@ -87,6 +123,64 @@ final class CronCmd extends Command
 				Cron::start($name, $force);
 			});
 		}
+	}
+
+	/**
+	 * What runs cron and when it last ran, as the cron runner records it, and every task with its
+	 * schedules and the next time one of them is due.
+	 *
+	 * @return array{
+	 *     mode: string,
+	 *     scheduled: bool,
+	 *     last_tick: null|array{at: int, runner: string},
+	 *     last_scheduler_tick: null|int,
+	 *     tasks: list<array{
+	 *         name: string,
+	 *         description: string,
+	 *         schedules: list<string>,
+	 *         next_run_at: null|int,
+	 *         in_background: bool,
+	 *         one_at_a_time: bool
+	 *     }>
+	 * }
+	 */
+	private static function report(): array
+	{
+		$now   = \time();
+		$tasks = [];
+
+		foreach (Cron::getTasks() as $task) {
+			$next      = null;
+			$schedules = [];
+
+			foreach ($task->getSchedules() as $schedule) {
+				$schedules[] = (string) $schedule;
+
+				try {
+					$at   = $schedule->getNextRunTime($now);
+					$next = null === $next ? $at : \min($next, $at);
+				} catch (Throwable) {
+					// An expression with no next time: the task has none from this schedule.
+				}
+			}
+
+			$tasks[] = [
+				'name'          => $task->getName(),
+				'description'   => $task->getDescription(),
+				'schedules'     => $schedules,
+				'next_run_at'   => $next,
+				'in_background' => $task->shouldRunInBackground(),
+				'one_at_a_time' => $task->shouldRunOneAtATime(),
+			];
+		}
+
+		return [
+			'mode'                => CronRunner::mode(),
+			'scheduled'           => CronRunner::isScheduled(),
+			'last_tick'           => CronRunner::lastTick(),
+			'last_scheduler_tick' => CronRunner::lastSchedulerTick(),
+			'tasks'               => $tasks,
+		];
 	}
 
 	/**

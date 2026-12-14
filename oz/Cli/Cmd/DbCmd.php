@@ -191,6 +191,39 @@ final class DbCmd extends Command
 		self::withJsonSupport($create);
 		$create->handler($this->create(...));
 
+		// action: drop a database, the opposite of create
+		$drop = $this->action(
+			'drop',
+			'Drop a database `create` made, and its user on a server; refused for this project\'s own unless --force.'
+		);
+		$drop->option('rdbms', 'r')
+			->description('The database type: ' . \implode(', ', self::CREATE_TYPES) . '.')
+			->string()
+			->pattern('~^(' . \implode('|', self::CREATE_TYPES) . ')$~', '"%s" is not a database type.')
+			->def(SQLite::NAME);
+		$drop->option('host')
+			->description('The database server\'s host, as the project reaches it.')
+			->string(1, 255)
+			->def('localhost');
+		$drop->option('port', 'p')
+			->description('The database server\'s port; the type\'s own by default.')
+			->number()
+			->def(0);
+		$drop->option('name', 'n')
+			->description('The database\'s name; from the project\'s name by default.')
+			->string()
+			->def('');
+		$drop->option('user', 'u')
+			->description('The user dropped with it; the database\'s name by default, as `create` makes it.')
+			->string()
+			->def('');
+		$drop->option('force', 'f')
+			->description('Drop it even when it is the database this project is configured with.')
+			->bool()
+			->def(false);
+		self::withJsonSupport($drop);
+		$drop->handler($this->drop(...));
+
 		// action: prove a server's administrator can make a project's database
 		$check_admin = $this->action(
 			'check-admin',
@@ -621,6 +654,105 @@ final class DbCmd extends Command
 			$name,
 			'' === $made['user'] ? '' : \sprintf(' and its user "%s" on %s', $made['user'], $made['host']),
 			$env->getPath()
+		));
+	}
+
+	/**
+	 * Drops a database `create` made: on a server, the database and its user, by the server's
+	 * administrator read from the environment as `create` reads it; for SQLite, its file under the
+	 * project's data directory.
+	 *
+	 * Refused where the database does not exist, as `create` is where it does: each says what is
+	 * there, and a caller that only wants it gone reads the message. Refused for the database this
+	 * project's own `.env` names unless --force, since that drops the data the project runs on;
+	 * forced, its open sessions are ended, this process's own among them.
+	 */
+	private function drop(KliArgs $args): void
+	{
+		Utils::assertProjectLoaded();
+
+		$cli   = $this->getCli();
+		$rdbms = (string) $args->get('rdbms');
+		$name  = (string) $args->get('name');
+		$name  = DatabaseAdmin::name('' === $name ? self::databaseNameOf((string) Settings::get('oz.config', 'OZ_PROJECT_NAME', 'project')) : $name);
+		$env   = OZone::env();
+		$force = (bool) $args->get('force');
+		$own   = static fn (string $host, int $port): bool => $rdbms === (string) $env->get('OZ_DB_RDBMS')
+			&& $name === (string) $env->get('OZ_DB_NAME')
+			&& $host === (string) $env->get('OZ_DB_HOST')
+			&& (SQLite::NAME === $rdbms || $port === (int) $env->get('OZ_DB_PORT'));
+
+		if (SQLite::NAME === $rdbms) {
+			$file = app()->getDataDir()->resolve($name . '.sqlite');
+
+			if (!$force && $own($file, 0)) {
+				throw new RuntimeException(\sprintf('%s is this project\'s own database: pass --force to drop it.', $file));
+			}
+
+			if (!\is_file($file)) {
+				throw new RuntimeException(\sprintf('%s does not exist: nothing was dropped.', $file));
+			}
+
+			foreach ([$file, $file . '-wal', $file . '-shm', $file . '-journal'] as $part) {
+				if (\file_exists($part) && !\unlink($part)) {
+					throw new RuntimeException(\sprintf('%s could not be removed.', $part));
+				}
+			}
+
+			$dropped = ['rdbms' => $rdbms, 'host' => $file, 'port' => 0, 'name' => $name, 'user' => ''];
+		} else {
+			$host = (string) $args->get('host');
+			$port = (int) $args->get('port');
+			$port = $port > 0 ? $port : DatabaseAdmin::DEFAULT_PORTS[$rdbms];
+			$user = (string) $args->get('user');
+			$user = '' === $user ? \substr($name, 0, DatabaseAdmin::MYSQL_USER_MAX) : $user;
+
+			$is_own = $own($host, $port);
+
+			if (!$force && $is_own) {
+				throw new RuntimeException(\sprintf(
+					'The database "%s" on %s is this project\'s own: pass --force to drop it.',
+					$name,
+					$host
+				));
+			}
+
+			$admin = self::adminOf($rdbms, $host, $port, 'Dropping a %s database');
+
+			if (!$admin->databaseExists($name)) {
+				throw new RuntimeException(\sprintf('The database "%s" does not exist on %s: nothing was dropped.', $name, $host));
+			}
+
+			try {
+				// This very process runs the project, whose connection to it PostgreSQL would wait on.
+				$admin->dropDatabase($name, $is_own);
+
+				if ($admin->userExists($user)) {
+					$admin->dropUser($user);
+				} else {
+					$user = '';
+				}
+			} catch (Throwable $t) {
+				throw new RuntimeException(\sprintf(
+					'The database "%s" could not be dropped on %s: %s',
+					$name,
+					$host,
+					$t->getMessage()
+				), null, $t);
+			}
+
+			$dropped = ['rdbms' => $rdbms, 'host' => $host, 'port' => $port, 'name' => $name, 'user' => $user];
+		}
+
+		if ($args->get('json')) {
+			$cli->writeJson($dropped);
+		}
+
+		$cli->success(\sprintf(
+			'Dropped the %s database "%s"%s.',
+			$rdbms,
+			$name,
+			'' === $dropped['user'] ? '' : \sprintf(' and its user "%s" on %s', $dropped['user'], $dropped['host'])
 		));
 	}
 

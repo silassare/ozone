@@ -15,14 +15,23 @@ namespace OZONE\Core\Cli\Cmd;
 
 use Kli\KliAction;
 use Kli\KliArgs;
+use Kli\Types\KliTypeNumber;
 use Override;
+use OZONE\Core\App\InstanceLayout;
+use OZONE\Core\Cli\Cli;
 use OZONE\Core\Cli\Command;
-use OZONE\Core\Cli\Process;
 use OZONE\Core\Cli\Deploy\DeployInitializer;
+use OZONE\Core\Cli\Deploy\DistArchive;
 use OZONE\Core\Cli\Deploy\ReleaseLayout;
 use OZONE\Core\Cli\Deploy\Releaser;
+use OZONE\Core\Cli\Process;
+use OZONE\Core\Cli\Server\Interfaces\HostInterface;
 use OZONE\Core\Cli\Server\ProvisionStep;
 use OZONE\Core\Cli\Utils\Utils;
+use OZONE\Core\Exceptions\RuntimeException;
+use PHPUtils\Env\EnvParser;
+use PHPUtils\Json;
+use Throwable;
 
 /**
  * Class DeployCmd.
@@ -35,6 +44,16 @@ use OZONE\Core\Cli\Utils\Utils;
  */
 final class DeployCmd extends Command
 {
+	/** A systemd unit's name, as `--unit` takes one. */
+	public const string UNIT_PATTERN = '~^[A-Za-z0-9@._:-]+$~';
+
+	/** What `deploy status` asks the live release, by the key it answers under. */
+	public const array STATUS_PARTS = [
+		'maintenance' => 'maintenance status',
+		'cron'        => 'cron status',
+		'jobs'        => 'jobs status',
+	];
+
 	/**
 	 * Writes the deployment files.
 	 */
@@ -56,6 +75,7 @@ final class DeployCmd extends Command
 			!$args->get('no-preload'),
 			(string) $args->get('cron'),
 			(string) $args->get('php'),
+			web_server: (string) $args->get('web-server'),
 		);
 
 		$plan = $initializer->plan();
@@ -110,9 +130,12 @@ final class DeployCmd extends Command
 		$root    = \rtrim((string) $args->get('root'), DS);
 		$host    = self::hostFromArgs($args);
 		$uploads = [];
+		$temps   = [];
+		$project = \trim((string) $args->get('project'), '/');
 
 		// On a server, a local archive or bundle file is copied into the deploy root first: the server
-		// cannot read this machine. A directory or URL is the server's own.
+		// cannot read this machine. A directory or URL is the server's own. The copy is this run's,
+		// and goes once the run is over; a file of the server's own is left where it is.
 		$source = static function (string $path) use ($host, $root, &$uploads): string {
 			if ('' === $path || $host->isLocal() || !\is_file($path)) {
 				return $path;
@@ -131,34 +154,77 @@ final class DeployCmd extends Command
 			return;
 		}
 
-		if (('' === (string) $args->get('repository')) === ('' === (string) $args->get('archive'))) {
-			$cli->error('Give the code to deploy: --repository (with --ref), or --archive.');
+		$repository = (string) $args->get('repository');
+		$archive    = (string) $args->get('archive');
+		$dist       = (string) $args->get('dist');
+		$given      = \count(\array_filter([$repository, $archive, $dist], static fn (string $v): bool => '' !== $v));
+
+		if (1 !== $given) {
+			$cli->error('Give the code to deploy, one source: --repository (with --ref), --archive or --dist.');
 
 			return;
 		}
 
-		$releaser = new Releaser(
-			$root,
-			$source((string) $args->get('repository')),
-			(string) $args->get('ref'),
-			(string) $args->get('release'),
-			(int) $args->get('keep'),
-			!$args->get('skip-migrations'),
-			($url = (string) $args->get('health-url')) === '' ? null : $url,
-			Utils::parseList((string) $args->get('restart')),
-			php: Process::hostPhpBinary($host, (string) $args->get('php')),
-			archive: $source((string) $args->get('archive')),
-			maintenance: (bool) $args->get('maintenance'),
-			retry_after: null === ($retry = $args->get('retry-after')) ? null : (int) $retry,
-		);
+		$env     = self::envFileFromArgs($args);
+		$dry_run = (bool) $args->get('dry-run');
+
+		try {
+			// Packed for a run only: a dry run lists the steps over the name the archive would have.
+			if ('' !== $dist && $dry_run) {
+				$archive = \rtrim($dist, DS) . '.tar.gz';
+			} elseif ('' !== $dist) {
+				$archive = DistArchive::pack($dist, $project);
+				$temps[] = $archive;
+			}
+
+			$ref      = (string) $args->get('ref');
+			$releaser = new Releaser(
+				$root,
+				$source($repository),
+				'' === $ref && '' !== $repository ? 'main' : $ref,
+				(string) $args->get('release'),
+				(int) $args->get('keep'),
+				!$args->get('skip-migrations'),
+				($url = (string) $args->get('health-url')) === '' ? null : $url,
+				Utils::parseList((string) $args->get('restart')),
+				php: Process::hostPhpBinary($host, (string) $args->get('php')),
+				archive: $source($archive),
+				maintenance: (bool) $args->get('maintenance'),
+				retry_after: null === ($retry = $args->get('retry-after')) ? null : (int) $retry,
+				prebuilt: '' !== $dist,
+				project: $project,
+				env: $env,
+				env_group: (string) $args->get('env-group'),
+			);
+
+			$this->deploy($host, $root, $releaser, $uploads, $dry_run);
+		} finally {
+			foreach ($temps as $temp) {
+				\is_file($temp) && \unlink($temp);
+			}
+		}
+	}
+
+	/**
+	 * Lists the steps of a release, then runs them; in JSON mode, answers what happened either way.
+	 *
+	 * @param array<string, string> $uploads the files to copy to the host first, local path by path on the host
+	 */
+	private function deploy(HostInterface $host, string $root, Releaser $releaser, array $uploads, bool $dry_run): void
+	{
+		$cli      = $this->getCli();
+		$name     = $releaser->releaseName();
+		$previous = ReleaseLayout::currentRelease($root, $host);
 
 		$cli->writeLn(\sprintf('Host:        %s', $host->describe()));
 		$cli->writeLn(\sprintf('Deploy root: %s', $root));
-		$cli->writeLn(\sprintf('Release:     %s', $releaser->releaseName()));
-		$cli->writeLn(\sprintf('Current:     %s', ReleaseLayout::currentRelease($root, $host) ?? '(none)'));
+		$cli->writeLn(\sprintf('Release:     %s', $name));
+		$cli->writeLn(\sprintf('Current:     %s', $previous ?? '(none)'));
 		$cli->writeLn();
 
-		foreach ($releaser->steps() as $step) {
+		$steps = $releaser->steps();
+
+		foreach ($steps as $step) {
 			$cli->writeLn(\sprintf('[%s] %s', $step->name, $step->reason));
 
 			foreach ($step->commands as $command) {
@@ -168,34 +234,144 @@ final class DeployCmd extends Command
 
 		$cli->writeLn();
 
-		if ($args->get('dry-run')) {
+		$report = [
+			'root'     => $root,
+			'host'     => $host->describe(),
+			'release'  => $name,
+			'previous' => $previous,
+			'source'   => $releaser->source(),
+		];
+
+		if ($dry_run) {
 			$cli->info('Nothing was run (--dry-run).');
+
+			if (Cli::inJsonMode()) {
+				$cli->writeJson([
+					...$report,
+					'dry_run' => true,
+					'steps'   => \array_map(
+						static fn (ProvisionStep $step): array => [
+							'name'     => $step->name,
+							'reason'   => $step->reason,
+							'commands' => $step->commands,
+						],
+						$steps
+					),
+				]);
+			}
 
 			return;
 		}
 
-		foreach ($uploads as $remote => $local) {
-			if (!$host->upload($local, $remote)) {
-				$cli->error(\sprintf('Unable to copy %s to %s on %s.', $local, $remote, $host->describe()));
+		try {
+			foreach ($uploads as $remote => $local) {
+				if (!$host->upload($local, $remote)) {
+					$cli->error(\sprintf(
+						'Unable to copy %s to %s on %s.',
+						$local,
+						$remote,
+						$host->describe()
+					));
 
-				return;
+					return;
+				}
+			}
+
+			$ran = $releaser->run($host, static function (ProvisionStep $step, string $state) use ($cli): void {
+				match ($state) {
+					'running'      => $cli->writeLn('> ' . $step->name),
+					'done'         => $cli->success('  ' . $step->name . ': ok'),
+					'rolling-back' => $cli->error(
+						'  ' . $step->name . ': failed after going live, rolling back',
+						true,
+						null
+					),
+					'failed'       => $cli->warn('  ' . $step->name . ': failed, the release stays live'),
+					default        => null,
+				};
+			});
+		} catch (RuntimeException $e) {
+			if (!Cli::inJsonMode()) {
+				throw $e;
+			}
+
+			$data = $e->getData(true);
+
+			$cli->writeJson([
+				...$report,
+				'live'           => ReleaseLayout::currentRelease($root, $host),
+				'failed_step'    => \is_string($data['_step'] ?? null) ? $data['_step'] : null,
+				'rolled_back_to' => \is_string($data['_rolled_back'] ?? null) ? $data['_rolled_back'] : null,
+				'maintenance_on' => true === ($data['_maintenance'] ?? false),
+				'output'         => \is_string($data['_output'] ?? null) ? $data['_output'] : '',
+			], false, 1, $e->getMessage());
+		} finally {
+			// A copy uploaded is this run's own: it goes once the run is over, whatever the run did.
+			foreach (\array_keys($uploads) as $remote) {
+				$host->run(\sprintf('rm -f %s', \escapeshellarg($remote)));
 			}
 		}
 
-		$ran = $releaser->run($host, static function (ProvisionStep $step, string $state) use ($cli): void {
-			match ($state) {
-				'running'      => $cli->writeLn('> ' . $step->name),
-				'done'         => $cli->success('  ' . $step->name . ': ok'),
-				'rolling-back' => $cli->error(
-					'  ' . $step->name . ': failed after going live, rolling back',
-					true,
-					null
-				),
-				default        => null,
-			};
-		});
+		$cli->success(\sprintf('Release %s is live (%d steps).', $name, \count($ran['steps'])));
 
-		$cli->success(\sprintf('Release %s is live (%d steps).', $releaser->releaseName(), \count($ran)));
+		foreach ($ran['warnings'] as $warning) {
+			$cli->warn(\sprintf(
+				'Step "%s" failed on: %s%s%s',
+				$warning['step'],
+				$warning['command'],
+				\PHP_EOL,
+				$warning['output']
+			));
+		}
+
+		if (Cli::inJsonMode()) {
+			$cli->writeJson([
+				...$report,
+				'live'     => $name,
+				'steps'    => $ran['steps'],
+				'warnings' => $ran['warnings'],
+				'record'   => ReleaseLayout::record($root, $name, $host),
+			]);
+		}
+	}
+
+	/**
+	 * The release's own `.env` given with `--env-file`: read from a file of this machine, or from the
+	 * standard input with `-`, so the secrets it holds are never on a command line. Null when none
+	 * is given, and the deploy root's is linked.
+	 *
+	 * @throws RuntimeException when it cannot be read, or is no env file
+	 */
+	private static function envFileFromArgs(KliArgs $args): ?string
+	{
+		$from = (string) $args->get('env-file');
+
+		if ('' === $from) {
+			return null;
+		}
+
+		$content = '-' === $from ? \stream_get_contents(\STDIN) : @\file_get_contents($from);
+
+		if (false === $content) {
+			throw new RuntimeException(\sprintf('Unable to read the env file %s.', '-' === $from ? '(stdin)' : $from));
+		}
+
+		// Read as the release will read it, so a file it would refuse, or one saying nothing, stops the
+		// deploy here. What it says is never repeated in the error, which reaches logs and terminals.
+		try {
+			$values = EnvParser::fromString($content)->getEnvs();
+		} catch (Throwable) {
+			$values = [];
+		}
+
+		if ([] === $values) {
+			throw new RuntimeException(\sprintf(
+				'The env file %s is not one a release can read, or holds no variable.',
+				'-' === $from ? '(stdin)' : $from
+			));
+		}
+
+		return $content;
 	}
 
 	/**
@@ -207,6 +383,7 @@ final class DeployCmd extends Command
 		$root = \rtrim((string) $args->get('root'), DS);
 		$to   = (string) $args->get('to');
 		$host = self::hostFromArgs($args);
+		$from = ReleaseLayout::currentRelease($root, $host);
 
 		if ('' === $to) {
 			$to = (string) ReleaseLayout::previousRelease($root, $host);
@@ -241,6 +418,10 @@ final class DeployCmd extends Command
 		if ($args->get('dry-run')) {
 			$cli->info('Nothing was run (--dry-run).');
 
+			if (Cli::inJsonMode()) {
+				$cli->writeJson(['root' => $root, 'from' => $from, 'live' => $from, 'to' => $to, 'dry_run' => true]);
+			}
+
 			return;
 		}
 
@@ -258,6 +439,10 @@ final class DeployCmd extends Command
 
 		$cli->success(\sprintf('Rolled back to %s.', $to));
 		$cli->info('A rollback does not undo a migration: check that the schema still fits this release.');
+
+		if (Cli::inJsonMode()) {
+			$cli->writeJson(['root' => $root, 'from' => $from, 'live' => $to]);
+		}
 	}
 
 	/**
@@ -272,11 +457,19 @@ final class DeployCmd extends Command
 		if ($args->get('json')) {
 			$deployed = ReleaseLayout::isDeployRoot($root, $host);
 
+			$releases = $deployed ? ReleaseLayout::releases($root, $host) : [];
+			$records  = [];
+
+			foreach ($releases as $release) {
+				$records[$release] = ReleaseLayout::record($root, $release, $host);
+			}
+
 			$cli->writeJson([
 				'root'     => $root,
 				'deployed' => $deployed,
 				'current'  => $deployed ? ReleaseLayout::currentRelease($root, $host) : null,
-				'releases' => $deployed ? ReleaseLayout::releases($root, $host) : [],
+				'releases' => $releases,
+				'records'  => Json::map($records),
 			]);
 		}
 
@@ -291,6 +484,231 @@ final class DeployCmd extends Command
 		foreach (ReleaseLayout::releases($root, $host) as $release) {
 			$cli->writeLn(\sprintf('%s %s', $release === $current ? '*' : ' ', $release));
 		}
+	}
+
+	/**
+	 * Lists the log files of a deploy root, or shows the last lines of one of them, or of a service's
+	 * journal.
+	 */
+	public function logs(KliArgs $args): void
+	{
+		$cli   = $this->getCli();
+		$root  = \rtrim((string) $args->get('root'), DS);
+		$host  = self::hostFromArgs($args);
+		$file  = (string) $args->get('file');
+		$unit  = (string) $args->get('unit');
+		$lines = (int) $args->get('lines');
+		$dir   = InstanceLayout::path($root, InstanceLayout::LOGS);
+		$files = self::logFiles($host, $dir);
+		$shown = [];
+
+		if ('' !== $file && '' !== $unit) {
+			$cli->error('Show one log at a time: --file, or --unit.');
+
+			return;
+		}
+
+		if ('' !== $file) {
+			if (!\in_array($file, \array_column($files, 'name'), true)) {
+				$cli->error(\sprintf('There is no log file "%s" in %s on %s.', $file, $dir, $host->describe()));
+
+				return;
+			}
+
+			$shown = self::tail($host, \sprintf('tail -n %d -- %s', $lines, \escapeshellarg($dir . DS . $file)));
+		} elseif ('' !== $unit) {
+			if (1 !== \preg_match(self::UNIT_PATTERN, $unit)) {
+				$cli->error(\sprintf('"%s" is not the name of a service.', $unit));
+
+				return;
+			}
+
+			$shown = self::tail($host, \sprintf(
+				'journalctl --no-pager -o short-iso -n %d -u %s',
+				$lines,
+				\escapeshellarg($unit)
+			));
+		}
+
+		if (Cli::inJsonMode()) {
+			$cli->writeJson([
+				'root'  => $root,
+				'dir'   => $dir,
+				'files' => $files,
+				'file'  => '' === $file ? null : $file,
+				'unit'  => '' === $unit ? null : $unit,
+				'lines' => $shown,
+			]);
+		}
+
+		if ('' === $file && '' === $unit) {
+			if ([] === $files) {
+				$cli->info(\sprintf('No log file in %s.', $dir));
+			}
+
+			foreach ($files as $one) {
+				$cli->writeLn(\sprintf(
+					'%s  %10d  %s',
+					\gmdate('Y-m-d H:i:s', $one['modified_at']),
+					$one['size'],
+					$one['name']
+				));
+			}
+
+			return;
+		}
+
+		foreach ($shown as $line) {
+			$cli->writeLn($line, false);
+		}
+	}
+
+	/**
+	 * Says what a deploy root serves: its live release and where it came from, and, asked of that
+	 * release on its server, its maintenance, its cron and its queues.
+	 */
+	public function status(KliArgs $args): void
+	{
+		$cli      = $this->getCli();
+		$root     = \rtrim((string) $args->get('root'), DS);
+		$host     = self::hostFromArgs($args);
+		$deployed = ReleaseLayout::isDeployRoot($root, $host);
+		$current  = $deployed ? ReleaseLayout::currentRelease($root, $host) : null;
+		$record   = null === $current ? null : ReleaseLayout::record($root, $current, $host);
+		$report   = [
+			'root'        => $root,
+			'deployed'    => $deployed,
+			'current'     => $current,
+			'record'      => $record,
+			'maintenance' => null,
+			'cron'        => null,
+			'jobs'        => null,
+		];
+
+		if (null !== $current) {
+			$project = $record['project'] ?? '';
+			$dir     = ReleaseLayout::currentLink($root) . ('' === $project ? '' : DS . $project);
+			$php     = Process::hostPhpBinary($host, (string) $args->get('php'));
+
+			foreach (self::STATUS_PARTS as $key => $ask) {
+				$report[$key] = self::askRelease($host, $dir, $php, $ask);
+			}
+		}
+
+		if (Cli::inJsonMode()) {
+			$cli->writeJson($report);
+		}
+
+		if (!$deployed || null === $current) {
+			$cli->info(\sprintf('Nothing is live in %s.', $root));
+
+			return;
+		}
+
+		$cli->writeLn(\sprintf('Live release: %s', $current));
+
+		if (null !== $record) {
+			$cli->writeLn(\sprintf(
+				'  from %s%s%s, made %s UTC',
+				$record['source'],
+				null === $record['ref'] ? '' : ' ' . $record['ref'],
+				null === $record['commit'] || $record['commit'] === $record['ref']
+					? ''
+					: ' (' . $record['commit'] . ')',
+				\gmdate('Y-m-d H:i:s', $record['made_at'])
+			));
+		}
+
+		foreach (\array_keys(self::STATUS_PARTS) as $key) {
+			$cli->writeLn(\sprintf(
+				'%s: %s',
+				\ucfirst($key),
+				\json_encode($report[$key], \JSON_UNESCAPED_SLASHES | \JSON_THROW_ON_ERROR)
+			));
+		}
+	}
+
+	/**
+	 * The log files of a deploy root, by name, with their size and when they last changed.
+	 *
+	 * @return list<array{name: string, size: int, modified_at: int}>
+	 */
+	private static function logFiles(HostInterface $host, string $dir): array
+	{
+		$output = '';
+		$files  = [];
+
+		// `stat -c` is GNU's and BusyBox's alike; a missing directory is no file, not a failure.
+		$host->run(\sprintf(
+			'cd %s 2>/dev/null && for f in *; do [ -f "$f" ] && stat -c %s -- "$f"; done; true',
+			\escapeshellarg($dir),
+			\escapeshellarg('%s %Y %n')
+		), $output);
+
+		foreach (\explode("\n", $output) as $line) {
+			$parts = \explode(' ', \rtrim($line, "\r"), 3);
+
+			if (3 === \count($parts) && \ctype_digit($parts[0]) && \ctype_digit($parts[1])) {
+				$files[] = ['name' => $parts[2], 'size' => (int) $parts[0], 'modified_at' => (int) $parts[1]];
+			}
+		}
+
+		\usort($files, static fn (array $a, array $b): int => \strcmp($a['name'], $b['name']));
+
+		return $files;
+	}
+
+	/**
+	 * The lines a command printed, which must succeed.
+	 *
+	 * @return list<string>
+	 *
+	 * @throws RuntimeException naming the command when it fails
+	 */
+	private static function tail(HostInterface $host, string $command): array
+	{
+		$output = '';
+
+		if (0 !== $host->run($command, $output)) {
+			throw new RuntimeException(\sprintf('"%s" failed: %s', $command, \trim(\substr($output, -1000))));
+		}
+
+		$output = \rtrim(\str_replace("\r\n", "\n", $output), "\n");
+
+		return '' === $output ? [] : \explode("\n", $output);
+	}
+
+	/**
+	 * What the live release answers to an `oz` command in JSON mode: the `data` of its answer, or
+	 * `{"error": ...}` when it fails, so one part that cannot be read leaves the others readable.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private static function askRelease(HostInterface $host, string $dir, string $php, string $ask): array
+	{
+		$output  = '';
+		$command = \sprintf(
+			'cd %s && %s %s %s --json 2>/dev/null',
+			\escapeshellarg($dir),
+			\escapeshellarg($php),
+			\escapeshellarg($dir . DS . 'vendor' . DS . 'bin' . DS . 'oz'),
+			$ask
+		);
+		$code    = $host->run($command, $output);
+		$start   = \strpos($output, '{');
+		$answer  = false === $start ? null : \json_decode(\substr($output, $start), true);
+
+		if (!\is_array($answer)) {
+			return ['error' => \sprintf('"oz %s" answered no JSON (exit %d).', $ask, $code)];
+		}
+
+		if (0 !== ($answer['error'] ?? 1) || 0 !== $code) {
+			return ['error' => \is_string($answer['msg'] ?? null) ? $answer['msg'] : \sprintf('exit %d', $code)];
+		}
+
+		$data = $answer['data'] ?? [];
+
+		return \is_array($data) ? $data : [];
 	}
 
 	#[Override]
@@ -354,6 +772,14 @@ final class DeployCmd extends Command
 			)
 			->string()
 			->def('');
+		$init->option('web-server', '', [], 13)
+			->description(
+				'For --target=bare: the web server to write the sites for, nginx, apache or caddy. A scope'
+					. ' taking custom domains also gets the site answering them, and a root timer for'
+					. ' `oz domains certify`.'
+			)
+			->string()
+			->def('nginx');
 
 		$init->handler($this->init(...));
 
@@ -365,9 +791,12 @@ final class DeployCmd extends Command
 			->string()
 			->def('');
 		$run->option('ref', '', [], 3)
-			->description('The branch, tag or full commit hash to deploy from the repository.')
+			->description(
+				'The branch, tag or full commit hash to deploy from the repository; main by default. With'
+					. ' --archive or --dist, the ref they were made from, kept in the release\'s record.'
+			)
 			->string()
-			->def('main');
+			->def('');
 		$run->option('archive', 'a')
 			->description('A tar.gz archive of the project, as git archive writes it, instead of a repository.')
 			->string()
@@ -411,6 +840,30 @@ final class DeployCmd extends Command
 			)
 			->string()
 			->def('');
+		$run->option('dist')
+			->description(
+				'A directory of this machine holding the project built, its dependencies installed, instead of'
+					. ' a repository: packed without .git and the project\'s .env, data/ and .ozone/, and'
+					. ' released as it is.'
+			)
+			->string()
+			->def('');
+		$run->option('project')
+			->description('Where the OZone project is in the code deployed, relative to it; at its root by default.')
+			->string()
+			->def('');
+		$run->option('env-file')
+			->description(
+				'The release\'s own .env, read from this file, or from the standard input with "-": written'
+					. ' into the release instead of linking the deploy root\'s, and never shown.'
+			)
+			->string()
+			->def('');
+		$run->option('env-group')
+			->description('With --env-file: the group that may read it (0640); its owner alone (0600) by default.')
+			->string()
+			->def('');
+		self::withJsonSupport($run);
 		self::withHostOptions($run);
 		$run->handler($this->run(...));
 
@@ -429,6 +882,7 @@ final class DeployCmd extends Command
 			->description('Print the steps and run nothing.')
 			->bool()
 			->def(false);
+		self::withJsonSupport($rollback);
 		self::withHostOptions($rollback);
 		$rollback->handler($this->rollback(...));
 
@@ -440,6 +894,38 @@ final class DeployCmd extends Command
 
 		self::withHostOptions($releases);
 		$releases->handler($this->releases(...));
+
+		// action: deploy logs
+		$logs = $this->action('logs', 'List the log files of a deploy root, or show the end of one.');
+		self::rootOption($logs, 1);
+		$logs->option('file', 'f')
+			->description('The log file to show, by its name in .ozone/logs.')
+			->string()
+			->def('');
+		$logs->option('unit', 'u')
+			->description('A systemd unit whose journal to show instead (a worker, php-fpm).')
+			->string()
+			->def('');
+		$logs->option('lines', 'n')
+			->description('How many of the last lines to show.')
+			->type(new KliTypeNumber()->integer()->min(1)->max(10000)->def(200));
+		self::withJsonSupport($logs);
+		self::withHostOptions($logs);
+		$logs->handler($this->logs(...));
+
+		// action: deploy status
+		$status = $this->action(
+			'status',
+			'Say what a deploy root serves: its live release, its maintenance, its cron and its queues.'
+		);
+		self::rootOption($status, 1);
+		$status->option('php')
+			->description('The absolute path of the PHP command line on the host, as for deploy run.')
+			->string()
+			->def('');
+		self::withJsonSupport($status);
+		self::withHostOptions($status);
+		$status->handler($this->status(...));
 	}
 
 	/**

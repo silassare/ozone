@@ -19,6 +19,7 @@ use OZONE\Core\OZone;
 use OZONE\Core\Utils\Env;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
+use PHPUtils\Env\EnvParser;
 use Symfony\Component\Process\Process;
 
 /**
@@ -142,6 +143,47 @@ final class EnvWithoutAppTest extends TestCase
 		$this->export(['OZ_PROBE_LINES' => "first\nsecond"]);
 
 		self::assertSame("first\nsecond", Env::ofProcess()->get('OZ_PROBE_LINES'));
+	}
+
+	/**
+	 * A document written from values reads back as a file holding them would: a bare word or a
+	 * number typed, anything else the string given, quotes and spaces included.
+	 */
+	public function testADocumentOfValuesReadsBackAsTheValuesGiven(): void
+	{
+		$document = Env::documentOf([
+			'ENV_MODE'    => 'production',
+			'OZ_DB_PORT'  => '3306',
+			'OZ_FLAG'     => 'true',
+			'OZ_PASSWORD' => "it's a pass#word",
+			'OZ_EMPTY'    => '',
+			'OZ_QUOTED'   => 'say "hi" to C:\\Users\\me\\',
+		]);
+
+		self::assertSame([
+			'ENV_MODE'    => 'production',
+			'OZ_DB_PORT'  => 3306,
+			'OZ_FLAG'     => true,
+			'OZ_PASSWORD' => "it's a pass#word",
+			'OZ_EMPTY'    => '',
+			'OZ_QUOTED'   => 'say "hi" to C:\\Users\\me\\',
+		], EnvParser::fromString($document)->getEnvs());
+		self::assertStringStartsWith('ENV_MODE=production', $document);
+	}
+
+	public function testADocumentRefusesWhatAFileCannotHold(): void
+	{
+		$refused = [['1BAD' => 'x'], ['OZ_LINES' => "a\nb"]];
+
+		foreach ($refused as $values) {
+			try {
+				Env::documentOf($values);
+
+				self::fail('refused: ' . \array_key_first($values));
+			} catch (RuntimeException $e) {
+				self::assertStringContainsString((string) \array_key_first($values), $e->getMessage());
+			}
+		}
 	}
 
 	public function testItHasNoSignatureOfAFileAndNoFileToPatch(): void

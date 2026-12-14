@@ -85,6 +85,18 @@ final class Cron
 	}
 
 	/**
+	 * Every task, collected first, by name.
+	 *
+	 * @return array<string, TaskInterface>
+	 */
+	public static function getTasks(): array
+	{
+		self::collect();
+
+		return self::$tasks;
+	}
+
+	/**
 	 * Enqueue all due scheduled tasks.
 	 *
 	 * Each task due in a minute since `$since` -- the last tick, an hour back at most -- up to the

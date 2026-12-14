@@ -464,6 +464,76 @@
 
 ### Added
 
+- **`oz db drop`**, the opposite of `oz db create`, with its options (`--rdbms`, `--host`, `--port`,
+  `--name`, `--user`, `--json`): on MySQL or PostgreSQL it drops the database and the user `create`
+  made, as the server's administrator read from `OZ_DB_ADMIN_USER` / `OZ_DB_ADMIN_PASS` in the
+  environment; for SQLite it removes the file under the project's `data/`. A name `create` would
+  refuse is refused; a database that does not exist fails the command, as `create` fails on one
+  that does; the database the project's own `.env` names is refused unless `--force`.
+
+- **Custom domains** (`OZONE\Core\Domains\`, table `oz_domains`): a domain of its own attached to
+  what a host pattern of a scope names (`crm.client.example` to `workspace=atlantique` of
+  `{workspace}.crm.example.com`) is served by that scope as if it came through the pattern: the
+  router matches it as the host the pattern builds (`CustomDomains::routingHost()`), the pattern's
+  part is read as a route parameter, and a link built during the request keeps the domain. Off
+  unless the serving scope turns it on (`OZ_CUSTOM_DOMAINS_ENABLED`, group `oz.domains`).
+  `GET /.well-known/oz-domain` (`oz:domain-token`, every scope) answers the token of an attached
+  host, a keyed hash of it; the `oz:domains` cron task asks each domain for it (never its DNS) every
+  5 minutes on its first day, then twice a day. An administrators' API (`/domains`, `oz:domains.*`)
+  lists, attaches, detaches, asks again, sets the certificate holder (server, proxy, by hand), takes
+  a certificate given by hand (full chain and key in PEM, checked, kept encrypted, never answered
+  back) and its reminder (30, 14 or 7 days; `CustomDomainCertificateExpiring`). Events
+  `CustomDomainAttached` and `CustomDomainDetached` carry the domain's public view. `oz domains
+  list|attach|detach|check|certify`; `certify` needs root on the server and puts the certificates
+  in place: the server's own asked over HTTP for each domain that reaches the project, those given
+  by hand installed, those of detached domains removed, the web server reloaded.
+- **Certificates of their own, proved over HTTP**: `oz server provision --tls-http=a.example,b.example`
+  asks one certificate per host with `certbot certonly --webroot` (`Provisioner::ACME_WEBROOT`), any
+  web server, the reload saved as certbot's deploy hook so renewals reload too, beside the wildcard
+  `--domains '*.x' --tls-dns` asks in the same preparation. Each host's certificate is linked at
+  `Provisioner::certDir()` (`/etc/ozone/certs/<host>/`), where a certificate given by hand is put
+  too. `ProvisionManifest::forget()` drops a step whose work was taken away.
+
+- **`oz deploy run --dist <dir>`**: a tree built elsewhere, its dependencies installed, released as it
+  is. It is packed without `.git` and without the project's `.env`, `data/` and `.ozone/`
+  (`Deploy\DistArchive`, the members chosen here rather than with `tar`'s own patterns), copied to the
+  host, unpacked, made readable as a checkout is (`chmod -R u+rwX,go+rX,go-w`), and released with no
+  `composer install`; the copy on the host is removed after the run.
+- **`oz deploy init --target=bare --web-server=nginx|apache|caddy`**: the sites of each host for the
+  web server named, nginx by default; Apache and Caddy for a scope alone at its host's root, which
+  the nginx site alone serves each at its path otherwise. Every site answers certbot's HTTP
+  challenges from `Provisioner::ACME_WEBROOT` and sends `/.well-known/oz-domain` to the entry point.
+  A scope taking custom domains (`OZ_CUSTOM_DOMAINS_ENABLED`, one scope at most) also gets the site
+  answering the hosts no other site names (`deploy/{server}/{project}-custom-domains`; Apache's
+  prefixed `000-` so it loads first): nginx's is the `default_server` on ports 80 and 443 and reads
+  each host's certificate from `Provisioner::CERTS_DIR/$ssl_server_name/`; Apache's and Caddy's
+  answer on port 80 only, since neither picks a certificate file by the name asked. With it come
+  `deploy/systemd/{project}-domains.service` and `.timer`, root's, running `oz domains certify` in
+  the project every five minutes (`DeployInitializer::CERTIFY_EVERY`).
+- **`oz deploy run --project <dir>`**: the OZone project may be a directory of the code deployed; the
+  shared state is linked there and every `oz` command of the release runs there, while `current`
+  still points at the release itself.
+- **`oz deploy run --env-file <file|->` and `--env-group`**: a release given its own `.env`, read from
+  a file or the standard input, holds it, written through the host's secret writer (`0600`, or
+  `0640` and that group's), and links none, so a release and its settings go live and are rolled
+  back together. Its content is never on a command line nor in an error.
+- **A release's record**: `releases/{name}/.oz-release.json` says where the code came from
+  (`repository`, `archive` or `dist`), the ref asked for, the commit (read from the checkout, or the
+  ref itself when it is a full hash), the project directory and when it was made
+  (`ReleaseLayout::record()`). `oz deploy releases --json` answers them under `records`.
+- **`--json` on `oz deploy run` and `oz deploy rollback`**: one object, the failure included (the
+  step that failed, where `current` is, the release rolled back to, whether maintenance is still on),
+  with exit status 1.
+- **`oz deploy logs`**: the log files of a deploy root's shared `.ozone/logs`, or the last lines of one
+  of them by name (`--file`, `--lines`), or of a systemd unit's journal (`--unit`); `--json`.
+- **`oz deploy status`**: the live release, its record, and what that release answers on its server to
+  `oz maintenance status`, `oz cron status` and `oz jobs status`; `--json`.
+- **`oz cron status`** (what runs cron, its last tick, every task with its schedules and next run;
+  `Cron::getTasks()`) and **`oz jobs status`** (each store's queues counted by state, with the stale
+  running jobs); both with `--json`.
+- **`Env::documentOf()`**: an env file written from values, each read back as the file would hold it;
+  a value holding a line break is refused.
+
 - **Where each text of a catalog comes from**: `Polyglot::exportCatalogs(true)` and `oz lang export
   --origins` add, per language, each key's origin -- `ozone`, a plugin's package name or `project`,
   the source that gave it last -- and the keys a source locked, for a tool that edits the catalogs.
@@ -1199,6 +1269,17 @@
 - `REST\Enums\RESTFulAction`, the action table driving `RESTFulService` routes and docs (`REST\RESTFulApiDoc`); `RESTFulService::beforeAction()` / `afterAction()` hooks and `configureRoute()` for per-action guards, forms or middlewares; `RESTFulService::routeName()` accepts a `RESTFulAction`.
 
 ### Fixed
+
+- A failed `prune` after a release went live no longer rolls the release back: the step is reported
+  and the release stays live. `Releaser::run()` answers `['steps' => ..., 'warnings' => ...]`
+  instead of the list of steps, and `oz deploy run --json` carries `warnings`.
+- `oz deploy run --host` removes every file it copied to the host once the run is over, an archive
+  (`--archive`) or a bundle as a packed `--dist` already was.
+- `oz server provision --domains` proved over HTTP no longer runs `certbot --nginx` whatever the web
+  server: with `--web-server=caddy` the certificate is proved through the webroot
+  (`Provisioner::ACME_WEBROOT`) and linked under `Provisioner::CERTS_DIR`, since certbot has no Caddy
+  plugin; with `--web-server=none` on a bare server it is refused, naming `--web-server` or
+  `--tls-dns`, as `--tls-http` already is.
 
 - **Passkeys speak English and French**: the errors of reading an authenticator's answer
   (`OZ_PASSKEY_CBOR_*`, `OZ_PASSKEY_DATA_INVALID`, `OZ_PASSKEY_KEY_*`, `OZ_PASSKEY_NO_ORIGIN`,

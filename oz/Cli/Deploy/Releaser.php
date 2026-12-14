@@ -19,6 +19,7 @@ use OZONE\Core\Cli\Server\LocalHost;
 use OZONE\Core\Cli\Server\ProvisionStep;
 use OZONE\Core\Exceptions\RuntimeException;
 use OZONE\Core\Hooks\Events\DoctorCheckHook;
+use SensitiveParameter;
 
 /**
  * Class Releaser.
@@ -33,6 +34,17 @@ use OZONE\Core\Hooks\Events\DoctorCheckHook;
  *
  * Migrations are the one step a rollback cannot undo, which is why they run with a backup and why
  * `--skip-migrations` exists for a release that must not touch the schema.
+ *
+ * A release is one directory under `releases/`, its code from exactly one source: a git repository, a
+ * tar archive of the project as `git archive` writes it, whose dependencies the release installs, or a
+ * prebuilt archive (`oz deploy run --dist`) whose tree carries them already, and is taken as it is.
+ * The OZone project may sit in a directory of it ({@see self::$project}) where the tree holds more
+ * than the project: the shared state is linked there, and every `oz` command runs there.
+ *
+ * The `.env` is the deploy root's, linked into every release, unless the release is given its own
+ * ({@see self::$env}): it is then written into the release, readable by its owner alone (and a group
+ * when one is named), so a release and its settings go live, and are rolled back, together -- a new
+ * `.env` written beside the releases would be read at once by the release still serving.
  *
  * With `$maintenance`, the instance is under maintenance from just before the migrations until the
  * new release is live and restarted, the jobs paused: the release serving meanwhile answers 503
@@ -75,6 +87,51 @@ final readonly class Releaser
 	/** The step checking the release on its server before it goes live. */
 	public const string STEP_DOCTOR = 'doctor';
 
+	/** The step writing where the release came from ({@see ReleaseLayout::record()}). */
+	public const string STEP_RECORD = 'record';
+
+	/** The step making a prebuilt tree readable as a checkout is. */
+	public const string STEP_PERMISSIONS = 'permissions';
+
+	/** The step writing the release's own `.env`. */
+	public const string STEP_ENV = 'env';
+
+	/** The step after which the release serves. */
+	public const string STEP_GO_LIVE = 'go-live';
+
+	/**
+	 * The step removing the oldest releases: housekeeping, run once the release serves, whose
+	 * failure is reported and never undoes a release that went live.
+	 */
+	public const string STEP_PRUNE = 'prune';
+
+	/** Where a release's code came from, as its record says. */
+	public const string SOURCE_REPOSITORY = 'repository';
+
+	public const string SOURCE_ARCHIVE = 'archive';
+
+	public const string SOURCE_DIST = 'dist';
+
+	/**
+	 * How a release installs its dependencies, in the project's directory: what a tree given as
+	 * prebuilt must have had run already.
+	 */
+	public const array DEPENDENCIES_COMMAND = [
+		'composer',
+		'install',
+		'--no-dev',
+		'--no-interaction',
+		'--no-progress',
+		'--prefer-dist',
+		'--optimize-autoloader',
+	];
+
+	/** A full commit hash, SHA-1 or SHA-256. */
+	public const string COMMIT_PATTERN = '~^(?:[0-9a-f]{40}|[0-9a-f]{64})$~';
+
+	/** A group name, as `chgrp` takes one. */
+	public const string GROUP_PATTERN = '~^[A-Za-z_][A-Za-z0-9_.-]{0,31}$~';
+
 	/** How many of a failed command's last output lines its error carries: the reason, not the log. */
 	public const int FAILED_OUTPUT_LINES = 30;
 
@@ -94,6 +151,14 @@ final readonly class Releaser
 	 * @param bool         $maintenance whether to hold the instance under maintenance from the
 	 *                                  migrations to the restart (`oz maintenance`)
 	 * @param null|int     $retry_after the `Retry-After` of that maintenance, in seconds
+	 * @param bool         $prebuilt   whether the archive carries its dependencies installed, so the
+	 *                                  release installs none and is taken as built (`--dist`)
+	 * @param string       $project    the directory of the OZone project inside the release, relative;
+	 *                                  the release itself when empty
+	 * @param null|string  $env        the release's own `.env`, written into it instead of linking the
+	 *                                  deploy root's; never put in a command, nor in an error
+	 * @param string       $env_group  the group that may read that `.env` (`0640`); its owner alone
+	 *                                  (`0600`) when empty
 	 */
 	public function __construct(
 		private string $root,
@@ -108,7 +173,55 @@ final readonly class Releaser
 		private string $archive = '',
 		private bool $maintenance = false,
 		private ?int $retry_after = null,
-	) {}
+		private bool $prebuilt = false,
+		private string $project = '',
+		#[SensitiveParameter]
+		private ?string $env = null,
+		private string $env_group = '',
+	) {
+		if ('' !== $project && !self::isProjectDir($project)) {
+			throw new RuntimeException(\sprintf(
+				'The project directory "%s" is not a relative path inside the release.',
+				$project
+			));
+		}
+
+		if ('' !== $env_group && 1 !== \preg_match(self::GROUP_PATTERN, $env_group)) {
+			throw new RuntimeException(\sprintf('"%s" is not a group name.', $env_group));
+		}
+
+		if ($prebuilt && '' === $archive) {
+			throw new RuntimeException('A prebuilt release is an archive: give the archive it is in.');
+		}
+	}
+
+	/**
+	 * Whether a path names a directory inside a release: relative, plain names, no `..`.
+	 */
+	public static function isProjectDir(string $path): bool
+	{
+		return 1 === \preg_match('~^[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$~', $path);
+	}
+
+	/**
+	 * Where the release's code came from: one of the `SOURCE_*` constants.
+	 */
+	public function source(): string
+	{
+		return match (true) {
+			'' === $this->archive => self::SOURCE_REPOSITORY,
+			$this->prebuilt       => self::SOURCE_DIST,
+			default               => self::SOURCE_ARCHIVE,
+		};
+	}
+
+	/**
+	 * The directory of the OZone project in a release.
+	 */
+	public function projectDir(string $release): string
+	{
+		return '' === $this->project ? $release : $release . DS . $this->project;
+	}
 
 	/**
 	 * The PHP command line the release's `oz` commands run with.
@@ -136,8 +249,9 @@ final readonly class Releaser
 		$name    = $this->releaseName();
 		$root    = \rtrim($this->root, DS);
 		$release = ReleaseLayout::releaseDir($this->root, $name);
+		$project = $this->projectDir($release);
 		$current = ReleaseLayout::currentLink($this->root);
-		$oz      = $release . DS . 'vendor' . DS . 'bin' . DS . 'oz';
+		$oz      = $project . DS . 'vendor' . DS . 'bin' . DS . 'oz';
 		$php     = \escapeshellarg($this->php());
 		$steps   = [];
 
@@ -157,44 +271,86 @@ final readonly class Releaser
 		);
 
 		$steps[] = $this->checkoutStep($release);
+		$steps[] = $this->recordStep($release, $name);
+
+		// A tree built elsewhere carries the modes of the machine that built it, where a umask of
+		// 077 leaves every file unreadable to the web server; a checkout gets the host's. What is
+		// written is the project's code, readable as a checkout of it is, and writable by no one else.
+		if ($this->prebuilt) {
+			$steps[] = new ProvisionStep(
+				self::STEP_PERMISSIONS,
+				'Make the prebuilt tree readable as a checkout is, and writable by its owner alone.',
+				[\sprintf('chmod -R u+rwX,go+rX,go-w %s', \escapeshellarg($release))],
+			);
+		}
 
 		// The state lives beside the releases, so the release links to it: nothing inside a release
 		// directory may hold state, or a deploy would orphan it. The same goes for `.env`, which is
-		// not in the repository at all.
+		// not in the repository at all -- unless the release is given its own, written next.
 		$link_shared = [];
+		$linked      = [];
 
 		foreach (\array_merge(ReleaseLayout::sharedDirs(), ReleaseLayout::sharedFiles()) as $shared) {
-			$link_shared[] = \sprintf('rm -rf %s', \escapeshellarg($release . DS . $shared));
+			$link_shared[] = \sprintf('rm -rf %s', \escapeshellarg($project . DS . $shared));
+
+			if (null !== $this->env && \in_array($shared, ReleaseLayout::sharedFiles(), true)) {
+				continue;
+			}
+
+			$linked[]      = $shared;
 			$link_shared[] = \sprintf(
 				'ln -s %s %s',
 				\escapeshellarg($root . DS . $shared),
-				\escapeshellarg($release . DS . $shared)
+				\escapeshellarg($project . DS . $shared)
 			);
 		}
 
 		$steps[] = new ProvisionStep(
 			'link-shared',
-			'Point the release at the shared data/, .ozone/ and .env.',
+			\sprintf('Point the release at the shared %s.', \implode(', ', $linked)),
 			$link_shared,
 		);
 
-		$steps[] = new ProvisionStep(
-			'dependencies',
-			'Install the dependencies, without the development ones.',
-			[
-				\sprintf(
-					'cd %s && composer install --no-dev --no-interaction --no-progress --prefer-dist'
-						. ' --optimize-autoloader',
-					\escapeshellarg($release)
-				),
-			],
-			timeout: self::DEPENDENCIES_TIMEOUT,
-		);
+		if (null !== $this->env) {
+			$env_file = $project . DS . '.env';
+
+			// The content goes through the host's own secret writer, never through a command line:
+			// what is listed here is only what follows it.
+			$steps[] = new ProvisionStep(
+				self::STEP_ENV,
+				'' === $this->env_group
+					? 'Write the release\'s own .env, readable by its owner alone.'
+					: \sprintf(
+						'Write the release\'s own .env, readable by its owner and the group %s.',
+						$this->env_group
+					),
+				'' === $this->env_group ? [] : [
+					\sprintf('chgrp %s %s', \escapeshellarg($this->env_group), \escapeshellarg($env_file)),
+					\sprintf('chmod 640 %s', \escapeshellarg($env_file)),
+				],
+			);
+		}
+
+		if (!$this->prebuilt) {
+			$steps[] = new ProvisionStep(
+				'dependencies',
+				'Install the dependencies, without the development ones.',
+				[
+					\sprintf(
+						'cd %s && %s',
+						\escapeshellarg($project),
+						// Words of this class, none of which a shell reads apart.
+						\implode(' ', self::DEPENDENCIES_COMMAND)
+					),
+				],
+				timeout: self::DEPENDENCIES_TIMEOUT,
+			);
+		}
 
 		$steps[] = new ProvisionStep(
 			'link-public',
 			'Create this release\'s state directories and public files symlinks.',
-			[\sprintf('cd %s && %s %s project link', \escapeshellarg($release), $php, \escapeshellarg($oz))],
+			[\sprintf('cd %s && %s %s project link', \escapeshellarg($project), $php, \escapeshellarg($oz))],
 		);
 
 		$steps[] = new ProvisionStep(
@@ -203,7 +359,7 @@ final readonly class Releaser
 			[
 				\sprintf(
 					'cd %s && %s %s db build --build-all --class-only',
-					\escapeshellarg($release),
+					\escapeshellarg($project),
 					$php,
 					\escapeshellarg($oz)
 				),
@@ -213,7 +369,7 @@ final readonly class Releaser
 		if ($this->maintenance) {
 			$maintenance_on = \sprintf(
 				'cd %s && %s %s maintenance on --pause-jobs',
-				\escapeshellarg($release),
+				\escapeshellarg($project),
 				$php,
 				\escapeshellarg($oz)
 			);
@@ -236,7 +392,7 @@ final readonly class Releaser
 				[
 					\sprintf(
 						'cd %s && %s %s migrations run',
-						\escapeshellarg($release),
+						\escapeshellarg($project),
 						$php,
 						\escapeshellarg($oz)
 					),
@@ -252,7 +408,7 @@ final readonly class Releaser
 			[
 				\sprintf(
 					'cd %s && %s %s project build --skip-orm',
-					\escapeshellarg($release),
+					\escapeshellarg($project),
 					$php,
 					\escapeshellarg($oz)
 				),
@@ -266,13 +422,13 @@ final readonly class Releaser
 		$steps[] = new ProvisionStep(
 			self::STEP_DOCTOR,
 			'Check the release on this server (`oz doctor check`): a failed check stops it before it serves.',
-			[\sprintf('cd %s && %s %s doctor check', \escapeshellarg($release), $php, \escapeshellarg($oz))],
+			[\sprintf('cd %s && %s %s doctor check', \escapeshellarg($project), $php, \escapeshellarg($oz))],
 		);
 
 		// Everything that can fail has run. The swap is one atomic rename: `ln -sfn` on a temporary
 		// link then `mv -T`, because `ln -sfn` onto an existing symlink is not atomic everywhere.
 		$steps[] = new ProvisionStep(
-			'go-live',
+			self::STEP_GO_LIVE,
 			\sprintf('Point %s at the new release.', ReleaseLayout::CURRENT),
 			[
 				\sprintf('ln -sfn %s %s', \escapeshellarg($release), \escapeshellarg($current . '.new')),
@@ -300,7 +456,7 @@ final readonly class Releaser
 				[
 					\sprintf(
 						'cd %s && %s %s maintenance off',
-						\escapeshellarg($release),
+						\escapeshellarg($project),
 						$php,
 						\escapeshellarg($oz)
 					),
@@ -322,7 +478,7 @@ final readonly class Releaser
 		}
 
 		$steps[] = new ProvisionStep(
-			'prune',
+			self::STEP_PRUNE,
 			\sprintf('Remove the releases older than the last %d.', $this->keep),
 			[$this->pruneCommand()],
 		);
@@ -375,15 +531,18 @@ final readonly class Releaser
 	}
 
 	/**
-	 * Runs the steps, rolling `current` back when one fails after the swap.
+	 * Runs the steps, rolling `current` back when one fails after the swap; but the prune, which
+	 * is reported and leaves the release live ({@see self::STEP_PRUNE}).
 	 *
-	 * @return list<string> the names of the steps that ran
+	 * @return array{steps: list<string>, warnings: list<array{step: string, command: string, output: string}>}
+	 *               the names of the steps that ran, and what failed without undoing the release
 	 */
 	public function run(HostInterface $host, ?callable $on_step = null): array
 	{
 		// Checked before anything is created: a release whose `.env` is missing cannot boot, and
 		// failing here is a great deal clearer than failing inside the first `oz` command.
-		$missing = ReleaseLayout::missingSharedFiles($this->root, $host);
+		// A release given its own `.env` links none.
+		$missing = null === $this->env ? ReleaseLayout::missingSharedFiles($this->root, $host) : [];
 
 		if (!empty($missing) && $host->isDir($this->root)) {
 			throw new RuntimeException(\sprintf(
@@ -404,13 +563,34 @@ final readonly class Releaser
 			$this->assertLiveReleaseKnowsMaintenance($host, $previous);
 		}
 
+		$name     = $this->releaseName();
+		$warnings = [];
+
 		foreach ($this->steps() as $step) {
 			null !== $on_step && $on_step($step, 'running');
+
+			if (self::STEP_ENV === $step->name && null !== $this->env) {
+				$this->writeEnv($host, $this->projectDir(ReleaseLayout::releaseDir($this->root, $name)));
+			}
 
 			foreach ($step->commands as $command) {
 				$output = '';
 
 				if (0 !== $host->run($command, $output)) {
+					// The release serves, and keeping one old release too many is no reason to take
+					// it down: said, and the rest of the step left for the next deploy.
+					if ($live && self::STEP_PRUNE === $step->name) {
+						$warnings[] = [
+							'step'    => $step->name,
+							'command' => $command,
+							'output'  => \substr($output, -2000),
+						];
+
+						null !== $on_step && $on_step($step, 'failed');
+
+						continue 2;
+					}
+
 					// Before the swap nothing is serving the new release, so failing here changes
 					// nothing. After it, the release is live and broken: put the old one back.
 					if ($live && null !== $previous) {
@@ -444,7 +624,7 @@ final readonly class Releaser
 
 			null !== $on_step && $on_step($step, 'done');
 
-			if ('go-live' === $step->name) {
+			if (self::STEP_GO_LIVE === $step->name) {
 				$live = true;
 			} elseif (self::STEP_MAINTENANCE_ON === $step->name) {
 				$held = true;
@@ -453,7 +633,7 @@ final readonly class Releaser
 			}
 		}
 
-		return $ran;
+		return ['steps' => $ran, 'warnings' => $warnings];
 	}
 
 	/**
@@ -468,8 +648,10 @@ final readonly class Releaser
 	 */
 	private function assertLiveReleaseKnowsMaintenance(HostInterface $host, string $live): void
 	{
-		$dir    = ReleaseLayout::releaseDir($this->root, $live);
-		$output = '';
+		// Where the live release has its project: its record says, where it has one.
+		$project = ReleaseLayout::record($this->root, $live, $host)['project'] ?? $this->project;
+		$dir     = ReleaseLayout::releaseDir($this->root, $live) . ('' === $project ? '' : DS . $project);
+		$output  = '';
 		$status = \sprintf(
 			'cd %s && %s %s maintenance status',
 			\escapeshellarg($dir),
@@ -487,6 +669,82 @@ final readonly class Releaser
 				\trim(\substr($output, -500))
 			), ['_release' => $live, '_output' => \substr($output, -2000)]);
 		}
+	}
+
+	/**
+	 * Writes the release's own `.env` through the host's secret writer: the content travels as the
+	 * file's content, never as an argument of a command, and is created readable by its owner alone.
+	 *
+	 * @throws RuntimeException when it cannot be written; the error never holds the content
+	 */
+	private function writeEnv(HostInterface $host, string $project): void
+	{
+		$file = $project . DS . '.env';
+
+		if (!$host->writeSecret($file, (string) $this->env)) {
+			throw new RuntimeException(\sprintf(
+				'Deploy step "%s" failed: unable to write %s.',
+				self::STEP_ENV,
+				$file
+			), [
+				'_step'        => self::STEP_ENV,
+				'_command'     => '',
+				'_output'      => '',
+				'_rolled_back' => false,
+				'_maintenance' => false,
+			]);
+		}
+	}
+
+	/**
+	 * Writes the release's record ({@see ReleaseLayout::record()}): its source, the ref it was asked
+	 * for and the commit it holds -- read from the checkout for a repository, the ref itself for an
+	 * archive when that ref is a full commit hash, as a caller that made the archive passes it.
+	 */
+	private function recordStep(string $release, string $name): ProvisionStep
+	{
+		$source = $this->source();
+		$ref    = '' === $this->ref ? null : $this->ref;
+		$file   = \escapeshellarg(ReleaseLayout::recordFile($this->root, $name));
+		$record = [
+			'release' => $name,
+			'source'  => $source,
+			'ref'     => $ref,
+			'commit'  => null,
+			'project' => $this->project,
+			'made_at' => \time(),
+		];
+
+		if (self::SOURCE_REPOSITORY !== $source) {
+			$record['commit'] = null !== $ref && 1 === \preg_match(self::COMMIT_PATTERN, $ref) ? $ref : null;
+
+			$command = \sprintf(
+				'printf %%s %s > %s',
+				\escapeshellarg(\json_encode($record, \JSON_UNESCAPED_SLASHES | \JSON_THROW_ON_ERROR)),
+				$file
+			);
+		} else {
+			$record['commit'] = '@COMMIT@';
+
+			// A printf format: its own `%` doubled, then the commit's place made the one conversion.
+			$format  = \str_replace(
+				'"@COMMIT@"',
+				'"%s"',
+				\str_replace('%', '%%', \json_encode($record, \JSON_UNESCAPED_SLASHES | \JSON_THROW_ON_ERROR))
+			);
+			$command = \sprintf(
+				'printf %s "$(git --git-dir=%s rev-parse HEAD)" > %s',
+				\escapeshellarg($format),
+				\escapeshellarg($release . DS . '.git'),
+				$file
+			);
+		}
+
+		return new ProvisionStep(
+			self::STEP_RECORD,
+			'Write where the release came from, and when.',
+			[$command],
+		);
 	}
 
 	/**

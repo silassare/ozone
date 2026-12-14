@@ -19,6 +19,11 @@ use OZONE\Core\Auth\Enums\AuthorizationState;
 use OZONE\Core\Columns\Types\TypeCC2;
 use OZONE\Core\Columns\Types\TypeUsername;
 use OZONE\Core\Columns\TypeUtils;
+use OZONE\Core\Domains\Enums\CertificateHolder;
+use OZONE\Core\Domains\Enums\CertificateState;
+use OZONE\Core\Domains\Enums\DomainActor;
+use OZONE\Core\Domains\Enums\DomainReach;
+use OZONE\Core\Domains\Enums\ReminderRecipients;
 use OZONE\Core\FS\Enums\FileKind;
 use OZONE\Core\FS\Enums\FileScanState;
 use OZONE\Core\Messaging\Enums\MessageStatus;
@@ -665,6 +670,110 @@ return static function (NamespaceBuilder $ns): void {
 		// constraints
 		$tb->collectIndex(static function (TableBuilder $tb): void {
 			$tb->unique('credential_hash');
+		});
+	});
+
+	$ns->table('oz_domains', static function (TableBuilder $tb): void {
+		$tb->getTable()->setPrivate();
+
+		$tb->plural('oz_domains')
+			->singular('oz_domain')
+			->columnPrefix('domain')
+			->meta('api.doc.description', 'A domain of its own attached to what a host pattern names, with its reach and its certificate.');
+
+		// columns
+		$tb->id();
+
+		$tb->string('host')->min(4)->max(253)
+			->setMetaKey('field.label', 'Domain')
+			->setMetaKey('api.doc.description', 'The attached host name, lowercase.');
+
+		$tb->string('scope')->min(1)->max(64)
+			->setMetaKey('field.label', 'Scope')
+			->setMetaKey('api.doc.description', 'The scope that serves it.');
+
+		$tb->string('pattern')->min(1)->max(253)
+			->setMetaKey('field.label', 'Host pattern')
+			->setMetaKey('api.doc.description', 'The host pattern it answers as, such as {workspace}.example.com.');
+
+		$tb->map('params')->default([])
+			->setMetaKey('field.label', 'Pattern values')
+			->setMetaKey('api.doc.description', 'The value of each part of the pattern, by name.');
+
+		$tb->enum('attached_as', DomainActor::class)
+			->setMetaKey('field.label', 'Attached as')
+			->setMetaKey('api.doc.description', 'How its author relates to it: owner, admin or operator.');
+
+		// Who attached it, when a user of the project did: an operator may be no user of it.
+		$tb->morph('attached_by', TypeUtils::morphAnyId(), null, true);
+
+		$tb->string('attached_by_name')->max(128)->truncate()->nullable()
+			->setMetaKey('field.label', 'Attached by')
+			->setMetaKey('api.doc.description', 'The name of who attached it, as given.');
+
+		$tb->enum('reach', DomainReach::class)->default(DomainReach::CHECKING)
+			->setMetaKey('field.label', 'Reach')
+			->setMetaKey('api.doc.description', 'Whether the domain leads to the project, as the domain answers.');
+
+		$tb->string('reach_why')->max(255)->truncate()->nullable()
+			->setMetaKey('field.label', 'Why it does not reach')
+			->setMetaKey('api.doc.description', 'What the domain answered when it did not reach the project.');
+
+		$tb->timestamp('reach_checked_at')->nullable()
+			->setMetaKey('field.label', 'Asked at')
+			->setMetaKey('api.doc.description', 'When the domain was last asked.');
+
+		$tb->timestamp('reach_next_at')
+			->setMetaKey('field.label', 'Next ask at')
+			->setMetaKey('api.doc.description', 'When the domain is asked next.');
+
+		$tb->enum('cert_holder', CertificateHolder::class)->default(CertificateHolder::SERVER)
+			->setMetaKey('field.label', 'Certificate held by')
+			->setMetaKey('api.doc.description', 'Who holds its certificate: the server, a proxy in front, or given by hand.');
+
+		$tb->string('cert_proxy')->max(64)->truncate()->nullable()
+			->setMetaKey('field.label', 'Proxy')
+			->setMetaKey('api.doc.description', 'The name of the proxy in front, when one holds the certificate.');
+
+		$tb->enum('cert_state', CertificateState::class)->default(CertificateState::WAITING)
+			->setMetaKey('field.label', 'Certificate state')
+			->setMetaKey('api.doc.description', 'Where its certificate stands.');
+
+		$tb->string('cert_why')->max(255)->truncate()->nullable()
+			->setMetaKey('field.label', 'Why it failed')
+			->setMetaKey('api.doc.description', 'Why its certificate was not issued.');
+
+		$tb->timestamp('cert_valid_to')->nullable()
+			->setMetaKey('field.label', 'Valid to')
+			->setMetaKey('api.doc.description', 'When its certificate expires.');
+
+		$tb->enum('cert_given_by', DomainActor::class)->nullable()
+			->setMetaKey('field.label', 'Certificate given by')
+			->setMetaKey('api.doc.description', 'Who gave the certificate by hand.');
+
+		// The certificate given by hand, encrypted, and never answered back.
+		$tb->string('cert_chain')->nullable();
+		$tb->string('cert_key')->nullable();
+		$tb->useColumn('cert_chain')->setPrivate();
+		$tb->useColumn('cert_key')->setPrivate();
+
+		$tb->int('cert_remind_days')->unsigned()->default(30)
+			->setMetaKey('field.label', 'Remind before')
+			->setMetaKey('api.doc.description', 'How many days before a certificate given by hand expires its reminder is sent.');
+
+		$tb->enum('cert_remind_who', ReminderRecipients::class)->default(ReminderRecipients::ALL)
+			->setMetaKey('field.label', 'Remind')
+			->setMetaKey('api.doc.description', 'Who is reminded: all, the operators, or the owner.');
+
+		$tb->timestamp('cert_reminded_at')->nullable()
+			->setMetaKey('field.label', 'Reminded at')
+			->setMetaKey('api.doc.description', 'When the reminder of the certificate in place was sent.');
+
+		$tb->timestamps();
+
+		// constraints
+		$tb->collectIndex(static function (TableBuilder $tb): void {
+			$tb->unique('host');
 		});
 	});
 

@@ -142,11 +142,17 @@ final class DatabaseAdmin
 		));
 	}
 
-	public function dropDatabase(string $name): void
+	/**
+	 * Drops a database. PostgreSQL refuses one that has sessions open on it: `$end_sessions` ends
+	 * them first (`WITH (FORCE)`, PostgreSQL 13 and later), for a database the caller knows to be
+	 * its own and means to drop all the same. MySQL drops it whoever is connected.
+	 */
+	public function dropDatabase(string $name, bool $end_sessions = false): void
 	{
 		$this->pdo->exec(\sprintf(
-			MySQL::NAME === $this->type ? 'DROP DATABASE IF EXISTS `%s`' : 'DROP DATABASE IF EXISTS "%s"',
-			self::name($name)
+			MySQL::NAME === $this->type ? 'DROP DATABASE IF EXISTS `%s`' : 'DROP DATABASE IF EXISTS "%s"%s',
+			self::name($name),
+			$end_sessions ? ' WITH (FORCE)' : ''
 		));
 	}
 
