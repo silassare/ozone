@@ -82,6 +82,25 @@ final class LangCmdTest extends TestCase
 		);
 	}
 
+	public function testSaysWhereEachTextComesFromWhenAsked(): void
+	{
+		$proc = self::requireProject()->oz('lang', 'export', '--json', '--origins');
+		$proc->run();
+
+		self::assertSame(0, $proc->getExitCode(), self::outputOf($proc));
+
+		$data = \json_decode($proc->getOutput(), true, 512, \JSON_THROW_ON_ERROR)['data'] ?? [];
+
+		// The project's rewrite of OZone's text is the project's; OZone's untouched texts are OZone's.
+		self::assertSame('project', $data['origins']['en']['OZ_ERROR_INVALID_FORM'] ?? null);
+		self::assertSame('project', $data['origins']['en']['MY_APP_WELCOME'] ?? null);
+		self::assertSame('ozone', $data['origins']['en']['OZ_FIELD_SHOULD_HAVE_SAME_VALUE'] ?? null);
+		self::assertSame('ozone', $data['origins']['fr']['OZ_ERROR_INVALID_FORM'] ?? null);
+		self::assertSame([], $data['origins']['ar'] ?? null);
+		// Without asking, a client is sent the catalogs alone.
+		self::assertArrayNotHasKey('origins', $this->export()['data']);
+	}
+
 	public function testGivesALanguageWithoutACatalogAnEmptyOne(): void
 	{
 		$catalogs = $this->export()['data']['catalogs'];

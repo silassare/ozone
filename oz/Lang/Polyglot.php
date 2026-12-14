@@ -16,12 +16,14 @@ namespace OZONE\Core\Lang;
 use Override;
 use OZONE\Core\App\Context;
 use OZONE\Core\App\Settings;
+use OZONE\Core\FS\FS;
 use OZONE\Core\Hooks\Interfaces\BootHookReceiverInterface;
 use OZONE\Core\Lang\Message\MessageNode;
 use OZONE\Core\Lang\Message\MessageParser;
 use OZONE\Core\Lang\Message\MessageRenderer;
 use OZONE\Core\Lang\Message\MessageSyntaxException;
 use OZONE\Core\Lang\Message\PluralRules;
+use OZONE\Core\Plugins\Plugins;
 use OZONE\Core\Router\Events\RouteBeforeRun;
 use OZONE\Core\Router\Interfaces\RouteProviderInterface;
 use OZONE\Core\Router\Router;
@@ -81,15 +83,23 @@ final class Polyglot implements BootHookReceiverInterface, RouteProviderInterfac
 	 * The texts are as written: `{var}`, `{var | filter}` and `{{KEY}}` are for the client to resolve.
 	 * A language enabled without a catalog has an empty one, and every text falls back to the default.
 	 *
+	 * With `$origins`, for a tool that edits the catalogs rather than a client that reads them: where
+	 * each text of each language comes from -- `ozone`, a plugin's package name (`vendor/name`), or
+	 * `project` -- the source that gave it last, which is the one that answers; and the keys a source
+	 * has locked, which no later source and no write may change. Left out otherwise, as a page has no
+	 * use for them.
+	 *
 	 * @return array{
 	 *  default: string,
 	 *  languages: list<string>,
 	 *  catalogs: array<string, array<string, mixed>>,
 	 *  filters: list<string>,
-	 *  errors: list<array{lang: string, key: string, reason: string, offset: int}>
+	 *  errors: list<array{lang: string, key: string, reason: string, offset: int}>,
+	 *  origins?: array<string, array<string, string>>,
+	 *  locked?: array<string, list<string>>
 	 * }
 	 */
-	public static function exportCatalogs(): array
+	public static function exportCatalogs(bool $origins = false): array
 	{
 		$languages = \array_keys(self::getEnabledLanguages());
 		$catalogs  = [];
@@ -99,13 +109,66 @@ final class Polyglot implements BootHookReceiverInterface, RouteProviderInterfac
 			$catalogs[$lang] = Settings::has($group) ? Settings::load($group) : [];
 		}
 
-		return [
+		$export = [
 			'default'   => self::getDefaultLanguage(),
 			'languages' => $languages,
 			'catalogs'  => $catalogs,
 			'filters'   => self::getFilterNames(),
 			'errors'    => self::checkCatalogs($catalogs)['errors'],
 		];
+
+		if ($origins) {
+			$export['origins'] = [];
+			$export['locked']  = [];
+
+			foreach ($languages as $lang) {
+				$group                    = 'lang/oz.' . $lang;
+				$held                     = Settings::has($group);
+				$export['origins'][$lang] = $held ? self::originsOf($group) : [];
+				$export['locked'][$lang]  = $held ? Settings::lockedKeys($group) : [];
+			}
+		}
+
+		return $export;
+	}
+
+	/**
+	 * Where each text of a catalog group comes from: the last source giving it, named `ozone`, a
+	 * plugin's package name, or `project`.
+	 *
+	 * @return array<string, string>
+	 */
+	private static function originsOf(string $group): array
+	{
+		$sources = Settings::getSources();
+		$fs      = FS::fromRoot();
+		$plugins = [];
+
+		foreach (Plugins::bootOrder(Settings::load('oz.plugins')) as $plugin) {
+			$dir = $plugin->getSettingsSource();
+
+			if (null !== $dir) {
+				$plugins[$fs->resolve($dir)] = $plugin->getPackageName();
+			}
+		}
+
+		$internal = \array_flip($sources->getInternalSources());
+		$project  = \array_flip($sources->getProjectSources());
+		$origins  = [];
+
+		foreach (Settings::layersOf($group) as $layer) {
+			$source = $layer['source'];
+			$origin = isset($internal[$source])
+				? 'ozone'
+				: (isset($project[$source]) ? 'project' : ($plugins[$source] ?? 'project'));
+
+			foreach (\array_keys(self::textsOf($layer['values'])) as $key) {
+				$origins[$key] = $origin;
+			}
+		}
+
+		// A source that replaces a key drops what the ones before gave under it: only what answers.
+		return \array_intersect_key($origins, self::textsOf(Settings::load($group)));
 	}
 
 	/**

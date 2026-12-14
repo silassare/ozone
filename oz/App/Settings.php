@@ -609,6 +609,39 @@ final class Settings
 	}
 
 	/**
+	 * What each source gives a group, in the order they are merged, without what a source declares
+	 * about merging: which source a value comes from, where the merged group alone cannot say.
+	 *
+	 * @return list<array{source: string, values: array<array-key, mixed>}>
+	 */
+	public static function layersOf(string $group): array
+	{
+		self::checkSettingGroupName($group);
+
+		$layers = [];
+
+		foreach (self::sourcesOf($group) as [$source, $values]) {
+			unset($values[self::MERGE_KEY]);
+
+			$layers[] = ['source' => $source, 'values' => $values];
+		}
+
+		return $layers;
+	}
+
+	/**
+	 * The keys of a group a source has locked, which no later source and no write may change.
+	 *
+	 * @return list<string>
+	 */
+	public static function lockedKeys(string $group): array
+	{
+		self::requireGroupStore($group);
+
+		return \array_map('strval', \array_keys(self::$locked[$group] ?? []));
+	}
+
+	/**
 	 * Checks if a given setting group exists.
 	 * If a key is given, checks if the key exists in the setting group.
 	 *
@@ -894,31 +927,44 @@ final class Settings
 		self::$loading_groups[$group] = true;
 
 		try {
-			$sources = self::getSources();
-			$bundles = self::bundlesEnabled();
-
-			foreach ($sources->getAllSources() as $source) {
-				// A directory shipped with the code: its bundle holds every group it has.
-				if ($bundles && !$sources->isStateful($source)) {
-					$bundle = self::sourceBundle($source);
-
-					if (null !== $bundle) {
-						if (isset($bundle[$group])) {
-							self::mergeGroup($group, $bundle[$group], $source);
-						}
-
-						continue;
-					}
-				}
-
-				$abs_path = self::groupFile($source, $group);
-
-				if (\is_file($abs_path)) {
-					self::mergeGroup($group, self::readGroupFile($group, $abs_path), $abs_path);
-				}
+			foreach (self::sourcesOf($group) as [, $values, $from]) {
+				self::mergeGroup($group, $values, $from);
 			}
 		} finally {
 			unset(self::$loading_groups[$group]);
+		}
+	}
+
+	/**
+	 * Each source's values of a group, in the order they merge: the source, what it gives, and
+	 * where that was read (its bundle's directory, or its file), for the messages.
+	 *
+	 * @return Generator<int, array{string, array, string}>
+	 */
+	private static function sourcesOf(string $group): Generator
+	{
+		$sources = self::getSources();
+		$bundles = self::bundlesEnabled();
+
+		foreach ($sources->getAllSources() as $source) {
+			// A directory shipped with the code: its bundle holds every group it has.
+			if ($bundles && !$sources->isStateful($source)) {
+				$bundle = self::sourceBundle($source);
+
+				if (null !== $bundle) {
+					if (isset($bundle[$group])) {
+						yield [$source, $bundle[$group], $source];
+					}
+
+					continue;
+				}
+			}
+
+			$abs_path = self::groupFile($source, $group);
+
+			if (\is_file($abs_path)) {
+				yield [$source, self::readGroupFile($group, $abs_path), $abs_path];
+			}
 		}
 	}
 

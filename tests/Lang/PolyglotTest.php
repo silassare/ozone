@@ -121,6 +121,21 @@ final class PolyglotTest extends TestCase
 		}
 	}
 
+	public function testExportedCatalogsSayWhereEachTextComesFromOnlyWhenAsked(): void
+	{
+		self::assertArrayNotHasKey('origins', Polyglot::exportCatalogs());
+
+		$export = Polyglot::exportCatalogs(true);
+
+		self::assertSame('ozone', $export['origins']['en']['OZ_ERROR_INVALID_FORM'] ?? null);
+		self::assertSame([], $export['locked']['en'] ?? null);
+		// Every key that answers has one, and only those.
+		self::assertSame(
+			\array_keys(Polyglot::textsOf($export['catalogs']['en'])),
+			\array_keys($export['origins']['en'])
+		);
+	}
+
 	public function testExportedCatalogsNameTheDeclaredFilters(): void
 	{
 		Polyglot::declareFilter('test_export_lower', static fn ($v) => \strtolower((string) $v));

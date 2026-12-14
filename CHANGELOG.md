@@ -464,6 +464,12 @@
 
 ### Added
 
+- **Where each text of a catalog comes from**: `Polyglot::exportCatalogs(true)` and `oz lang export
+  --origins` add, per language, each key's origin -- `ozone`, a plugin's package name or `project`,
+  the source that gave it last -- and the keys a source locked, for a tool that edits the catalogs.
+  The plain export is unchanged, so a client's catalogs carry none of it. They are read with
+  `Settings::layersOf()`, each source's own values of a group in merge order, and
+  `Settings::lockedKeys()`.
 - **A new project's `.gitignore` leaves the database backups out**: `/backup-*.db` and
   `/backup-*.sql`, what `oz db backup` writes at the project's root before `oz migrations run`
   migrates. A copy of the database may hold its users' data and has no place in the repository.

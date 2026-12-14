@@ -31,7 +31,7 @@ final class LangCmd extends Command
 	 */
 	public function export(KliArgs $args): void
 	{
-		$export = Polyglot::exportCatalogs();
+		$export = Polyglot::exportCatalogs((bool) $args->get('origins'));
 		$cli    = $this->getCli();
 		$failed = [] !== $export['errors'];
 
@@ -75,6 +75,10 @@ final class LangCmd extends Command
 			'Export the catalogs of the enabled languages, merged as the server reads them.'
 		);
 		self::withJsonSupport($export);
+		$export->option('origins', 'o')
+			->description('Also say where each text comes from (ozone, a plugin, the project), and the locked keys.')
+			->bool()
+			->def(false);
 		$export->handler($this->export(...));
 	}
 }
