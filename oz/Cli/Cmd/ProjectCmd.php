@@ -16,6 +16,7 @@ namespace OZONE\Core\Cli\Cmd;
 use JsonException;
 use Kli\Exceptions\KliException;
 use Kli\Exceptions\KliInputException;
+use Kli\KliAction;
 use Kli\KliArgs;
 use OLIUP\CG\PHPClass;
 use OLIUP\CG\PHPNamespace;
@@ -26,7 +27,11 @@ use OZONE\Core\App\Settings;
 use OZONE\Core\Cli\Build\ProjectBuilder;
 use OZONE\Core\Cli\Cli;
 use OZONE\Core\Cli\Command;
+use OZONE\Core\Cli\Copy\ProjectState;
+use OZONE\Core\Cli\Deploy\ReleaseLayout;
 use OZONE\Core\Cli\Process;
+use OZONE\Core\Cli\Server\Interfaces\HostInterface;
+use OZONE\Core\Cli\Server\LocalHost;
 use OZONE\Core\Cli\Utils\Requirements;
 use OZONE\Core\Cli\Utils\Utils;
 use OZONE\Core\Exceptions\RuntimeException;
@@ -40,6 +45,7 @@ use OZONE\Core\Scopes\ScopeKind;
 use OZONE\Core\Scopes\StateLayout;
 use OZONE\Core\Utils\Random;
 use PHPUtils\Str;
+use SensitiveParameter;
 use Throwable;
 
 /**
@@ -181,6 +187,455 @@ final class ProjectCmd extends Command
 			->bool()
 			->def(false);
 		$build->handler($this->build(...));
+
+		// action: project export
+		$export = $this->action(
+			'export',
+			'Copy the project\'s state into one archive: each part chosen, from here or from a deploy root.'
+		);
+		self::partOptions($export, 'Copy');
+		$export->option('out', 'o')
+			->description('The archive to write, ending in .tar.gz; a new name in the current directory by default.')
+			->string()
+			->def('');
+		$export->option('format')
+			->description('The database\'s form: "native" (the engine\'s own dump, read by the same engine), "portable"'
+				. ' (rows table by table, read by any engine and needed for an anonymised import) or "auto" (both).')
+			->string()
+			->pattern('~^(native|portable|auto)$~', 'The form is "native", "portable" or "auto".')
+			->def(ProjectState::FORMAT_NATIVE);
+		$export->option('only-manifest')
+			->description('Write the manifest alone, which secrets read from a server are then added to.')
+			->bool()
+			->def(false);
+		self::remoteOptions($export);
+		self::withJsonSupport($export);
+		$export->handler($this->export(...));
+
+		// action: project import
+		$import = $this->action(
+			'import',
+			'Write a copy made by "project export" into the project, or into a deploy root\'s live release.'
+		);
+		$import->option('file', 'f')
+			->description('The archive to import.')
+			->required()
+			->string(1);
+		self::partOptions($import, 'Take');
+		$import->option('anonymise')
+			->description('Replace the columns the schema marks personal: "auto" does it for a copy into this machine'
+				. ' and not for one into a deploy root (--root), "yes" and "no" always and never.')
+			->string()
+			->pattern('~^(auto|yes|no)$~', 'Anonymise is "auto", "yes" or "no".')
+			->def('auto');
+		$import->option('replace')
+			->description('Write the copy over a database that holds rows, which is refused otherwise.')
+			->bool()
+			->def(false);
+		$import->option('take-connections')
+			->description('With --secrets, write the source\'s database and object storage settings too'
+				. ' (OZ_DB_*, OZ_MINIO_*), which the target keeps otherwise.')
+			->bool()
+			->def(false);
+		self::remoteOptions($import);
+		self::withJsonSupport($import);
+		$import->handler($this->import(...));
+	}
+
+	/**
+	 * Writes a copy of the project's state, of this project or of a deploy root's live release.
+	 */
+	private function export(KliArgs $args): void
+	{
+		$cli    = $this->getCli();
+		$parts  = self::partsFromArgs($args);
+		$format = (string) $args->get('format');
+		$root   = \rtrim((string) $args->get('root'), DS);
+		$out    = (string) $args->get('out');
+
+		if (empty($parts) && !$args->get('only-manifest')) {
+			throw new KliInputException(
+				'Choose what the copy carries: --db, --files, --secrets, --jobs, --sessions, --caches.'
+			);
+		}
+
+		if ('' === $out) {
+			$name = '' === $root
+				? (string) Settings::get('oz.config', 'OZ_PROJECT_NAME')
+				: \basename($root);
+			$slug = \strtolower(Str::stringToURLSlug($name));
+			$out  = \getcwd() . DS . $slug . '-state-' . \gmdate('Ymd-His') . '.tar.gz';
+		}
+
+		$key = \in_array('secrets', $parts, true) ? self::keyFromStdin() : null;
+
+		if ('' === $root) {
+			Utils::assertProjectLoaded();
+
+			$manifest = ProjectState::export($out, $parts, $format, $key);
+		} else {
+			$manifest = self::exportRemote($args, $root, $parts, $format, $out, $key);
+		}
+
+		$report = ['archive' => $out, 'manifest' => $manifest];
+
+		if (Cli::inJsonMode()) {
+			$cli->writeJson($report);
+		}
+
+		$cli->success(\sprintf('The copy is written: %s', $out));
+		$carried = (array) $manifest['parts'];
+
+		$cli->writeLn(\sprintf('It carries: %s', empty($carried) ? 'nothing' : \implode(', ', $carried)));
+	}
+
+	/**
+	 * Writes a copy into the project, or into a deploy root's live release.
+	 */
+	private function import(KliArgs $args): void
+	{
+		$cli       = $this->getCli();
+		$file      = (string) $args->get('file');
+		$root      = \rtrim((string) $args->get('root'), DS);
+		$replace   = (bool) $args->get('replace');
+		$take      = (bool) $args->get('take-connections');
+		$anonymise = match ((string) $args->get('anonymise')) {
+			'yes'   => true,
+			'no'    => false,
+			default => '' === $root,
+		};
+
+		if (!\is_file($file)) {
+			throw new KliInputException(\sprintf('%s is not a file.', $file));
+		}
+
+		$carried = (array) ProjectState::readManifest($file)['parts'];
+		$parts   = self::partsFromArgs($args);
+
+		// What the copy carries, unless the parts are named: the secrets, the jobs and the sessions
+		// only when asked (see the options' help for why).
+		if (empty($parts)) {
+			$parts = \array_values(\array_diff(
+				\array_intersect(ProjectState::PARTS, $carried),
+				ProjectState::PARTS_ASKED_ONLY
+			));
+		}
+
+		if (empty($parts)) {
+			throw new KliInputException(\sprintf(
+				'Nothing to take: the copy carries %s, and the secrets, the jobs and the sessions are taken'
+					. ' only when named.',
+				empty($carried) ? 'nothing' : \implode(', ', $carried)
+			));
+		}
+
+		$key = \in_array('secrets', $parts, true) ? self::keyFromStdin() : null;
+
+		if ('' === $root) {
+			Utils::assertProjectLoaded();
+
+			$done = ProjectState::import($file, $parts, $anonymise, $replace, $key, $take);
+		} else {
+			$done = self::importRemote($args, $root, $file, $parts, $anonymise, $replace, $take, $key);
+		}
+
+		if (Cli::inJsonMode()) {
+			$cli->writeJson($done);
+		}
+
+		$cli->success(\sprintf('The copy is written: %s.', \implode(', ', $parts)));
+
+		if (null !== ($done['db'] ?? null)) {
+			$cli->writeLn(\sprintf(
+				'The database was written %s%s.',
+				ProjectState::FORMAT_NATIVE === $done['db'] ? 'from the native dump' : 'row by row',
+				$anonymise ? ', the personal columns replaced' : ''
+			));
+		}
+
+		foreach ((array) ($done['rows'] ?? []) as $table => $count) {
+			$cli->writeLn(\sprintf('  %s: %d row(s)', $table, $count));
+		}
+
+		if (!empty($done['files'])) {
+			$cli->writeLn(\sprintf('%d file(s) written.', $done['files']));
+		}
+
+		if (!empty($done['secrets'])) {
+			$cli->writeLn($take
+				? 'The secrets were written into the .env, its database and object storage settings included.'
+				: 'The secrets were written into the .env, its database and object storage settings kept.');
+		}
+	}
+
+	/**
+	 * Runs `project export` on a deploy root's live release, brings the archive here, and adds the
+	 * root's `.env` to it, sealed here: the key never reaches the server.
+	 *
+	 * @param list<string> $parts
+	 *
+	 * @return array<string, mixed> the manifest
+	 */
+	private static function exportRemote(
+		KliArgs $args,
+		string $root,
+		array $parts,
+		string $format,
+		string $out,
+		#[SensitiveParameter]
+		?string $key
+	): array {
+		if (\file_exists($out)) {
+			throw new KliInputException(\sprintf('%s exists already: give another --out.', $out));
+		}
+
+		[$host, $dir, $php] = self::liveRelease($args, $root);
+		$on_host            = \array_values(\array_diff($parts, ['secrets']));
+		$tmp                = self::hostTempDir($host);
+		$remote             = $tmp . '/state.tar.gz';
+
+		try {
+			$flags = \implode(' ', \array_map(static fn (string $p): string => '--' . $p, $on_host));
+			$data  = DeployCmd::askRelease($host, $dir, $php, \sprintf(
+				'project export --out=%s --format=%s %s',
+				\escapeshellarg($remote),
+				\escapeshellarg($format),
+				'' === $flags ? '--only-manifest' : $flags
+			));
+
+			if (isset($data['error'])) {
+				throw new RuntimeException(\sprintf(
+					'The export on %s failed: %s',
+					$host->describe(),
+					(string) $data['error']
+				));
+			}
+
+			if (!$host->download($remote, $out)) {
+				throw new RuntimeException(\sprintf('%s could not be brought from %s.', $remote, $host->describe()));
+			}
+		} finally {
+			$host->run(\sprintf('rm -rf %s', \escapeshellarg($tmp)));
+		}
+
+		if (null === $key) {
+			return ProjectState::readManifest($out);
+		}
+
+		$env = $host->readFile($root . DS . '.env');
+
+		if (null === $env) {
+			\unlink($out);
+
+			throw new RuntimeException(\sprintf('%s/.env could not be read on %s.', $root, $host->describe()));
+		}
+
+		return ProjectState::addSecrets($out, $env, $key);
+	}
+
+	/**
+	 * Takes the archive to a deploy root's server, runs `project import` on its live release, and
+	 * writes the secrets into the root's `.env` from here: opened with the key on this machine, so
+	 * the key never reaches the server.
+	 *
+	 * @param list<string> $parts
+	 *
+	 * @return array<string, mixed>
+	 */
+	private static function importRemote(
+		KliArgs $args,
+		string $root,
+		string $file,
+		array $parts,
+		bool $anonymise,
+		bool $replace,
+		bool $take_connections,
+		#[SensitiveParameter]
+		?string $key
+	): array {
+		// Opened first: a wrong key refuses the import before anything is written.
+		$env = null === $key ? null : ProjectState::openSecrets($file, $key);
+
+		[$host, $dir, $php] = self::liveRelease($args, $root);
+		$on_host            = \array_values(\array_diff($parts, ['secrets']));
+		$done               = ProjectState::importReport($parts, $anonymise);
+
+		if (!empty($on_host)) {
+			$tmp    = self::hostTempDir($host);
+			$remote = $tmp . '/state.tar.gz';
+
+			try {
+				if (!$host->upload($file, $remote)) {
+					throw new RuntimeException(\sprintf('%s could not be sent to %s.', $file, $host->describe()));
+				}
+
+				$data = DeployCmd::askRelease($host, $dir, $php, \sprintf(
+					'project import --file=%s --anonymise=%s %s %s',
+					\escapeshellarg($remote),
+					$anonymise ? 'yes' : 'no',
+					$replace ? '--replace' : '',
+					\implode(' ', \array_map(static fn (string $p): string => '--' . $p, $on_host))
+				));
+			} finally {
+				$host->run(\sprintf('rm -rf %s', \escapeshellarg($tmp)));
+			}
+
+			if (isset($data['error'])) {
+				throw new RuntimeException(\sprintf(
+					'The import on %s failed: %s',
+					$host->describe(),
+					(string) $data['error']
+				));
+			}
+
+			$done = \array_merge($done, $data, ['parts' => $parts]);
+		}
+
+		if (null !== $env) {
+			self::mergeHostEnv($host, $root . DS . '.env', $env, $take_connections);
+			$done['secrets'] = true;
+		}
+
+		return $done;
+	}
+
+	/**
+	 * Writes a copy's secrets into a `.env` of a host, through a file of this machine only its
+	 * owner reads; written back in place, so the file keeps its owner and its mode.
+	 */
+	private static function mergeHostEnv(
+		HostInterface $host,
+		string $path,
+		#[SensitiveParameter]
+		string $env,
+		bool $take_connections
+	): void {
+		$local = \sys_get_temp_dir() . DS . Random::fileName('oz-env');
+		$here  = new LocalHost();
+
+		try {
+			if (!$here->writeSecret($local, $host->readFile($path) ?? '')) {
+				throw new RuntimeException(\sprintf('%s could not be written.', $local));
+			}
+
+			ProjectState::mergeEnv($local, $env, $take_connections);
+
+			if (!$host->writeFile($path, (string) \file_get_contents($local))) {
+				throw new RuntimeException(\sprintf('%s could not be written on %s.', $path, $host->describe()));
+			}
+		} finally {
+			@\unlink($local);
+		}
+	}
+
+	/**
+	 * The host of a deploy root, its live release's project directory, and the PHP that runs it.
+	 *
+	 * @return array{0: HostInterface, 1: string, 2: string}
+	 */
+	private static function liveRelease(KliArgs $args, string $root): array
+	{
+		// A copy takes as long as the data does: no limit, as the migrations of a deploy have none.
+		$host    = self::hostFromArgs($args)->withTimeout(0.0);
+		$current = ReleaseLayout::currentRelease($root, $host) ?? throw new KliInputException(\sprintf(
+			'Nothing is live in %s on %s.',
+			$root,
+			$host->describe()
+		));
+		$project = ReleaseLayout::record($root, $current, $host)['project'] ?? '';
+		$dir     = ReleaseLayout::currentLink($root) . ('' === $project ? '' : DS . $project);
+
+		return [$host, $dir, Process::hostPhpBinary($host, (string) $args->get('php'))];
+	}
+
+	/**
+	 * A directory of the host only its user reads, for one archive on its way.
+	 */
+	private static function hostTempDir(HostInterface $host): string
+	{
+		$output = '';
+
+		if (0 !== $host->run('umask 077 && mktemp -d', $output) || '' === \trim($output)) {
+			throw new RuntimeException(\sprintf('No temporary directory could be made on %s.', $host->describe()));
+		}
+
+		return \trim($output);
+	}
+
+	/**
+	 * The key a copy's secrets are sealed under: the first line of the standard input, so it is in
+	 * no argument list, no process table and no shell history.
+	 */
+	private static function keyFromStdin(): string
+	{
+		$line = \fgets(\STDIN);
+
+		return false === $line ? '' : \rtrim($line, "\r\n");
+	}
+
+	/**
+	 * The parts named on the command line.
+	 *
+	 * @return list<string>
+	 */
+	private static function partsFromArgs(KliArgs $args): array
+	{
+		return \array_values(\array_filter(
+			ProjectState::PARTS,
+			static fn (string $part): bool => (bool) $args->get($part)
+		));
+	}
+
+	/**
+	 * The options choosing the parts of a copy, one per part.
+	 */
+	private static function partOptions(KliAction $action, string $verb): void
+	{
+		$action->option('db')
+			->description($verb . ' the database.')
+			->bool()
+			->def(false);
+		$action->option('files')
+			->description($verb . ' the files: data/, and the files of every storage, an S3 bucket\'s included.')
+			->bool()
+			->def(false);
+		$action->option('secrets')
+			->description($verb . ' the .env, sealed under a key of '
+				. ProjectState::MIN_KEY_LENGTH
+				. ' characters at least read from the standard input; the database and object storage settings are'
+				. ' never written over.')
+			->bool()
+			->def(false);
+		$action->option('jobs')
+			->description($verb . ' the job queues. An import takes them only when named: a job copied runs again'
+				. ' where it is imported, a mail sent twice.')
+			->bool()
+			->def(false);
+		$action->option('sessions')
+			->description($verb . ' the sessions. An import takes them only when named: a session copied signs its'
+				. ' user in where it is imported.')
+			->bool()
+			->def(false);
+		$action->option('caches')
+			->description($verb . ' the cache entries of the key-value stores.')
+			->bool()
+			->def(false);
+	}
+
+	/**
+	 * The options reaching a deploy root instead of the project the command runs in.
+	 */
+	private static function remoteOptions(KliAction $action): void
+	{
+		$action->option('root')
+			->description('A deploy root, whose live release is copied from or into, instead of this project.')
+			->string()
+			->def('');
+		$action->option('php')
+			->description('The absolute path of the PHP command line on the host, as for deploy run.')
+			->string()
+			->def('');
+		self::withHostOptions($action);
 	}
 
 	/**

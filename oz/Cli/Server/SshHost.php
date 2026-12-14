@@ -365,6 +365,46 @@ final readonly class SshHost implements HostInterface
 		}
 	}
 
+	#[Override]
+	public function download(string $path, string $local_path): bool
+	{
+		$dir = \dirname($local_path);
+
+		if (!\is_dir($dir) && !@\mkdir($dir, 0o755, true) && !\is_dir($dir)) {
+			return false;
+		}
+
+		// The client's output goes straight to the file through the shell's redirection: an archive
+		// of a project's state can be larger than the memory a captured output would take.
+		$process = new Process(
+			[
+				'sh',
+				'-c',
+				'f=$1; shift; exec "$@" > "$f"',
+				'sh',
+				$local_path,
+				...$this->sshCommand(\sprintf('test -f %1$s && cat %1$s', \escapeshellarg($path))),
+			],
+			null,
+			null,
+			null,
+			$this->timeout
+		);
+
+		try {
+			$process->run();
+			$ok = 0 === $process->getExitCode();
+		} catch (ProcessTimedOutException) {
+			$ok = false;
+		}
+
+		if (!$ok && \file_exists($local_path)) {
+			@\unlink($local_path);
+		}
+
+		return $ok;
+	}
+
 	/**
 	 * Runs a command on the host.
 	 *

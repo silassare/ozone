@@ -38,11 +38,21 @@ final class Cli extends Kli
 	 */
 	private static ?Cli $instance = null;
 
+	/** The option asking for JSON lines streamed while the command runs ({@see self::inJsonStreamMode()}). */
+	public const string JSON_STREAM_OPTION = 'json-stream';
+
 	/**
 	 * JSON mode: the command line asked for `--json`, so stdout holds one JSON object ({@see writeJson()})
 	 * and nothing else. Set before bootstrap, so an error at any point is answered in JSON.
 	 */
 	private static bool $json = false;
+
+	/**
+	 * JSON stream mode: the command line asked for `--json-stream`, so stdout holds JSON lines, one
+	 * object per event as it happens ({@see writeJsonEvent()}), then the answer, on one line too.
+	 * Implies {@see self::$json}.
+	 */
+	private static bool $json_stream = false;
 
 	/**
 	 * What the command reported while in JSON mode, returned with its JSON output.
@@ -138,12 +148,43 @@ final class Cli extends Kli
 	 */
 	public static function run(array $args): void
 	{
-		self::$json = self::asksForJson($args);
+		self::$json_stream = \in_array('--' . self::JSON_STREAM_OPTION, $args, true);
+		self::$json        = self::$json_stream || self::asksForJson($args);
 
 		ErrorUtils::registerHandlers();
 
 		self::getInstance()
 			->execute($args);
+	}
+
+	/**
+	 * Whether the command line streams its events as JSON lines (`--json-stream`).
+	 */
+	public static function inJsonStreamMode(): bool
+	{
+		return self::$json_stream;
+	}
+
+	/**
+	 * Writes one event as a line of JSON, at once, in JSON stream mode; nothing otherwise.
+	 *
+	 * An event is an object with an `event` key, which the final answer never has: a reader tells
+	 * the two apart by it.
+	 *
+	 * @param array<string, mixed> $event
+	 */
+	public static function writeJsonEvent(string $name, array $event = []): void
+	{
+		if (!self::$json_stream) {
+			return;
+		}
+
+		echo \json_encode(
+			['event' => $name, ...$event, 'at' => \round(\microtime(true), 3)],
+			\JSON_UNESCAPED_SLASHES | \JSON_INVALID_UTF8_SUBSTITUTE | \JSON_THROW_ON_ERROR
+		), \PHP_EOL;
+
+		\flush();
 	}
 
 	/**
@@ -181,7 +222,11 @@ final class Cli extends Kli
 		$payload['utime'] = \time();
 
 		// Never wrapped: Kli word-wraps by default, which would break long JSON strings.
-		echo \json_encode($payload, \JSON_PRETTY_PRINT | \JSON_UNESCAPED_SLASHES | \JSON_THROW_ON_ERROR), \PHP_EOL;
+		// One line in stream mode, as every event before it.
+		echo \json_encode(
+			$payload,
+			(self::$json_stream ? 0 : \JSON_PRETTY_PRINT) | \JSON_UNESCAPED_SLASHES | \JSON_THROW_ON_ERROR
+		), \PHP_EOL;
 
 		$this->terminate($exit);
 	}

@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace OZONE\Tests\Integration\Cli;
 
 use Override;
+use PDO;
 use OZONE\Core\App\InstanceLayout;
 use OZONE\Core\Cli\Deploy\ReleaseLayout;
 use OZONE\Core\Testing\DbTestConfig;
@@ -299,7 +300,7 @@ final class DeployRunTest extends TestCase
 		$proc->mustRun();
 
 		self::assertSame('r1', ReleaseLayout::currentRelease(self::$root));
-		self::assertStringContainsString('does not undo a migration', $proc->getOutput());
+		self::assertStringContainsString('No release left behind ran migrations', $proc->getOutput());
 
 		// Both releases are still there: a rollback moves a symlink, it does not delete anything.
 		self::assertDirectoryExists(ReleaseLayout::releaseDir(self::$root, 'r2'));
@@ -611,6 +612,112 @@ final class DeployRunTest extends TestCase
 
 		self::assertNotSame(0, $refused->getExitCode());
 		self::assertStringNotContainsString('OZ_DB', $refused->getOutput() . $refused->getErrorOutput());
+	}
+
+	/**
+	 * A release whose migrations run backs the database up first, into the deploy root, streaming
+	 * each step as a JSON line while it runs; a rollback leaving it restores that backup, so what was
+	 * written since is gone; and a rollback whose backup was cut short is refused unless it moves the
+	 * code alone.
+	 */
+	public function testARollbackRestoresTheDatabaseOfBeforeTheReleasesMigrations(): void
+	{
+		// A root of its own: the releases of the other tests are named to be read, not to be sorted.
+		$root = self::$root . '-db';
+		$file = \dirname(self::$proj->getPath()) . \DIRECTORY_SEPARATOR . 'deploy-run.db';
+		$run  = static fn (string $release, string ...$more): Process => self::oz([
+			'deploy',
+			'run',
+			'--root=' . $root,
+			'--repository=' . self::$repo,
+			'--ref=main',
+			'--release=' . $release,
+			...$more,
+		]);
+		$put  = static function (string $value) use ($file): void {
+			$db = new PDO('sqlite:' . $file);
+			$db->exec('CREATE TABLE IF NOT EXISTS copy_marker (v TEXT)');
+			$db->exec('INSERT INTO copy_marker (v) VALUES (' . $db->quote($value) . ')');
+		};
+
+		self::rmdir($root);
+		\mkdir($root, 0o775, true);
+		\copy(self::$root . \DIRECTORY_SEPARATOR . '.env', $root . \DIRECTORY_SEPARATOR . '.env');
+
+		try {
+			$run('v1', '--skip-migrations')->mustRun();
+			$put('before');
+
+			$note = 'Restore "me"';
+			$proc = $run('v2', '--note=' . $note, '--json-stream');
+			$proc->mustRun();
+
+			$lines  = \array_map(
+				static fn (string $line): array => (array) \json_decode($line, true, 512, \JSON_THROW_ON_ERROR),
+				\explode("\n", \trim($proc->getOutput()))
+			);
+			$answer = \array_pop($lines);
+			$events = \array_map(static fn (array $e): string => $e['event'] . ':' . ($e['step'] ?? ''), $lines);
+			$backup = ReleaseLayout::backupFile($root, 'v2');
+
+			self::assertSame('started:', $events[0]);
+			self::assertContains('step_started:backup', $events);
+			self::assertContains('step_done:backup', $events);
+			self::assertLessThan(
+				\array_search('step_started:migrations', $events, true),
+				\array_search('step_done:backup', $events, true)
+			);
+			self::assertArrayNotHasKey('event', $answer, 'the answer is the last line, and no event');
+			self::assertSame(0, $answer['error']);
+			self::assertSame($backup, $answer['data']['backup']);
+			self::assertSame($note, $answer['data']['record']['note']);
+			self::assertFileExists($backup);
+			self::assertFileExists($backup . '.done');
+			self::assertFileExists((string) $answer['data']['log']);
+
+			$put('after');
+
+			$listed = self::oz(['deploy', 'releases', '--root=' . $root, '--json']);
+			$listed->mustRun();
+
+			$data   = \json_decode($listed->getOutput(), true)['data'] ?? [];
+			$record = $data['records']['v2'] ?? [];
+
+			self::assertSame('v3', $data['next'] ?? null);
+			self::assertSame($backup, $record['backup'] ?? null);
+			self::assertGreaterThan(0, $record['duration'] ?? 0);
+			self::assertNotEmpty($record['steps'] ?? []);
+
+			$back = self::oz(['deploy', 'rollback', '--root=' . $root, '--json']);
+			$back->mustRun();
+
+			$rolled = \json_decode($back->getOutput(), true)['data'] ?? [];
+			$db     = new PDO('sqlite:' . $file);
+
+			self::assertSame(['release' => 'v2', 'file' => $backup], $rolled['restored'] ?? null);
+			self::assertSame('v1', $rolled['live'] ?? null);
+			self::assertSame(['before'], $db->query('SELECT v FROM copy_marker')->fetchAll(PDO::FETCH_COLUMN));
+			self::assertSame('v1', ReleaseLayout::record($root, 'v2')['rolled_back_to'] ?? null);
+
+			$db = null;
+
+			// A backup cut short is no backup: refused, nothing moved, unless the code alone is moved.
+			$run('v3')->mustRun();
+			\unlink(ReleaseLayout::backupFile($root, 'v3') . '.done');
+
+			$refused = self::oz(['deploy', 'rollback', '--root=' . $root]);
+			$refused->run();
+
+			self::assertNotSame(0, $refused->getExitCode());
+			self::assertStringContainsString('--code-only', $refused->getOutput() . $refused->getErrorOutput());
+			self::assertSame('v3', ReleaseLayout::currentRelease($root));
+
+			self::oz(['deploy', 'rollback', '--root=' . $root, '--code-only'])->mustRun();
+
+			self::assertSame('v2', ReleaseLayout::currentRelease($root));
+		} finally {
+			self::rmdir($root);
+		}
 	}
 
 	/**

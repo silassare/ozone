@@ -227,4 +227,14 @@ final class LocalHost implements HostInterface
 
 		return @\copy($local_path, $path);
 	}
+
+	#[Override]
+	public function download(string $path, string $local_path): bool
+	{
+		if (!\is_file($path)) {
+			return false;
+		}
+
+		return $this->upload($path, $local_path);
+	}
 }

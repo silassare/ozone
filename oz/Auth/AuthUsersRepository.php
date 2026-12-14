@@ -28,6 +28,7 @@ use OZONE\Core\Columns\Types\TypeCC2;
 use OZONE\Core\Columns\Types\TypeFile;
 use OZONE\Core\Columns\Types\TypeGender;
 use OZONE\Core\Columns\Types\TypePassword;
+use OZONE\Core\Columns\PersonalData;
 use OZONE\Core\Columns\TypeUtils;
 use OZONE\Core\Exceptions\RuntimeException;
 use Throwable;
@@ -135,6 +136,7 @@ final class AuthUsersRepository implements AuthUsersRepositoryInterface
 
 		$tb->string('display_name')->max(60)
 			->setMetaKey('field.label', 'Display Name')
+			->setMetaKey(PersonalData::META, PersonalData::NAME->value)
 			->setMetaKey('api.doc.description', 'The display name of the auth user');
 		// In old project user entity has only 'name' column representing the Full Name,
 		// we had no first_name/last_name/display_name/username logic before.
@@ -144,22 +146,27 @@ final class AuthUsersRepository implements AuthUsersRepositoryInterface
 
 		$tb->string('first_name')->max(60)
 			->setMetaKey('field.label', 'First Name')
+			->setMetaKey(PersonalData::META, PersonalData::NAME->value)
 			->setMetaKey('api.doc.description', 'The first name of the auth user');
 
 		$tb->string('last_name')->max(60)
 			->setMetaKey('field.label', 'Last Name')
+			->setMetaKey(PersonalData::META, PersonalData::NAME->value)
 			->setMetaKey('api.doc.description', 'The last name of the auth user');
 
 		$tb->column(AuthUserInterface::IDENTIFIER_TYPE_NAME, TypeUtils::authUserName()->notRegistered())
 			->setMetaKey('field.label', 'Username')
+			->setMetaKey(PersonalData::META, PersonalData::NAME->value)
 			->setMetaKey('api.doc.description', 'The unique username of the auth user');
 
 		$tb->column(AuthUserInterface::IDENTIFIER_TYPE_PHONE, TypeUtils::authUserPhone()->notRegistered($user_type))
 			->setMetaKey('field.label', 'Phone')
+			->setMetaKey(PersonalData::META, PersonalData::PHONE->value)
 			->setMetaKey('api.doc.description', 'The phone number of the auth user');
 
 		$tb->column(AuthUserInterface::IDENTIFIER_TYPE_EMAIL, TypeUtils::authUserEmail()->notRegistered($user_type))
 			->setMetaKey('field.label', 'Email')
+			->setMetaKey(PersonalData::META, PersonalData::EMAIL->value)
 			->setMetaKey('api.doc.description', 'The email address of the auth user');
 
 		if ($with_gender) {
@@ -170,11 +177,13 @@ final class AuthUsersRepository implements AuthUsersRepositoryInterface
 
 		if ($with_birth_date) {
 			$tb->column('birth_date', TypeUtils::birthDate($min_age, $max_age))
+				->setMetaKey(PersonalData::META, PersonalData::DATE->value)
 				->setMetaKey('field.label', 'Birth Date')
 				->setMetaKey('api.doc.description', 'The birth date of the auth user');
 		}
 
 		$tb->column('pass', new TypePassword())
+			->setMetaKey(PersonalData::META, PersonalData::SECRET->value)
 			->setMetaKey('field.label', 'Password')
 			->setMetaKey('api.doc.description', 'The password of the auth user');
 
@@ -184,6 +193,7 @@ final class AuthUsersRepository implements AuthUsersRepositoryInterface
 
 		// optional columns
 		$tb->column('pic', new TypeFile()->mimeTypes(['image/png', 'image/jpeg'])->nullable())
+			->setMetaKey(PersonalData::META, [PersonalData::FIXED->value => null])
 			->setMetaKey('field.label', 'Profile Picture')
 			->setMetaKey('api.doc.description', 'The profile picture of the auth user');
 

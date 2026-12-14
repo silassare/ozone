@@ -1460,7 +1460,21 @@ they need a project. Each command documents its options (`oz <cmd> --help`): `pr
   `current` back; `prune` never removes what `current` resolves to, and its failure is reported
   (`Releaser::run()` answers it under `warnings`) and never rolls back a release that went live.
   `.env`, `data/` and `.ozone/` live
-  in the deploy root and are linked into each release. A rollback does **not** undo a migration.
+  in the deploy root and are linked into each release. **The `backup` step** (`Releaser::STEP_BACKUP`)
+  dumps the database to `<root>/backups/<release>.dump` right before the migrations (`oz db backup
+  --file`, whole or absent: a `.done` record beside it); a failure after it restores it (`oz db
+  restore`), and so does `oz deploy rollback`, from the earliest release left that took one
+  (`Releaser::backupToRestore()`), refusing a missing one unless `--code-only`. `--json-stream`
+  streams each step as a JSON line (`Cli::writeJsonEvent()`), and the record keeps the note, the
+  steps' durations, the log and the rollback. Releases are ordered naturally (`v10` after `v9`).
+- **A project's state copied**: `oz project export` / `oz project import` (`Cli\Copy\ProjectState`,
+  rows through `Cli\Copy\PortableRows`, dumps through `Cli\Db\NativeDump`). One `.tar.gz` with a
+  `manifest.json`; parts chosen per copy; the database native (default), portable (JSON lines in
+  foreign-key order, needed across engines and to anonymise) or both; `.env` sealed with `DoCrypt` under a key read from stdin, the target's
+  `OZ_DB_*`/`OZ_MINIO_*` kept unless `--take-connections`. Columns marked
+  personal (meta `personal`, `Columns\PersonalData`, on the column or its type) are replaced on an
+  import into this machine. `--root`/`--host` run the command on a deploy root's live release and
+  carry the archive with `HostInterface::upload()`/`download()`; the key never leaves this machine.
 
 ---
 

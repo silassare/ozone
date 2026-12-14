@@ -111,4 +111,10 @@ interface HostInterface extends ShellRunnerInterface
 	 * Copies a file of the machine running `oz` to the host, creating the directory; false on failure.
 	 */
 	public function upload(string $local_path, string $path): bool;
+
+	/**
+	 * Copies a file of the host to the machine running `oz`, creating the directory; false on
+	 * failure, and then nothing is left at `$local_path`. The file is streamed, never held whole.
+	 */
+	public function download(string $path, string $local_path): bool;
 }

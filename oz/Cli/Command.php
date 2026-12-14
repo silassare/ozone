@@ -75,6 +75,20 @@ abstract class Command extends KliCommand
 	}
 
 	/**
+	 * Adds `--json` and `--json-stream` to the action: the second streams the action's events as
+	 * JSON lines while it runs ({@see Cli::writeJsonEvent()}), then answers as `--json` does, on one line.
+	 */
+	protected static function withJsonStreamSupport(KliAction $action): void
+	{
+		self::withJsonSupport($action);
+
+		$action->option(Cli::JSON_STREAM_OPTION)
+			->description('Stream the events as JSON lines while it runs, then the result on one line, for tools.')
+			->bool()
+			->def(false);
+	}
+
+	/**
 	 * Adds the options choosing the host an action acts on: this machine, or a server over SSH.
 	 */
 	protected static function withHostOptions(KliAction $action): void

@@ -18,6 +18,7 @@ use OZONE\Core\Auth\AuthUsersRepository;
 use OZONE\Core\Auth\Enums\AuthorizationState;
 use OZONE\Core\Columns\Types\TypeCC2;
 use OZONE\Core\Columns\Types\TypeUsername;
+use OZONE\Core\Columns\PersonalData;
 use OZONE\Core\Columns\TypeUtils;
 use OZONE\Core\Domains\Enums\CertificateHolder;
 use OZONE\Core\Domains\Enums\CertificateState;
@@ -63,6 +64,7 @@ return static function (NamespaceBuilder $ns): void {
 		// columns
 		$tb->column('name', new TypeUsername())
 			->setMetaKey('field.label', 'Username')
+			->setMetaKey(PersonalData::META, PersonalData::NAME->value)
 			->setMetaKey('api.doc.description', 'The unique username of the auth user');
 
 		// which auth user is this username for
@@ -424,6 +426,7 @@ return static function (NamespaceBuilder $ns): void {
 		// where this one went.
 		$tb->string('destination')->max(255)->default('')
 			->setMetaKey('field.label', 'Destination')
+			->setMetaKey(PersonalData::META, PersonalData::CONTACT->value)
 			->setMetaKey('api.doc.description', 'Where the message goes: an email address, a phone number, a device.');
 
 		$tb->string('locale')->max(16)->nullable()

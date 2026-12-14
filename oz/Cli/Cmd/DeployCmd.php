@@ -195,6 +195,8 @@ final class DeployCmd extends Command
 				project: $project,
 				env: $env,
 				env_group: (string) $args->get('env-group'),
+				note: (string) $args->get('note'),
+				before_live: (string) $args->get('before-live'),
 			);
 
 			$this->deploy($host, $root, $releaser, $uploads, $dry_run);
@@ -277,16 +279,35 @@ final class DeployCmd extends Command
 				}
 			}
 
-			$ran = $releaser->run($host, static function (ProvisionStep $step, string $state) use ($cli): void {
+			Cli::writeJsonEvent('started', [...$report, 'steps' => \array_map(
+				static fn (ProvisionStep $step): array => ['name' => $step->name, 'reason' => $step->reason],
+				$steps
+			)]);
+
+			$ran = $releaser->run($host, static function (
+				ProvisionStep $step,
+				string $state,
+				array $info = []
+			) use (
+				$cli
+			): void {
+				self::streamStep($step, $state, $info);
+
 				match ($state) {
 					'running'      => $cli->writeLn('> ' . $step->name),
-					'done'         => $cli->success('  ' . $step->name . ': ok'),
+					'done'         => $cli->success(\sprintf('  %s: ok (%.1f s)', $step->name, (float) ($info['duration'] ?? 0))),
+					'restoring'    => $cli->writeLn('> ' . $step->name),
+					'restored'     => '' === ($info['output'] ?? '')
+						? $cli->success('  ' . $step->name . ': the database was restored')
+						: $cli->error('  ' . $step->name . ': THE DATABASE WAS NOT RESTORED', true, null),
 					'rolling-back' => $cli->error(
 						'  ' . $step->name . ': failed after going live, rolling back',
 						true,
 						null
 					),
-					'failed'       => $cli->warn('  ' . $step->name . ': failed, the release stays live'),
+					'failed'       => Releaser::STEP_PRUNE === $step->name
+						? $cli->warn('  ' . $step->name . ': failed, the release stays live')
+						: $cli->error('  ' . $step->name . ': failed', true, null),
 					default        => null,
 				};
 			});
@@ -302,8 +323,14 @@ final class DeployCmd extends Command
 				'live'           => ReleaseLayout::currentRelease($root, $host),
 				'failed_step'    => \is_string($data['_step'] ?? null) ? $data['_step'] : null,
 				'rolled_back_to' => \is_string($data['_rolled_back'] ?? null) ? $data['_rolled_back'] : null,
+				'restored'       => \is_string($data['_restored'] ?? null) ? $data['_restored'] : null,
+				'restore_failed' => true === ($data['_restore_failed'] ?? false),
 				'maintenance_on' => true === ($data['_maintenance'] ?? false),
 				'output'         => \is_string($data['_output'] ?? null) ? $data['_output'] : '',
+				'duration'       => \is_float($data['_duration'] ?? null) ? $data['_duration'] : null,
+				'timings'        => \is_array($data['_timings'] ?? null) ? $data['_timings'] : [],
+				'log'            => ReleaseLayout::logFile($root, $name),
+				'record'         => ReleaseLayout::record($root, $name, $host),
 			], false, 1, $e->getMessage());
 		} finally {
 			// A copy uploaded is this run's own: it goes once the run is over, whatever the run did.
@@ -312,7 +339,7 @@ final class DeployCmd extends Command
 			}
 		}
 
-		$cli->success(\sprintf('Release %s is live (%d steps).', $name, \count($ran['steps'])));
+		$cli->success(\sprintf('Release %s is live (%d steps, %.1f s).', $name, \count($ran['steps']), $ran['duration']));
 
 		foreach ($ran['warnings'] as $warning) {
 			$cli->warn(\sprintf(
@@ -329,10 +356,48 @@ final class DeployCmd extends Command
 				...$report,
 				'live'     => $name,
 				'steps'    => $ran['steps'],
+				'timings'  => $ran['timings'],
+				'duration' => $ran['duration'],
+				'backup'   => $ran['backup'],
+				'log'      => $ran['log'],
 				'warnings' => $ran['warnings'],
 				'record'   => ReleaseLayout::record($root, $name, $host),
 			]);
 		}
+	}
+
+	/**
+	 * Says a step's event as a line of JSON, in JSON stream mode.
+	 *
+	 * @param array<string, mixed> $info
+	 */
+	private static function streamStep(ProvisionStep $step, string $state, array $info): void
+	{
+		match ($state) {
+			'running'      => Cli::writeJsonEvent('step_started', ['step' => $step->name, 'reason' => $step->reason]),
+			'done'         => Cli::writeJsonEvent('step_done', ['step' => $step->name, 'duration' => $info['duration'] ?? null]),
+			'failed'       => Releaser::STEP_PRUNE === $step->name
+				? Cli::writeJsonEvent('warning', [
+					'step'     => $step->name,
+					'duration' => $info['duration'] ?? null,
+					'output'   => $info['output'] ?? '',
+				])
+				: Cli::writeJsonEvent('step_failed', [
+					'step'     => $step->name,
+					'duration' => $info['duration'] ?? null,
+					'output'   => $info['output'] ?? '',
+				]),
+			'restoring'    => Cli::writeJsonEvent('restoring', ['step' => $step->name, 'file' => $info['file'] ?? null]),
+			'restored'     => Cli::writeJsonEvent('restored', [
+				'step'   => $step->name,
+				'file'   => $info['file'] ?? null,
+				'ok'     => '' === ($info['output'] ?? ''),
+				'output' => $info['output'] ?? '',
+			]),
+			'rolling-back' => Cli::writeJsonEvent('rolling_back', ['step' => $step->name, 'to' => $info['to'] ?? null]),
+			'rolled-back'  => Cli::writeJsonEvent('rolled_back', ['step' => $step->name, 'to' => $info['to'] ?? null]),
+			default        => null,
+		};
 	}
 
 	/**
@@ -375,15 +440,18 @@ final class DeployCmd extends Command
 	}
 
 	/**
-	 * Points `current` back at a previous release.
+	 * Points `current` back at a previous release, after restoring the database from the backup taken
+	 * before the migrations of the release left ({@see Releaser::backupToRestore()}); refused where
+	 * that backup is missing, unless `--code-only`, which moves the code alone.
 	 */
 	public function rollback(KliArgs $args): void
 	{
-		$cli  = $this->getCli();
-		$root = \rtrim((string) $args->get('root'), DS);
-		$to   = (string) $args->get('to');
-		$host = self::hostFromArgs($args);
-		$from = ReleaseLayout::currentRelease($root, $host);
+		$cli       = $this->getCli();
+		$root      = \rtrim((string) $args->get('root'), DS);
+		$to        = (string) $args->get('to');
+		$host      = self::hostFromArgs($args);
+		$from      = ReleaseLayout::currentRelease($root, $host);
+		$code_only = (bool) $args->get('code-only');
 
 		if ('' === $to) {
 			$to = (string) ReleaseLayout::previousRelease($root, $host);
@@ -395,6 +463,13 @@ final class DeployCmd extends Command
 			}
 		}
 
+		if (null === $from) {
+			$cli->error(\sprintf('Nothing is live in %s: there is nothing to roll back.', $root));
+
+			return;
+		}
+
+		$dry_run  = (bool) $args->get('dry-run');
 		$releaser = new Releaser(
 			$root,
 			'',
@@ -403,9 +478,11 @@ final class DeployCmd extends Command
 			5,
 			false,
 			null,
-			Utils::parseList((string) $args->get('restart'))
+			Utils::parseList((string) $args->get('restart')),
+			php: $code_only ? null : Process::hostPhpBinary($host, (string) $args->get('php')),
 		);
-		$steps    = $releaser->rollbackSteps($to, $host);
+		$restore  = $code_only ? null : $releaser->backupToRestore($from, $to, $host);
+		$steps    = $releaser->rollbackSteps($to, $host, $restore);
 
 		foreach ($steps as $step) {
 			$cli->writeLn(\sprintf('[%s] %s', $step->name, $step->reason));
@@ -415,11 +492,19 @@ final class DeployCmd extends Command
 			}
 		}
 
-		if ($args->get('dry-run')) {
+		$report = [
+			'root'      => $root,
+			'from'      => $from,
+			'to'        => $to,
+			'code_only' => $code_only,
+			'restored'  => $restore,
+		];
+
+		if ($dry_run) {
 			$cli->info('Nothing was run (--dry-run).');
 
 			if (Cli::inJsonMode()) {
-				$cli->writeJson(['root' => $root, 'from' => $from, 'live' => $from, 'to' => $to, 'dry_run' => true]);
+				$cli->writeJson([...$report, 'live' => $from, 'dry_run' => true]);
 			}
 
 			return;
@@ -430,18 +515,54 @@ final class DeployCmd extends Command
 				$output = '';
 
 				if (0 !== $host->run($command, $output)) {
-					$cli->error(\sprintf('Rollback failed on: %s', $command));
+					$message = Releaser::STEP_RESTORE === $step->name
+						? \sprintf('The database could not be restored, and nothing was rolled back: %s', \trim(\substr($output, -1000)))
+						: \sprintf('Rollback failed on: %s', $command);
+
+					if (Cli::inJsonMode()) {
+						$cli->writeJson(\array_merge($report, [
+							'live'        => ReleaseLayout::currentRelease($root, $host),
+							'restored'    => Releaser::STEP_RESTORE === $step->name ? null : $restore,
+							'failed_step' => $step->name,
+							'output'      => \substr($output, -2000),
+						]), false, 1, $message);
+					}
+
+					$cli->error($message);
 
 					return;
 				}
 			}
 		}
 
+		// Every release left says when it was left and for which: the history `releases` shows.
+		$releases = ReleaseLayout::releases($root, $host);
+		$at_to    = \array_search($to, $releases, true);
+		$at_from  = \array_search($from, $releases, true);
+
+		if (false !== $at_to && false !== $at_from && $at_from > $at_to) {
+			foreach (\array_slice($releases, $at_to + 1, $at_from - $at_to) as $left) {
+				ReleaseLayout::updateRecord($root, $left, ['rolled_back_at' => \time(), 'rolled_back_to' => $to], $host);
+			}
+		} else {
+			ReleaseLayout::updateRecord($root, $from, ['rolled_back_at' => \time(), 'rolled_back_to' => $to], $host);
+		}
+
 		$cli->success(\sprintf('Rolled back to %s.', $to));
-		$cli->info('A rollback does not undo a migration: check that the schema still fits this release.');
+
+		if (null !== $restore) {
+			$cli->info(\sprintf(
+				'The database was restored from the backup taken before the migrations of %s: what was written since is gone.',
+				$restore['release']
+			));
+		} elseif ($code_only) {
+			$cli->info('The database was left as it is (--code-only): check that the schema still fits this release.');
+		} else {
+			$cli->info('No release left behind ran migrations: the database was left as it is.');
+		}
 
 		if (Cli::inJsonMode()) {
-			$cli->writeJson(['root' => $root, 'from' => $from, 'live' => $to]);
+			$cli->writeJson([...$report, 'live' => $to]);
 		}
 	}
 
@@ -470,6 +591,7 @@ final class DeployCmd extends Command
 				'current'  => $deployed ? ReleaseLayout::currentRelease($root, $host) : null,
 				'releases' => $releases,
 				'records'  => Json::map($records),
+				'next'     => ReleaseLayout::nextNumbered($releases),
 			]);
 		}
 
@@ -684,7 +806,7 @@ final class DeployCmd extends Command
 	 *
 	 * @return array<string, mixed>
 	 */
-	private static function askRelease(HostInterface $host, string $dir, string $php, string $ask): array
+	public static function askRelease(HostInterface $host, string $dir, string $php, string $ask): array
 	{
 		$output  = '';
 		$command = \sprintf(
@@ -863,7 +985,18 @@ final class DeployCmd extends Command
 			->description('With --env-file: the group that may read it (0640); its owner alone (0600) by default.')
 			->string()
 			->def('');
-		self::withJsonSupport($run);
+		$run->option('before-live')
+			->description(
+				'A shell command run in the new release\'s project directory after its checks and before it'
+					. ' serves; {php} and {oz} stand for its PHP and its oz. Its failure stops the release.'
+			)
+			->string()
+			->def('');
+		$run->option('note')
+			->description('What the release is, in your words: kept in its record (`oz deploy releases`).')
+			->string()
+			->def('');
+		self::withJsonStreamSupport($run);
 		self::withHostOptions($run);
 		$run->handler($this->run(...));
 
@@ -882,6 +1015,14 @@ final class DeployCmd extends Command
 			->description('Print the steps and run nothing.')
 			->bool()
 			->def(false);
+		$rollback->option('code-only')
+			->description('Move the code alone and leave the database as it is, where no backup can put it back.')
+			->bool()
+			->def(false);
+		$rollback->option('php')
+			->description('The absolute path of the PHP command line on the host, which restores the database.')
+			->string()
+			->def('');
 		self::withJsonSupport($rollback);
 		self::withHostOptions($rollback);
 		$rollback->handler($this->rollback(...));

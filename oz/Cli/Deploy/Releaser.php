@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace OZONE\Core\Cli\Deploy;
 
+use OZONE\Core\Cli\Db\NativeDump;
 use OZONE\Core\Cli\Process;
 use OZONE\Core\Cli\Server\Interfaces\HostInterface;
 use OZONE\Core\Cli\Server\LocalHost;
@@ -100,6 +101,24 @@ final readonly class Releaser
 	public const string STEP_GO_LIVE = 'go-live';
 
 	/**
+	 * The step backing the database up before the migrations, into the deploy root's
+	 * {@see ReleaseLayout::BACKUPS}: what a rollback of the release restores.
+	 */
+	public const string STEP_BACKUP = 'backup';
+
+	/** The step applying the pending migrations. */
+	public const string STEP_MIGRATIONS = 'migrations';
+
+	/**
+	 * The step running the caller's own command on the new release ({@see self::__construct()}'s
+	 * `$before_live`): after the doctor, right before the swap.
+	 */
+	public const string STEP_BEFORE_LIVE = 'before-live';
+
+	/** The step a rollback restores the database in, from the backup of the release it leaves. */
+	public const string STEP_RESTORE = 'restore-db';
+
+	/**
 	 * The step removing the oldest releases: housekeeping, run once the release serves, whose
 	 * failure is reported and never undoes a release that went live.
 	 */
@@ -159,6 +178,10 @@ final readonly class Releaser
 	 *                                  deploy root's; never put in a command, nor in an error
 	 * @param string       $env_group  the group that may read that `.env` (`0640`); its owner alone
 	 *                                  (`0600`) when empty
+	 * @param string       $note       what the release is, in the operator's words, kept in its record
+	 * @param string       $before_live a shell command run in the release's project directory after
+	 *                                  the doctor and before the swap ({@see self::STEP_BEFORE_LIVE});
+	 *                                  `{php}` and `{oz}` in it are the release's PHP and `oz`, quoted
 	 */
 	public function __construct(
 		private string $root,
@@ -178,6 +201,8 @@ final readonly class Releaser
 		#[SensitiveParameter]
 		private ?string $env = null,
 		private string $env_group = '',
+		private string $note = '',
+		private string $before_live = '',
 	) {
 		if ('' !== $project && !self::isProjectDir($project)) {
 			throw new RuntimeException(\sprintf(
@@ -240,6 +265,14 @@ final readonly class Releaser
 	}
 
 	/**
+	 * The database backup this release takes before its migrations, or null when it runs none.
+	 */
+	public function backupFile(): ?string
+	{
+		return $this->migrations ? ReleaseLayout::backupFile($this->root, $this->releaseName()) : null;
+	}
+
+	/**
 	 * The steps of the release, in order.
 	 *
 	 * @return list<ProvisionStep>
@@ -257,9 +290,12 @@ final readonly class Releaser
 
 		$steps[] = new ProvisionStep(
 			'prepare',
-			'Create the deploy root, its releases directory and the shared state directories.',
+			'Create the deploy root, its releases and backups directories and the shared state directories.',
 			\array_merge(
-				[\sprintf('mkdir -p %s', \escapeshellarg(ReleaseLayout::releasesDir($this->root)))],
+				[
+					\sprintf('mkdir -p %s', \escapeshellarg(ReleaseLayout::releasesDir($this->root))),
+					\sprintf('mkdir -p %s', \escapeshellarg($root . DS . ReleaseLayout::BACKUPS)),
+				],
 				\array_map(
 					static fn (string $dir): string => \sprintf(
 						'mkdir -p %s',
@@ -386,12 +422,29 @@ final readonly class Releaser
 		}
 
 		if ($this->migrations) {
+			// After the maintenance is on, so nothing is written between the backup and the migrations
+			// that a restore would lose; kept beside the releases, where a rollback finds it.
 			$steps[] = new ProvisionStep(
-				'migrations',
-				'Apply the pending migrations, after backing the database up.',
+				self::STEP_BACKUP,
+				'Back the database up, so a rollback of this release can restore it.',
 				[
 					\sprintf(
-						'cd %s && %s %s migrations run',
+						'cd %s && %s %s db backup --file=%s',
+						\escapeshellarg($project),
+						$php,
+						\escapeshellarg($oz),
+						\escapeshellarg((string) $this->backupFile())
+					),
+				],
+				timeout: self::MIGRATIONS_TIMEOUT,
+			);
+
+			$steps[] = new ProvisionStep(
+				self::STEP_MIGRATIONS,
+				'Apply the pending migrations.',
+				[
+					\sprintf(
+						'cd %s && %s %s migrations run --skip-backup',
 						\escapeshellarg($project),
 						$php,
 						\escapeshellarg($oz)
@@ -424,6 +477,23 @@ final readonly class Releaser
 			'Check the release on this server (`oz doctor check`): a failed check stops it before it serves.',
 			[\sprintf('cd %s && %s %s doctor check', \escapeshellarg($project), $php, \escapeshellarg($oz))],
 		);
+
+		// The caller's own work on the new release, last before it serves: what it writes is there
+		// from the first request, and its failure stops the release like a failed migration.
+		if ('' !== $this->before_live) {
+			$steps[] = new ProvisionStep(
+				self::STEP_BEFORE_LIVE,
+				'Run the caller\'s own command on the new release, before it serves.',
+				[
+					\sprintf(
+						'cd %s && %s',
+						\escapeshellarg($project),
+						\str_replace(['{php}', '{oz}'], [$php, \escapeshellarg($oz)], $this->before_live)
+					),
+				],
+				timeout: self::MIGRATIONS_TIMEOUT,
+			);
+		}
 
 		// Everything that can fail has run. The swap is one atomic rename: `ln -sfn` on a temporary
 		// link then `mv -T`, because `ln -sfn` onto an existing symlink is not atomic everywhere.
@@ -479,39 +549,47 @@ final readonly class Releaser
 
 		$steps[] = new ProvisionStep(
 			self::STEP_PRUNE,
-			\sprintf('Remove the releases older than the last %d.', $this->keep),
-			[$this->pruneCommand()],
+			\sprintf('Remove the releases older than the last %d, and the backups of releases removed.', $this->keep),
+			[$this->pruneCommand(), $this->pruneBackupsCommand()],
 		);
 
 		return $steps;
 	}
 
 	/**
-	 * Rolls `current` back to a release, and restarts the services.
+	 * Rolls `current` back to a release, and restarts the services; first restoring the database
+	 * from a backup when one is given ({@see self::backupToRestore()}).
 	 *
-	 * @param string $to the release to go back to
+	 * @param string                                       $to      the release to go back to
+	 * @param null|array{release: string, file: string} $restore the backup to restore, and the
+	 *                                                              release whose `oz` restores it
 	 *
 	 * @return list<ProvisionStep>
 	 */
-	public function rollbackSteps(string $to, ?HostInterface $host = null): array
+	public function rollbackSteps(string $to, ?HostInterface $host = null, ?array $restore = null): array
 	{
+		$host ??= new LocalHost();
 		$release = ReleaseLayout::releaseDir($this->root, $to);
 		$current = ReleaseLayout::currentLink($this->root);
 
-		if (!($host ?? new LocalHost())->isDir($release)) {
+		if (!$host->isDir($release)) {
 			throw new RuntimeException(\sprintf('No such release: "%s".', $to));
 		}
 
-		$steps = [
-			new ProvisionStep(
-				'rollback',
-				\sprintf('Point %s back at %s.', ReleaseLayout::CURRENT, $to),
-				[
-					\sprintf('ln -sfn %s %s', \escapeshellarg($release), \escapeshellarg($current . '.new')),
-					\sprintf('mv -T %s %s', \escapeshellarg($current . '.new'), \escapeshellarg($current)),
-				],
-			),
-		];
+		$steps = [];
+
+		if (null !== $restore) {
+			$steps[] = $this->restoreStep($restore['release'], $restore['file'], $host);
+		}
+
+		$steps[] = new ProvisionStep(
+			'rollback',
+			\sprintf('Point %s back at %s.', ReleaseLayout::CURRENT, $to),
+			[
+				\sprintf('ln -sfn %s %s', \escapeshellarg($release), \escapeshellarg($current . '.new')),
+				\sprintf('mv -T %s %s', \escapeshellarg($current . '.new'), \escapeshellarg($current)),
+			],
+		);
 
 		if (!empty($this->restart)) {
 			$steps[] = new ProvisionStep(
@@ -525,17 +603,98 @@ final readonly class Releaser
 			);
 		}
 
-		// A rollback does not undo a migration: the schema of the release being restored has to
-		// still accept the data. That is a decision, not something to do silently.
 		return $steps;
 	}
 
 	/**
-	 * Runs the steps, rolling `current` back when one fails after the swap; but the prune, which
-	 * is reported and leaves the release live ({@see self::STEP_PRUNE}).
+	 * The backup a rollback from one release to an earlier one restores: that of the earliest
+	 * release left behind that took one, so the database is put back as it was before that
+	 * release's migrations. Null when none of the releases left ran migrations: the database is
+	 * already one the release gone back to reads.
 	 *
-	 * @return array{steps: list<string>, warnings: list<array{step: string, command: string, output: string}>}
-	 *               the names of the steps that ran, and what failed without undoing the release
+	 * @param string $from the live release
+	 * @param string $to   the release gone back to
+	 *
+	 * @return null|array{release: string, file: string}
+	 *
+	 * @throws RuntimeException when a release left does not say whether it changed the database (it
+	 *                          predates backups), its backup is gone or incomplete, or `$to` is
+	 *                          not before `$from`: each refused, saying `--code-only` moves the code alone
+	 */
+	public function backupToRestore(string $from, string $to, HostInterface $host): ?array
+	{
+		$releases = ReleaseLayout::releases($this->root, $host);
+		$at_from  = \array_search($from, $releases, true);
+		$at_to    = \array_search($to, $releases, true);
+
+		if (false === $at_from || false === $at_to || $at_to >= $at_from) {
+			throw new RuntimeException(\sprintf(
+				'"%s" is not a release before the live one, "%s": the database has no backup to go forward'
+					. ' to. Pass --code-only to move the code alone.',
+				$to,
+				$from
+			));
+		}
+
+		foreach (\array_slice($releases, $at_to + 1, $at_from - $at_to) as $left) {
+			$record = ReleaseLayout::record($this->root, $left, $host);
+
+			if (null === $record || false === $record['backup']) {
+				throw new RuntimeException(\sprintf(
+					'The release "%s" predates database backups: nothing says what its migrations changed,'
+						. ' so the database cannot be put back. Pass --code-only to move the code alone,'
+						. ' and the schema stays as it is.',
+					$left
+				));
+			}
+
+			if (null === $record['backup']) {
+				continue;
+			}
+
+			$file = $record['backup'];
+
+			if (!$host->exists($file) || !$host->exists($file . NativeDump::MARKER_SUFFIX)) {
+				throw new RuntimeException(\sprintf(
+					'The database backup of the release "%s" (%s) is missing or incomplete, so the database'
+						. ' cannot be put back as it was before its migrations. Pass --code-only to move the'
+						. ' code alone, and the schema stays as it is.',
+					$left,
+					$file
+				));
+			}
+
+			return ['release' => $left, 'file' => $file];
+		}
+
+		return null;
+	}
+
+	/**
+	 * Runs the steps.
+	 *
+	 * Once the database was backed up, a step that fails restores it, so the live release never
+	 * runs on a schema it was not written for: before the swap the old release is still serving
+	 * and gets its database back; after it, the database is restored, then `current` is pointed
+	 * back at the previous release. The prune alone is reported and leaves the release live
+	 * ({@see self::STEP_PRUNE}).
+	 *
+	 * The run is timed step by step and logged into the deploy root's logs, and the release's record
+	 * is completed with both, whether it went live or not.
+	 *
+	 * `$on_step` is told `(step, state, info)`: `running`, then `done` (info: `duration`) or
+	 * `failed` (info: `duration`, `output`); `restoring` and `restored` (info: `file`, and
+	 * `output` when the restore failed) around a restore; `rolling-back`, then `rolled-back` (info:
+	 * `to`).
+	 *
+	 * @return array{
+	 *     steps: list<string>,
+	 *     timings: list<array{name: string, duration: float}>,
+	 *     duration: float,
+	 *     log: string,
+	 *     backup: null|string,
+	 *     warnings: list<array{step: string, command: string, output: string}>
+	 * } the names of the steps that ran and their durations, and what failed without undoing the release
 	 */
 	public function run(HostInterface $host, ?callable $on_step = null): array
 	{
@@ -557,75 +716,137 @@ final readonly class Releaser
 		$previous = ReleaseLayout::currentRelease($this->root, $host);
 		$live     = false;
 		$held     = false;
+		$backed   = false;
 		$ran      = [];
+		$timings  = [];
+		$log      = [];
+		$started  = \microtime(true);
+		$notify   = static function (ProvisionStep $step, string $state, array $info = []) use ($on_step): void {
+			null !== $on_step && $on_step($step, $state, $info);
+		};
 
 		if ($this->maintenance && null !== $previous) {
 			$this->assertLiveReleaseKnowsMaintenance($host, $previous);
 		}
 
 		$name     = $this->releaseName();
+		$project  = $this->projectDir(ReleaseLayout::releaseDir($this->root, $name));
 		$warnings = [];
 
 		foreach ($this->steps() as $step) {
-			null !== $on_step && $on_step($step, 'running');
+			$notify($step, 'running');
+			$log[]     = \sprintf('> %s: %s', $step->name, $step->reason);
+			$step_from = \microtime(true);
 
 			if (self::STEP_ENV === $step->name && null !== $this->env) {
-				$this->writeEnv($host, $this->projectDir(ReleaseLayout::releaseDir($this->root, $name)));
+				$this->writeEnv($host, $project);
 			}
 
 			foreach ($step->commands as $command) {
 				$output = '';
+				$log[]  = '$ ' . $command;
+				$code   = $host->run($command, $output);
 
-				if (0 !== $host->run($command, $output)) {
-					// The release serves, and keeping one old release too many is no reason to take
-					// it down: said, and the rest of the step left for the next deploy.
-					if ($live && self::STEP_PRUNE === $step->name) {
-						$warnings[] = [
-							'step'    => $step->name,
-							'command' => $command,
-							'output'  => \substr($output, -2000),
-						];
-
-						null !== $on_step && $on_step($step, 'failed');
-
-						continue 2;
-					}
-
-					// Before the swap nothing is serving the new release, so failing here changes
-					// nothing. After it, the release is live and broken: put the old one back.
-					if ($live && null !== $previous) {
-						null !== $on_step && $on_step($step, 'rolling-back');
-
-						foreach ($this->rollbackSteps($previous, $host) as $back) {
-							foreach ($back->commands as $back_command) {
-								$host->run($back_command);
-							}
-						}
-					}
-
-					throw new RuntimeException(\sprintf(
-						'Deploy step "%s" failed on: %s%s%s',
-						$step->name,
-						$command,
-						self::tailOf($output),
-						$held ? \PHP_EOL . 'MAINTENANCE IS STILL ON: the database may be half migrated. Check'
-							. ' the live release, then run "oz maintenance off" in it.' : ''
-					), [
-						'_step'        => $step->name,
-						'_command'     => $command,
-						'_output'      => \substr($output, -2000),
-						'_rolled_back' => $live && null !== $previous ? $previous : false,
-						'_maintenance' => $held,
-					]);
+				if ('' !== \trim($output)) {
+					$log[] = \rtrim($output);
 				}
+
+				if (0 === $code) {
+					continue;
+				}
+
+				$duration = \round(\microtime(true) - $step_from, 3);
+				$tail     = \substr($output, -2000);
+
+				// The release serves, and keeping one old release too many is no reason to take it
+				// down: said, and the rest of the step left for the next deploy.
+				if ($live && self::STEP_PRUNE === $step->name) {
+					$warnings[] = ['step' => $step->name, 'command' => $command, 'output' => $tail];
+					$timings[]  = ['name' => $step->name, 'duration' => $duration];
+					$log[]      = \sprintf('! %s failed (exit %d), the release stays live', $step->name, $code);
+
+					$notify($step, 'failed', ['duration' => $duration, 'output' => $tail]);
+
+					continue 2;
+				}
+
+				$timings[] = ['name' => $step->name, 'duration' => $duration];
+				$log[]     = \sprintf('! %s failed (exit %d) after %.3f s', $step->name, $code, $duration);
+
+				$notify($step, 'failed', ['duration' => $duration, 'output' => $tail]);
+
+				// The database is put back once it was backed up, whatever failed after: a migration
+				// half applied, or a later step of a release whose migrations the old one cannot read.
+				$restored       = null;
+				$restore_failed = null;
+
+				if ($backed && null !== ($file = $this->backupFile())) {
+					$restore = $this->restoreStep($name, $file, $host);
+
+					$notify($restore, 'restoring', ['file' => $file]);
+
+					$restore_failed = $this->runQuietly($host, $restore, $log);
+					$restored       = null === $restore_failed ? $file : null;
+
+					$notify($restore, 'restored', ['file' => $file, 'output' => $restore_failed ?? '']);
+				}
+
+				// Before the swap nothing is serving the new release, so the code needs no change.
+				// After it, the release is live and broken: put the old one back.
+				$rolled_back = null;
+
+				if ($live && null !== $previous) {
+					$notify($step, 'rolling-back', ['to' => $previous]);
+
+					foreach ($this->rollbackSteps($previous, $host) as $back) {
+						$this->runQuietly($host, $back, $log);
+					}
+
+					$rolled_back = $previous;
+
+					$notify($step, 'rolled-back', ['to' => $previous]);
+				}
+
+				$this->finish($host, $name, $started, $timings, $log, [
+					'failed_step'    => $step->name,
+					'rolled_back_at' => null === $rolled_back ? null : \time(),
+					'rolled_back_to' => $rolled_back,
+				]);
+
+				throw new RuntimeException(\sprintf(
+					'Deploy step "%s" failed on: %s%s%s%s',
+					$step->name,
+					$command,
+					self::tailOf($output),
+					null === $restore_failed ? '' : \PHP_EOL . 'THE DATABASE WAS NOT RESTORED from ' . $this->backupFile()
+						. ': restore it with "oz db restore --file=' . $this->backupFile() . '". It said: '
+						. \trim(\substr($restore_failed, -500)),
+					$held ? \PHP_EOL . 'MAINTENANCE IS STILL ON: the database may be half migrated. Check'
+						. ' the live release, then run "oz maintenance off" in it.' : ''
+				), [
+					'_step'        => $step->name,
+					'_command'     => $command,
+					'_output'      => $tail,
+					'_rolled_back' => $rolled_back ?? false,
+					'_maintenance' => $held,
+					'_restored'    => $restored,
+					'_restore_failed' => null !== $restore_failed,
+					'_duration'    => \round(\microtime(true) - $started, 3),
+					'_timings'     => $timings,
+				]);
 			}
 
-			$ran[] = $step->name;
+			$duration  = \round(\microtime(true) - $step_from, 3);
+			$ran[]     = $step->name;
+			$timings[] = ['name' => $step->name, 'duration' => $duration];
+			$log[]     = \sprintf('  %s: ok (%.3f s)', $step->name, $duration);
 
-			null !== $on_step && $on_step($step, 'done');
+			$notify($step, 'done', ['duration' => $duration]);
 
 			if (self::STEP_GO_LIVE === $step->name) {
 				$live = true;
+			} elseif (self::STEP_BACKUP === $step->name) {
+				$backed = true;
 			} elseif (self::STEP_MAINTENANCE_ON === $step->name) {
 				$held = true;
 			} elseif (self::STEP_MAINTENANCE_OFF === $step->name) {
@@ -633,7 +854,102 @@ final readonly class Releaser
 			}
 		}
 
-		return ['steps' => $ran, 'warnings' => $warnings];
+		$duration = $this->finish($host, $name, $started, $timings, $log, []);
+
+		return [
+			'steps'    => $ran,
+			'timings'  => $timings,
+			'duration' => $duration,
+			'log'      => ReleaseLayout::logFile($this->root, $name),
+			'backup'   => $this->backupFile(),
+			'warnings' => $warnings,
+		];
+	}
+
+	/**
+	 * Restores the database from a backup, with the `oz` of a release (`oz db restore`).
+	 */
+	public function restoreStep(string $release, string $file, ?HostInterface $host = null): ProvisionStep
+	{
+		$project = ReleaseLayout::record($this->root, $release, $host)['project'] ?? $this->project;
+		$dir     = ReleaseLayout::releaseDir($this->root, $release) . ('' === $project ? '' : DS . $project);
+
+		return new ProvisionStep(
+			self::STEP_RESTORE,
+			\sprintf('Restore the database from the backup taken before the migrations of %s.', $release),
+			[
+				\sprintf(
+					'cd %s && %s %s db restore --file=%s',
+					\escapeshellarg($dir),
+					\escapeshellarg($this->php()),
+					\escapeshellarg($dir . DS . 'vendor' . DS . 'bin' . DS . 'oz'),
+					\escapeshellarg($file)
+				),
+			],
+			timeout: self::MIGRATIONS_TIMEOUT,
+		);
+	}
+
+	/**
+	 * Runs a step's commands to the end of the first that fails, logging them.
+	 *
+	 * @param list<string> $log
+	 *
+	 * @return null|string null when every command succeeded, else what the failed one printed
+	 */
+	private function runQuietly(HostInterface $host, ProvisionStep $step, array &$log): ?string
+	{
+		$log[] = \sprintf('> %s: %s', $step->name, $step->reason);
+
+		foreach ($step->commands as $command) {
+			$output = '';
+			$log[]  = '$ ' . $command;
+
+			if (0 !== $host->run($command, $output)) {
+				$log[] = \rtrim($output);
+				$log[] = \sprintf('! %s failed', $step->name);
+
+				return '' === $output ? 'exit status not 0' : $output;
+			}
+
+			'' === \trim($output) || $log[] = \rtrim($output);
+		}
+
+		$log[] = \sprintf('  %s: ok', $step->name);
+
+		return null;
+	}
+
+	/**
+	 * Writes the run's log, and completes the release's record with the steps' durations and the
+	 * run's: the record exists once its step ran, and a run that failed before it has none to complete.
+	 *
+	 * @param list<array{name: string, duration: float}> $timings
+	 * @param list<string>                               $log
+	 * @param array<string, mixed>                       $fields
+	 *
+	 * @return float the run's duration, in seconds
+	 */
+	private function finish(
+		HostInterface $host,
+		string $name,
+		float $started,
+		array $timings,
+		array $log,
+		array $fields
+	): float {
+		$duration = \round(\microtime(true) - $started, 3);
+		$log[]    = \sprintf('= %s after %.3f s', isset($fields['failed_step']) ? 'failed' : 'done', $duration);
+
+		$host->writeFile(ReleaseLayout::logFile($this->root, $name), \implode("\n", $log) . "\n");
+
+		ReleaseLayout::updateRecord($this->root, $name, [
+			'duration' => $duration,
+			'steps'    => $timings,
+			...$fields,
+		], $host);
+
+		return $duration;
 	}
 
 	/**
@@ -713,6 +1029,9 @@ final readonly class Releaser
 			'commit'  => null,
 			'project' => $this->project,
 			'made_at' => \time(),
+			'note'    => '' === $this->note ? null : $this->note,
+			'backup'  => $this->backupFile(),
+			'log'     => ReleaseLayout::logFile($this->root, $name),
 		];
 
 		if (self::SOURCE_REPOSITORY !== $source) {
@@ -726,11 +1045,17 @@ final readonly class Releaser
 		} else {
 			$record['commit'] = '@COMMIT@';
 
-			// A printf format: its own `%` doubled, then the commit's place made the one conversion.
+			// A printf format: its own `%` doubled and its own backslashes too (a JSON string escapes a
+			// quote or a line break with one, which printf would read), then the commit's place made the
+			// one conversion.
 			$format  = \str_replace(
 				'"@COMMIT@"',
 				'"%s"',
-				\str_replace('%', '%%', \json_encode($record, \JSON_UNESCAPED_SLASHES | \JSON_THROW_ON_ERROR))
+				\str_replace(
+					['\\', '%'],
+					['\\\\', '%%'],
+					\json_encode($record, \JSON_UNESCAPED_SLASHES | \JSON_THROW_ON_ERROR)
+				)
 			);
 			$command = \sprintf(
 				'printf %s "$(git --git-dir=%s rev-parse HEAD)" > %s',
@@ -807,16 +1132,32 @@ final readonly class Releaser
 	{
 		$dir = ReleaseLayout::releasesDir($this->root);
 
-		// `ls -1` sorted, all but the newest $keep, and never what `current` resolves to. A loop's
-		// status is its last command's, so a removal that fails before the last one is remembered
-		// and the group exits with it.
+		// `ls -1` in version order (`v10` after `v9`, as `ReleaseLayout::releases()` sorts), all
+		// but the newest $keep, and never what `current` resolves to. A loop's status is its last
+		// command's, so a removal that fails before the last one is remembered and the group exits
+		// with it.
 		return \sprintf(
-			'cd %s && ls -1 | sort | head -n -%d | { failed=0; while read -r old; do '
+			'cd %s && ls -1 | sort -V | head -n -%d | { failed=0; while read -r old; do '
 				. '[ "$(readlink -f %s)" = "$(readlink -f "$old")" ] || rm -rf -- "$old" || failed=1; done; '
 				. 'exit $failed; }',
 			\escapeshellarg($dir),
 			\max(1, $this->keep),
 			\escapeshellarg(ReleaseLayout::currentLink($this->root))
+		);
+	}
+
+	/**
+	 * Deletes the backups whose release is gone: a rollback restores only the backup of a release it
+	 * leaves, and it can only leave a release that is still there.
+	 */
+	private function pruneBackupsCommand(): string
+	{
+		return \sprintf(
+			'cd %s 2>/dev/null || exit 0; for f in *.dump; do [ -e "$f" ] || continue; '
+				. '[ -d %s/"${f%%.dump}" ] || rm -f -- "$f" "$f%s"; done; true',
+			\escapeshellarg(\rtrim($this->root, DS) . DS . ReleaseLayout::BACKUPS),
+			\escapeshellarg(ReleaseLayout::releasesDir($this->root)),
+			NativeDump::MARKER_SUFFIX
 		);
 	}
 

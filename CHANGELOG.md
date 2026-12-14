@@ -2,6 +2,18 @@
 
 ### Breaking changes
 
+- **`oz deploy rollback` restores the database**, from the backup the release it leaves took
+  before its migrations, then points `current` back; it refuses where that backup is missing or
+  cut short, or where a release left predates backups, unless `--code-only`, which moves the code
+  alone as before. A release that ran no migrations needs no restore. The answer gains `to`,
+  `code_only` and `restored` (`{release, file}` or null).
+- **A failed `oz deploy run` restores the database** once its `backup` step ran: before the swap
+  the old release keeps serving on its own database, after it the database is restored and then
+  `current` is put back. The failed answer gains `restored`, `restore_failed`, `duration`,
+  `timings`, `log` and `record`.
+- **`HostInterface::download()`**: a file of the host copied to this machine, streamed. A class
+  implementing the interface outside OZone has to add it.
+
 - **`DoCrypt` authenticates what it encrypts**: encrypt-then-MAC, an HMAC-SHA256 tag over the
   cypher's name, the IV and the ciphertext, under a key apart from the encryption key, checked in
   constant time before anything is decrypted. A message altered, cut, made under another pass
@@ -463,6 +475,46 @@
 - `oz_files` has a new column, `file_scan_state` (`FS\Enums\FileScanState`, default `unscanned`): projects must create and run a migration (`oz migrations create`, `oz migrations run`).
 
 ### Added
+
+- **`oz deploy run` backs the database up before the migrations**: a `backup` step, after
+  `maintenance-on` and right before `migrations` (which now runs `--skip-backup`), writes
+  `<root>/backups/<release>.dump` with `oz db backup --file`; the prune removes the backups of the
+  releases it removes.
+- **`oz deploy run --json-stream`**: one JSON line per event while the run goes (`started`,
+  `step_started`, `step_done` with its `duration`, `step_failed` with its `output`, `warning`,
+  `restoring`, `restored`, `rolling_back`, `rolled_back`), then the answer on one line. `--note`
+  keeps a note in the release's record. `--before-live=<command>` runs a command of the caller's in
+  the new release's project directory after the doctor and right before the swap (step
+  `before-live`; `{php}` and `{oz}` stand for the release's PHP and `oz`): its failure stops the
+  release and restores the database, as a failed migration does. The answer gains `timings`, `duration`, `backup` and `log`.
+- **A release's record** (`.oz-release.json`, `oz deploy releases --json`) holds `note`, `backup`,
+  `log` (the run's log, in the root's `.ozone/logs`), `duration`, `steps` (`[{name, duration}]`),
+  `failed_step`, `rolled_back_at` and `rolled_back_to`. `oz deploy releases --json` answers `next`:
+  the next `v<number>` name where every release is so named (`v1` for none), else null.
+- **`oz db backup` is whole or absent**: written beside its place and moved in once its tool
+  succeeded, it is not empty and it ends as a complete dump of its engine does (SQLite: the copy,
+  made with `VACUUM INTO`, passes `PRAGMA quick_check`); a record `<file>.done` then holds its
+  engine, size and SHA-256. `--file` names the file, `--json` answers it. The dumps pass the port,
+  read MySQL in one transaction without tablespaces, and write PostgreSQL without owner or grants
+  and with each object dropped first. **`oz db restore --file`** restores such a backup with the
+  engine's own tool (`mysql`, `psql`, the SQLite file replaced in one rename), refusing one without
+  its record or changed since.
+- **Personal columns**: a column's meta `personal` (`Columns\PersonalData`: `email`, `phone`,
+  `name`, `contact`, `date`, `secret`, or `['fixed' => value]`) marks what identifies a person and
+  what replaces it in a copy made anonymous. OZone marks its users' names, username, phone, email,
+  birth date (another day of its year), password (the hash of a password nobody knows: a user of
+  the copy signs in through a reset) and picture (none), and a message's destination.
+- **`oz project export` and `oz project import`**: a project's state copied into one `.tar.gz` and
+  back, each part chosen (`--db`, `--files`, `--secrets`, `--jobs`, `--sessions`, `--caches`).
+  The database goes as the engine's own dump (the default), as rows table by table in foreign-key
+  order that any engine reads, or both (`--format=native|portable|auto`); a native-only copy into
+  another engine, or anonymised, is refused and says to export with `--format=portable`; the files are `data/` and the files of
+  every other storage, an S3 bucket's included, read through the storage. The `.env` is sealed
+  under a key read from the standard input, and an import keeps the target's `OZ_DB_*` and
+  `OZ_MINIO_*` unless `--take-connections`. An import replaces the personal columns of a copy into this
+  machine (`--anonymise=auto|yes|no`), refuses a database holding rows without `--replace`, and
+  takes the jobs, the sessions and the secrets only when named. `--root` (with `--host`) copies
+  from or into a deploy root's live release; its `.env` is sealed and opened on this machine.
 
 - **`oz db drop`**, the opposite of `oz db create`, with its options (`--rdbms`, `--host`, `--port`,
   `--name`, `--user`, `--json`): on MySQL or PostgreSQL it drops the database and the user `create`
@@ -1270,6 +1322,9 @@
 
 ### Fixed
 
+- Releases named `vN` are ordered by number past nine: `ReleaseLayout::releases()` and the prune
+  sorted them as text, so `v10` came before `v9` and the previous release, the rollback's default
+  and the releases pruned were the wrong ones.
 - A failed `prune` after a release went live no longer rolls the release back: the step is reported
   and the release stays live. `Releaser::run()` answers `['steps' => ..., 'warnings' => ...]`
   instead of the list of steps, and `oz deploy run --json` carries `warnings`.

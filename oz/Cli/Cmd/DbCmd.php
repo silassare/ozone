@@ -32,6 +32,7 @@ use OZONE\Core\App\Db;
 use OZONE\Core\App\Settings;
 use OZONE\Core\Cli\Command;
 use OZONE\Core\Cli\Db\DatabaseAdmin;
+use OZONE\Core\Cli\Db\NativeDump;
 use OZONE\Core\Cli\Process;
 use OZONE\Core\Cli\Utils\Utils;
 use OZONE\Core\Exceptions\RuntimeException;
@@ -253,7 +254,24 @@ final class DbCmd extends Command
 			->dir()
 			->writable()
 			->def('.');
+		$backup->option('file', 'f')
+			->description('The file to write the backup to, instead of a new file in --dir.')
+			->string()
+			->def('');
+		self::withJsonSupport($backup);
 		$backup->handler($this->backup(...));
+
+		// action: restore a backup
+		$restore = $this->action(
+			'restore',
+			'Restore the whole database from a backup `oz db backup` made, which must be recorded as complete.'
+		);
+		$restore->option('file', 'f', [], 1)
+			->description('The backup file.')
+			->required()
+			->string(1);
+		self::withJsonSupport($restore);
+		$restore->handler($this->restore(...));
 
 		// action: source database
 		$source = $this->action('source', 'Run database query from source file.');
@@ -839,77 +857,55 @@ final class DbCmd extends Command
 	}
 
 	/**
-	 * Backup database.
+	 * Backs the database up with its engine's own tool ({@see NativeDump::dumpChecked()}): into
+	 * --file, or a file of its own in --dir. The dump is moved into place only once it is whole, and
+	 * a record beside it says so, which `oz db restore` asks for.
 	 */
 	private function backup(KliArgs $args): void
 	{
 		Utils::assertDatabaseAccess();
 
-		$dir    = (string) $args->get('dir');
-		$cli    = $this->getCli();
-		$rdbms  = db()->getType();
-		$fm     = FS::from($dir);
+		$cli   = $this->getCli();
+		$rdbms = db()->getType();
+		$file  = (string) $args->get('file');
 
-		match ($rdbms) {
-			MySQL::NAME      => $this->backupMySQL($cli, $fm),
-			PostgreSQL::NAME => $this->backupPostgreSQL($cli, $fm),
-			SQLite::NAME     => $this->backupSQLite($cli, $fm),
-			default          => throw new RuntimeException(\sprintf(
-				'database backup is not supported for "%s".',
-				$rdbms
-			)),
-		};
+		if ('' === $file) {
+			$file = FS::from((string) $args->get('dir'))
+				->resolve(\sprintf('%s.%s', Random::fileName('backup'), SQLite::NAME === $rdbms ? 'db' : 'sql'));
+		}
+
+		$made = NativeDump::dumpChecked($rdbms, db()->getConfig(), $file);
+
+		if ($args->get('json')) {
+			$cli->writeJson(['file' => $file, ...$made]);
+		}
+
+		$cli->success('database backup file created.')
+			->writeLn($file);
 	}
 
 	/**
-	 * Backup MySQL database using mysqldump.
+	 * Restores a backup `oz db backup` made, with the engine's own tool, over the whole database.
+	 *
+	 * Reached with the configuration alone, never the schema: what is restored is a database the
+	 * current schema may not describe (the one before a migration), and a half-migrated database may
+	 * not even load it.
 	 */
-	private function backupMySQL(Kli $cli, FilesManager $fm): void
+	private function restore(KliArgs $args): void
 	{
-		$outfile = $fm->resolve(\sprintf('%s.sql', Random::fileName('backup')));
-		$config  = db()->getConfig();
-		$pass    = $config->getDbPass();
+		Utils::assertProjectLoaded();
 
-		// The password goes in an option file and never on the command line: `ps` shows a command
-		// line to every user on the host, and a failure quotes it. Not in the environment either,
-		// which every child of the dump inherits. It is also what `-p` could not do: with an empty
-		// password that option made mysqldump prompt for one instead of running.
-		$credentials = '' === $pass ? null : self::mysqlOptionFile($pass);
+		$cli  = $this->getCli();
+		$file = (string) $args->get('file');
+		$db   = Db::new();
 
-		$cmd = [
-			'mysqldump',
-			// Before every other option, as mysqldump reads it. Extra and not `--defaults-file`, so
-			// the host's own option files are still read.
-			...(null === $credentials ? [] : ['--defaults-extra-file=' . $credentials]),
-			'-h' . $config->getDbHost(),
-			'-u' . $config->getDbUser(),
-			$config->getDbName(),
-			'--result-file=' . $outfile,
-		];
+		NativeDump::restoreChecked($db->getType(), $db->getConfig(), $file);
 
-		$process = new Process($cmd);
-
-		try {
-			$process->run();
-		} finally {
-			null === $credentials || \unlink($credentials);
+		if ($args->get('json')) {
+			$cli->writeJson(['file' => $file, 'engine' => $db->getType()]);
 		}
 
-		if ($process->isSuccessful()) {
-			$cli->success('database backup file created.')
-				->writeLn($outfile);
-		} else {
-			// A dump of a large database is what a host short of memory kills, and the tool itself
-			// then says nothing at all.
-			throw new RuntimeException(\sprintf(
-				'unable to backup database%s.',
-				null !== ($killed = $process->killedPhrase()) ? ': mysqldump was ' . $killed : ''
-			), [
-				'mysqldump_error'     => $process->getErrorOutput(),
-				'mysqldump_exit_code' => $process->getExitCode(),
-				'mysqldump_signal'    => $process->killedBy(),
-			]);
-		}
+		$cli->success(\sprintf('The database was restored from %s.', $file));
 	}
 
 	/**
@@ -923,7 +919,7 @@ final class DbCmd extends Command
 	 *
 	 * The caller deletes it: it exists for the length of one dump.
 	 */
-	private static function mysqlOptionFile(string $password): string
+	public static function mysqlOptionFile(#[SensitiveParameter] string $password): string
 	{
 		$path = \sys_get_temp_dir() . DS . Random::fileName('oz-mysql') . '.cnf';
 		// Exclusive: the name is random, and a file that somehow exists is not one to write a
@@ -946,74 +942,5 @@ final class DbCmd extends Command
 		\fclose($file);
 
 		return $path;
-	}
-
-	/**
-	 * Backup PostgreSQL database using pg_dump.
-	 */
-	private function backupPostgreSQL(Kli $cli, FilesManager $fm): void
-	{
-		$outfile = $fm->resolve(\sprintf('%s.sql', Random::fileName('backup')));
-		$config  = db()->getConfig();
-
-		$env = [];
-
-		if (!empty($config->getDbPass())) {
-			$env['PGPASSWORD'] = $config->getDbPass();
-		}
-
-		$cmd = [
-			'pg_dump',
-			'-h',
-			$config->getDbHost(),
-			'-U',
-			$config->getDbUser(),
-			'-d',
-			$config->getDbName(),
-			'-f',
-			$outfile,
-		];
-
-		$process = new Process($cmd, env: $env);
-		$process->run();
-
-		if ($process->isSuccessful()) {
-			$cli->success('database backup file created.')
-				->writeLn($outfile);
-		} else {
-			throw new RuntimeException(\sprintf(
-				'unable to backup database%s.',
-				null !== ($killed = $process->killedPhrase()) ? ': pg_dump was ' . $killed : ''
-			), [
-				'pg_dump_error'     => $process->getErrorOutput(),
-				'pg_dump_exit_code' => $process->getExitCode(),
-				'pg_dump_signal'    => $process->killedBy(),
-			]);
-		}
-	}
-
-	/**
-	 * Backup SQLite database by copying the database file.
-	 */
-	private function backupSQLite(Kli $cli, FilesManager $fm): void
-	{
-		$config  = db()->getConfig();
-		$db_file = $config->getDbHost();
-
-		if (':memory:' === $db_file || !\file_exists($db_file)) {
-			throw new RuntimeException('unable to backup in-memory or missing SQLite database.');
-		}
-
-		$outfile = $fm->resolve(\sprintf('%s.db', Random::fileName('backup')));
-
-		if (!\copy($db_file, $outfile)) {
-			throw new RuntimeException('unable to backup SQLite database file.', [
-				'source' => $db_file,
-				'dest'   => $outfile,
-			]);
-		}
-
-		$cli->success('database backup file created.')
-			->writeLn($outfile);
 	}
 }

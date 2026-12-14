@@ -382,9 +382,10 @@ final class ReleaserTest extends TestCase
 
 		self::assertIsInt($on);
 		self::assertIsInt($off);
-		// Right before the migrations: everything that does not touch the schema ran while the live
-		// release still served.
-		self::assertSame((int) \array_search('migrations', $names, true) - 1, $on);
+		// Right before the backup the migrations follow: everything that does not touch the schema ran
+		// while the live release still served, and nothing is written between the backup and them.
+		self::assertSame((int) \array_search(Releaser::STEP_BACKUP, $names, true) - 1, $on);
+		self::assertSame((int) \array_search('migrations', $names, true) - 2, $on);
 		self::assertSame((int) \array_search('orm', $names, true) + 1, $on);
 		// Off once the new release is live and its workers restarted, and before the health check,
 		// which reaches the release as anyone does.
@@ -615,6 +616,354 @@ final class ReleaserTest extends TestCase
 			@\rmdir(ReleaseLayout::releasesDir($root));
 			@\rmdir($root);
 		}
+	}
+
+	/**
+	 * Once the maintenance holds, and right before the migrations: nothing is written between the
+	 * backup and the migrations that a restore would lose, and the migrations take none of their own.
+	 */
+	public function testTheDatabaseIsBackedUpIntoTheDeployRootRightBeforeTheMigrations(): void
+	{
+		$releaser = new Releaser(self::ROOT, self::REPO, release: 'v7', maintenance: true);
+		$names    = self::stepNames($releaser);
+		$backup   = \array_search(Releaser::STEP_BACKUP, $names, true);
+
+		self::assertIsInt($backup);
+		self::assertSame(Releaser::STEP_MIGRATIONS, $names[$backup + 1] ?? null);
+		self::assertSame(Releaser::STEP_MAINTENANCE_ON, $names[\max(0, $backup - 1)]);
+		self::assertSame(self::ROOT . '/backups/v7.dump', $releaser->backupFile());
+		self::assertStringContainsString(
+			"db backup --file='/srv/app/backups/v7.dump'",
+			self::commandsOf($releaser, Releaser::STEP_BACKUP)[0]
+		);
+		self::assertStringEndsWith('migrations run --skip-backup', self::commandsOf($releaser, Releaser::STEP_MIGRATIONS)[0]);
+
+		$without = new Releaser(self::ROOT, self::REPO, migrations: false);
+
+		self::assertNotContains(Releaser::STEP_BACKUP, self::stepNames($without));
+		self::assertNull($without->backupFile());
+	}
+
+	/**
+	 * A note holding what a JSON string escapes (a quote, a backslash, a line break) is kept as it was
+	 * written: the record of a checkout is a printf format, which reads a backslash as its own.
+	 */
+	public function testTheRecordKeepsTheNoteAsWritten(): void
+	{
+		$root = \sys_get_temp_dir() . \DIRECTORY_SEPARATOR . 'oz_note_' . \bin2hex(\random_bytes(6));
+		$host = new LocalHost();
+		$note = "Fix \"checkout\"\nC:\\path 100%";
+
+		try {
+			$git = ReleaseLayout::releaseDir($root, 'n1');
+
+			\mkdir($git, 0o775, true);
+			self::mustRun($host, \sprintf(
+				'cd %s && git init --quiet && git -c user.email=t@example.com -c user.name=T commit --quiet'
+					. ' --allow-empty -m first',
+				\escapeshellarg($git)
+			));
+			self::mustRun($host, self::commandsOf(
+				new Releaser($root, self::REPO, release: 'n1', note: $note),
+				Releaser::STEP_RECORD
+			)[0]);
+
+			$record = ReleaseLayout::record($root, 'n1');
+
+			self::assertNotNull($record);
+			self::assertSame($note, $record['note']);
+			self::assertSame(ReleaseLayout::backupFile($root, 'n1'), $record['backup']);
+			self::assertSame(ReleaseLayout::logFile($root, 'n1'), $record['log']);
+		} finally {
+			$host->run(\sprintf('rm -rf %s', \escapeshellarg($root)));
+		}
+	}
+
+	/**
+	 * A run is timed step by step, logged, and its record completed; a step failing once the
+	 * database is backed up restores it, with the `oz` of the release that took the backup, and a
+	 * release that never went live leaves `current` where it was.
+	 */
+	public function testAFailureAfterTheBackupRestoresTheDatabase(): void
+	{
+		[$root, $tree, $calls] = self::fakeRoot();
+		$host                  = new LocalHost();
+
+		try {
+			$first = self::fakeRelease($root, $tree, 'v1')->run($host);
+
+			self::assertSame(ReleaseLayout::releaseDir($root, 'v1'), \readlink(ReleaseLayout::currentLink($root)));
+			self::assertFileExists($root . '/backups/v1.dump');
+			self::assertContains(Releaser::STEP_BACKUP, $first['steps']);
+			self::assertSame($root . '/backups/v1.dump', $first['backup']);
+			self::assertFileExists($first['log']);
+			self::assertStringContainsString('> backup:', (string) \file_get_contents($first['log']));
+
+			$record = ReleaseLayout::record($root, 'v1');
+
+			self::assertNotNull($record);
+			self::assertSame('Fast', $record['note']);
+			self::assertIsFloat($record['duration']);
+			self::assertSame($first['steps'], \array_column((array) $record['steps'], 'name'));
+
+			// The doctor refuses the second release: its backup is restored, and v1 serves on.
+			\touch($tree . '/fail-doctor');
+
+			try {
+				self::fakeRelease($root, $tree, 'v2')->run($host);
+				self::fail('The doctor was to fail the release.');
+			} catch (RuntimeException $e) {
+				$data = $e->getData(true);
+
+				self::assertSame(Releaser::STEP_DOCTOR, $data['_step']);
+				self::assertSame($root . '/backups/v2.dump', $data['_restored']);
+				self::assertFalse($data['_rolled_back']);
+			}
+
+			self::assertStringContainsString('db restore --file=' . $root . '/backups/v2.dump', (string) \file_get_contents($calls));
+			self::assertSame(ReleaseLayout::releaseDir($root, 'v1'), \readlink(ReleaseLayout::currentLink($root)));
+			self::assertSame(Releaser::STEP_DOCTOR, ReleaseLayout::record($root, 'v2')['failed_step'] ?? null);
+		} finally {
+			$host->run(\sprintf('rm -rf %1$s %2$s %2$s-*.tar.gz', \escapeshellarg($root), \escapeshellarg($tree)));
+		}
+	}
+
+	/**
+	 * Failing after the swap, the database is restored, then the previous release is put back, and
+	 * the record of the release left says when and for which.
+	 */
+	public function testAFailureAfterGoingLiveRestoresThenRollsBack(): void
+	{
+		[$root, $tree, $calls] = self::fakeRoot();
+		$host                  = new LocalHost();
+
+		try {
+			self::fakeRelease($root, $tree, 'v1')->run($host);
+
+			try {
+				self::fakeRelease($root, $tree, 'v2', 'http://127.0.0.1:1/health')->run($host);
+				self::fail('The health check was to fail.');
+			} catch (RuntimeException $e) {
+				$data = $e->getData(true);
+
+				self::assertSame('health', $data['_step']);
+				self::assertSame('v1', $data['_rolled_back']);
+				self::assertSame($root . '/backups/v2.dump', $data['_restored']);
+			}
+
+			self::assertStringContainsString('db restore --file=' . $root . '/backups/v2.dump', (string) \file_get_contents($calls));
+			self::assertSame(ReleaseLayout::releaseDir($root, 'v1'), \readlink(ReleaseLayout::currentLink($root)));
+
+			$record = ReleaseLayout::record($root, 'v2');
+
+			self::assertSame('v1', $record['rolled_back_to'] ?? null);
+			self::assertEqualsWithDelta(\time(), (int) ($record['rolled_back_at'] ?? 0), 60);
+		} finally {
+			$host->run(\sprintf('rm -rf %1$s %2$s %2$s-*.tar.gz', \escapeshellarg($root), \escapeshellarg($tree)));
+		}
+	}
+
+	/**
+	 * A rollback restores the backup of the earliest release it leaves that took one; it refuses where
+	 * that backup is gone or cut short, where a release left predates backups, and where it would go
+	 * forward; and restores nothing where no release left ran migrations.
+	 */
+	public function testTheBackupARollbackRestoresIsThatOfTheEarliestReleaseLeft(): void
+	{
+		$root = \sys_get_temp_dir() . \DIRECTORY_SEPARATOR . 'oz_restore_' . \bin2hex(\random_bytes(6));
+		$host = new LocalHost();
+		$file = ReleaseLayout::backupFile($root, 'v2');
+		$make = static function (string $name, array $fields) use ($root): void {
+			\mkdir(ReleaseLayout::releaseDir($root, $name), 0o775, true);
+			\file_put_contents(
+				ReleaseLayout::recordFile($root, $name),
+				\json_encode(['source' => 'dist', 'made_at' => 1, ...$fields], \JSON_THROW_ON_ERROR)
+			);
+		};
+
+		try {
+			$make('v1', ['backup' => null]);
+			$make('v2', ['backup' => $file]);
+			$make('v3', ['backup' => null]);
+			\mkdir(\dirname($file), 0o775, true);
+			\file_put_contents($file, 'dump');
+			\file_put_contents($file . '.done', '{}');
+
+			$releaser = new Releaser($root, self::REPO);
+
+			self::assertSame(['release' => 'v2', 'file' => $file], $releaser->backupToRestore('v3', 'v1', $host));
+			self::assertNull($releaser->backupToRestore('v3', 'v2', $host), 'v3 ran no migrations');
+
+			foreach ([['v1', 'v3'], ['v2', 'v2']] as [$from, $to]) {
+				try {
+					$releaser->backupToRestore($from, $to, $host);
+					self::fail('Going forward, or nowhere, has no backup.');
+				} catch (RuntimeException $e) {
+					self::assertStringContainsString('--code-only', $e->getMessage());
+				}
+			}
+
+			\unlink($file . '.done');
+
+			try {
+				$releaser->backupToRestore('v3', 'v1', $host);
+				self::fail('A backup cut short is refused.');
+			} catch (RuntimeException $e) {
+				self::assertStringContainsString('missing or incomplete', $e->getMessage());
+			}
+
+			\file_put_contents(ReleaseLayout::recordFile($root, 'v3'), '{"source":"dist","made_at":1}');
+
+			try {
+				$releaser->backupToRestore('v3', 'v2', $host);
+				self::fail('A release that predates backups is refused.');
+			} catch (RuntimeException $e) {
+				self::assertStringContainsString('predates database backups', $e->getMessage());
+			}
+		} finally {
+			$host->run(\sprintf('rm -rf %s', \escapeshellarg($root)));
+		}
+	}
+
+	/**
+	 * The caller's command runs on the new release after its checks and right before the swap, with
+	 * the release's PHP and `oz` for `{php}` and `{oz}`; failing, it stops the release as a failed
+	 * migration does: the database is restored and `current` stays where it was.
+	 */
+	public function testACommandBeforeLiveRunsLastBeforeTheSwapAndStopsTheReleaseWhenItFails(): void
+	{
+		$releaser = new Releaser(self::ROOT, self::REPO, release: 'v9', php: '/usr/bin/php', before_live: '{php} {oz} design apply');
+		$names    = self::stepNames($releaser);
+		$at       = \array_search(Releaser::STEP_BEFORE_LIVE, $names, true);
+
+		self::assertIsInt($at);
+		self::assertSame(Releaser::STEP_DOCTOR, $names[\max(0, $at - 1)]);
+		self::assertSame(Releaser::STEP_GO_LIVE, $names[$at + 1] ?? null);
+		self::assertSame(
+			"cd '/srv/app/releases/v9' && '/usr/bin/php' '/srv/app/releases/v9/vendor/bin/oz' design apply",
+			self::commandsOf($releaser, Releaser::STEP_BEFORE_LIVE)[0]
+		);
+		self::assertNotContains(Releaser::STEP_BEFORE_LIVE, self::stepNames(new Releaser(self::ROOT, self::REPO)));
+
+		[$root, $tree, $calls] = self::fakeRoot();
+		$host                  = new LocalHost();
+
+		try {
+			self::fakeRelease($root, $tree, 'v1')->run($host);
+
+			$tar = $tree . '-v2.tar.gz';
+			$host->run(\sprintf('tar -czf %s -C %s .', \escapeshellarg($tar), \escapeshellarg($tree)));
+
+			try {
+				new Releaser($root, '', '', 'v2', php: '/bin/sh', archive: $tar, prebuilt: true, before_live: 'exit 3')
+					->run($host);
+				self::fail('The command before live was to fail the release.');
+			} catch (RuntimeException $e) {
+				$data = $e->getData(true);
+
+				self::assertSame(Releaser::STEP_BEFORE_LIVE, $data['_step']);
+				self::assertSame($root . '/backups/v2.dump', $data['_restored']);
+				self::assertFalse($data['_rolled_back']);
+			}
+
+			self::assertStringContainsString('db restore --file=' . $root . '/backups/v2.dump', (string) \file_get_contents($calls));
+			self::assertSame(ReleaseLayout::releaseDir($root, 'v1'), \readlink(ReleaseLayout::currentLink($root)));
+			self::assertSame(Releaser::STEP_BEFORE_LIVE, ReleaseLayout::record($root, 'v2')['failed_step'] ?? null);
+		} finally {
+			$host->run(\sprintf('rm -rf %1$s %2$s %2$s-*.tar.gz', \escapeshellarg($root), \escapeshellarg($tree)));
+		}
+	}
+
+	public function testTheNextNumberedReleaseFollowsTheHighestNumber(): void
+	{
+		self::assertSame('v1', ReleaseLayout::nextNumbered([]));
+		self::assertSame('v11', ReleaseLayout::nextNumbered(['v1', 'v10', 'v9']));
+		self::assertNull(ReleaseLayout::nextNumbered(['v1', '20260101000000']), 'a release named otherwise');
+		self::assertNull(ReleaseLayout::nextNumbered(['v01']));
+	}
+
+	/**
+	 * Releases named `vN` keep their order past nine: as text, `v10` sorts before `v9`, and the
+	 * prune would keep `v8` and the rollback go back to `v10`'s neighbour by name.
+	 */
+	public function testReleasesNamedByNumberAreOrderedByNumber(): void
+	{
+		[$root, $tree] = self::fakeRoot();
+		$host          = new LocalHost();
+
+		try {
+			foreach (['v8', 'v9'] as $name) {
+				\mkdir(ReleaseLayout::releaseDir($root, $name), 0o775, true);
+			}
+
+			\symlink(ReleaseLayout::releaseDir($root, 'v9'), ReleaseLayout::currentLink($root));
+
+			self::fakeRelease($root, $tree, 'v10', keep: 2)->run($host);
+
+			self::assertSame(['v9', 'v10'], ReleaseLayout::releases($root), 'the prune keeps the two newest');
+			self::assertSame('v10', ReleaseLayout::currentRelease($root));
+			self::assertSame('v9', ReleaseLayout::previousRelease($root));
+		} finally {
+			$host->run(\sprintf('rm -rf %1$s %2$s %2$s-*.tar.gz', \escapeshellarg($root), \escapeshellarg($tree)));
+		}
+	}
+
+	/**
+	 * A deploy root, the tree its releases are made of, and the file the tree's `oz` writes its calls
+	 * to. The `oz` is a shell script, run by `/bin/sh` given as the release's PHP: it makes a backup
+	 * as `oz db backup` does (the dump and its record), and fails the doctor while `fail-doctor` is
+	 * in the tree.
+	 *
+	 * @return array{string, string, string}
+	 */
+	private static function fakeRoot(): array
+	{
+		$root  = \sys_get_temp_dir() . \DIRECTORY_SEPARATOR . 'oz_backup_' . \bin2hex(\random_bytes(6));
+		$tree  = $root . '-tree';
+		$calls = $tree . '/calls';
+
+		\mkdir($root, 0o775, true);
+		\mkdir($tree . '/vendor/bin', 0o775, true);
+		\touch($root . '/.env');
+		\file_put_contents($tree . '/vendor/bin/oz', \sprintf(
+			<<<'SH'
+				echo "$*" >> %1$s
+				case "$1 $2" in
+				"db backup") f="${3#--file=}"; printf dump > "$f" && printf '{}' > "$f.done" ;;
+				"doctor check") [ -e %2$s ] && exit 1 ;;
+				esac
+				exit 0
+				SH,
+			\escapeshellarg($calls),
+			\escapeshellarg($tree . '/fail-doctor')
+		));
+
+		return [$root, $tree, $calls];
+	}
+
+	private static function fakeRelease(
+		string $root,
+		string $tree,
+		string $name,
+		?string $health = null,
+		int $keep = 5,
+	): Releaser {
+		$tar = $tree . '-' . $name . '.tar.gz';
+
+		new LocalHost()->run(\sprintf('tar -czf %s -C %s .', \escapeshellarg($tar), \escapeshellarg($tree)));
+
+		return new Releaser(
+			$root,
+			'',
+			'',
+			$name,
+			keep: $keep,
+			health_url: $health,
+			php: '/bin/sh',
+			archive: $tar,
+			prebuilt: true,
+			note: 'Fast',
+		);
 	}
 
 	private static function mustRun(LocalHost $host, string $command): void
