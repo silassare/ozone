@@ -496,6 +496,60 @@ final class ReleaserTest extends TestCase
 		}
 	}
 
+	/**
+	 * A release that cannot be removed before the last one pruned is still said: the loop's own
+	 * status is only its last removal's, which succeeds here.
+	 */
+	public function testAPruneFailingBeforeItsLastRemovalIsStillReported(): void
+	{
+		if (\function_exists('posix_geteuid') && 0 === \posix_geteuid()) {
+			self::markTestSkipped('Root removes a directory its owner cannot: the prune would not fail.');
+		}
+
+		$host   = new LocalHost();
+		$root   = \sys_get_temp_dir() . \DIRECTORY_SEPARATOR . 'oz_prune_' . \bin2hex(\random_bytes(6));
+		$tree   = $root . '-tree';
+		$tar    = $root . '.tar.gz';
+		$locked = ReleaseLayout::releaseDir($root, '20260101000000');
+		$prev   = ReleaseLayout::releaseDir($root, '20260102000000');
+
+		try {
+			self::mustRun($host, \sprintf(
+				'mkdir -p %1$s %2$s/locked %3$s && touch %2$s/locked/file %1$s/index.php && chmod 555 %2$s/locked'
+					. ' && ln -s %3$s %4$s && touch %5$s/.env && tar -czf %6$s -C %1$s .',
+				\escapeshellarg($tree),
+				\escapeshellarg($locked),
+				\escapeshellarg($prev),
+				\escapeshellarg(ReleaseLayout::currentLink($root)),
+				\escapeshellarg($root),
+				\escapeshellarg($tar)
+			));
+
+			$ran = new Releaser(
+				$root,
+				'',
+				'',
+				'20260103000000',
+				keep: 1,
+				migrations: false,
+				php: '/bin/true',
+				archive: $tar,
+				prebuilt: true,
+			)->run($host);
+
+			self::assertDirectoryDoesNotExist($prev);
+			self::assertCount(1, $ran['warnings']);
+			self::assertSame(Releaser::STEP_PRUNE, $ran['warnings'][0]['step']);
+		} finally {
+			$host->run(\sprintf(
+				'chmod -R u+w %1$s; rm -rf %1$s %2$s %3$s',
+				\escapeshellarg($root),
+				\escapeshellarg($tree),
+				\escapeshellarg($tar)
+			));
+		}
+	}
+
 	public function testTheReleaseNameIsSortableAndOverridable(): void
 	{
 		self::assertMatchesRegularExpression('~^\d{14}$~', new Releaser(self::ROOT, self::REPO)->releaseName());

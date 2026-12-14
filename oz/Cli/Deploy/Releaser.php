@@ -807,10 +807,13 @@ final readonly class Releaser
 	{
 		$dir = ReleaseLayout::releasesDir($this->root);
 
-		// `ls -1` sorted, all but the newest $keep, and never what `current` resolves to.
+		// `ls -1` sorted, all but the newest $keep, and never what `current` resolves to. A loop's
+		// status is its last command's, so a removal that fails before the last one is remembered
+		// and the group exits with it.
 		return \sprintf(
-			'cd %s && ls -1 | sort | head -n -%d | while read -r old; do '
-				. '[ "$(readlink -f %s)" = "$(readlink -f "$old")" ] || rm -rf -- "$old"; done',
+			'cd %s && ls -1 | sort | head -n -%d | { failed=0; while read -r old; do '
+				. '[ "$(readlink -f %s)" = "$(readlink -f "$old")" ] || rm -rf -- "$old" || failed=1; done; '
+				. 'exit $failed; }',
 			\escapeshellarg($dir),
 			\max(1, $this->keep),
 			\escapeshellarg(ReleaseLayout::currentLink($this->root))
