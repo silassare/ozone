@@ -158,6 +158,40 @@ final class ProjectBuilderTest extends TestCase
 		self::assertDirectoryExists($build . InstanceLayout::releaseKey($this->dir . '/releases/r2'));
 	}
 
+	/**
+	 * A deploy whose project is a directory inside the release (`oz deploy run --project=app`): each
+	 * release's build directory is named after that directory, and both cleanups find them there.
+	 */
+	public function testBothCleanupsActWhereTheProjectIsADirectoryOfTheRelease(): void
+	{
+		$project = fn (string $release): string => $this->dir . '/releases/' . $release . '/app';
+
+		// r1 is live, r2 is the one being built, r3 was removed without its build directory.
+		foreach (['r1', 'r2', 'r3'] as $release) {
+			\mkdir($project($release), 0o775, true);
+			\symlink($this->dir . '/.ozone', $project($release) . '/.ozone');
+			$this->writeList($project($release), $release);
+		}
+
+		\symlink($this->dir . '/releases/r1', $this->dir . '/current');
+
+		$build = $this->dir . '/.ozone/build/';
+		$gone  = $build . InstanceLayout::releaseKey($project('r3'));
+
+		self::remove($this->dir . '/releases/r3');
+
+		\mkdir($build . 'plugins/OZONE/Core/Db', 0o775, true);
+		\file_put_contents($build . 'plugins/OZONE/Core/Db/Old.php', "<?php\n");
+
+		self::assertSame(1, ProjectBuilder::pruneOrphans($project('r2')));
+		self::assertDirectoryDoesNotExist($gone);
+		self::assertDirectoryExists($build . InstanceLayout::releaseKey($project('r1')));
+		self::assertDirectoryExists($build . InstanceLayout::releaseKey($project('r2')));
+
+		self::assertSame(1, ProjectBuilder::pruneUnkeyed($project('r2')));
+		self::assertDirectoryDoesNotExist($build . 'plugins');
+	}
+
 	public function testAProjectOutsideADeployRootPrunesNothing(): void
 	{
 		$this->writeList($this->dir, 'project');

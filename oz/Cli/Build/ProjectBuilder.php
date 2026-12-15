@@ -446,13 +446,14 @@ final class ProjectBuilder
 	public static function pruneOrphans(?string $root = null): int
 	{
 		$root   = null === $root ? self::root() : (\realpath($root) ?: $root);
-		$deploy = self::deployRootOf($root);
+		// A project of its own owns the whole of `build/`, and has nothing to prune.
+		$at = ReleaseLayout::locate($root);
 
-		if (null === $deploy) {
+		if (null === $at) {
 			return 0;
 		}
 
-		$keep = self::releaseKeys($deploy);
+		$keep = self::releaseKeys($at);
 
 		// Whatever this build is for, even a release directory not listed yet.
 		$keep[InstanceLayout::releaseKey($root)] = true;
@@ -500,15 +501,16 @@ final class ProjectBuilder
 	public static function pruneUnkeyed(?string $root = null): int
 	{
 		$root   = null === $root ? self::root() : (\realpath($root) ?: $root);
-		$deploy = self::deployRootOf($root);
+		// A project of its own owns the whole of `build/`, and has nothing to prune.
+		$at = ReleaseLayout::locate($root);
 
-		if (null === $deploy) {
+		if (null === $at) {
 			return 0;
 		}
 
 		$build = InstanceLayout::buildPath($root);
 
-		foreach (\array_keys(self::releaseKeys($deploy)) as $key) {
+		foreach (\array_keys(self::releaseKeys($at)) as $key) {
 			if (!\is_dir($build . DS . $key)) {
 				return 0;
 			}
@@ -537,31 +539,21 @@ final class ProjectBuilder
 	}
 
 	/**
-	 * The deploy root a release sits in, as `{deploy root}/releases/{name}`; null for a project of its
-	 * own, which owns the whole of `build/`.
-	 */
-	private static function deployRootOf(string $root): ?string
-	{
-		$dir = \dirname(\rtrim($root, '/\\'));
-
-		if (ReleaseLayout::RELEASES !== \basename($dir) || !ReleaseLayout::isDeployRoot($deploy = \dirname($dir))) {
-			return null;
-		}
-
-		return $deploy;
-	}
-
-	/**
-	 * The build directory names of the releases on disk in a deploy root.
+	 * The build directory names of the releases on disk in a deploy root: each named after its
+	 * project directory, at the same place inside it as in the release being built.
+	 *
+	 * @param array{root: string, release: string, project: string} $at
 	 *
 	 * @return array<string, true>
 	 */
-	private static function releaseKeys(string $deploy): array
+	private static function releaseKeys(array $at): array
 	{
 		$keys = [];
 
-		foreach (ReleaseLayout::releases($deploy) as $release) {
-			$keys[InstanceLayout::releaseKey(ReleaseLayout::releaseDir($deploy, $release))] = true;
+		foreach (ReleaseLayout::releases($at['root']) as $release) {
+			$dir = ReleaseLayout::projectDir(ReleaseLayout::releaseDir($at['root'], $release), $at['project']);
+
+			$keys[InstanceLayout::releaseKey($dir)] = true;
 		}
 
 		return $keys;

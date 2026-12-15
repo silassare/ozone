@@ -317,6 +317,53 @@ final class ReleaseLayout
 	}
 
 	/**
+	 * The directory of the OZone project in a release: the release itself, or the directory inside it
+	 * a deploy was given (`oz deploy run --project`).
+	 *
+	 * @param string $release the release's directory
+	 * @param string $project the project's directory inside it, relative; empty for the release itself
+	 */
+	public static function projectDir(string $release, string $project): string
+	{
+		return '' === $project ? $release : $release . DS . $project;
+	}
+
+	/**
+	 * Where a project directory sits in a deploy root, as {@see self::projectDir()} puts it: the deploy
+	 * root, the release, and the project's directory inside the release (empty for the release
+	 * itself). Null for a project of its own, outside any deploy root.
+	 *
+	 * Read from the path alone: the nearest directory above the project whose parent is a deploy
+	 * root's {@see self::RELEASES} is the release.
+	 *
+	 * @param string $project a project directory, as a real path
+	 *
+	 * @return null|array{root: string, release: string, project: string}
+	 */
+	public static function locate(string $project): ?array
+	{
+		$dir  = \rtrim($project, '/\\');
+		$path = [];
+
+		while ('' !== $dir && \dirname($dir) !== $dir) {
+			$parent = \dirname($dir);
+
+			if (self::RELEASES === \basename($parent) && self::isDeployRoot($root = \dirname($parent))) {
+				return [
+					'root'    => $root,
+					'release' => \basename($dir),
+					'project' => \implode(DS, \array_reverse($path)),
+				];
+			}
+
+			$path[] = \basename($dir);
+			$dir    = $parent;
+		}
+
+		return null;
+	}
+
+	/**
 	 * Whether a deploy root has the shape this expects.
 	 */
 	public static function isDeployRoot(string $root, ?HostInterface $host = null): bool

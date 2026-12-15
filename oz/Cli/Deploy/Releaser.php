@@ -246,7 +246,7 @@ final readonly class Releaser
 	 */
 	public function projectDir(string $release): string
 	{
-		return '' === $this->project ? $release : $release . DS . $this->project;
+		return ReleaseLayout::projectDir($release, $this->project);
 	}
 
 	/**

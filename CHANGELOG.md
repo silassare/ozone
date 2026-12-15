@@ -1334,6 +1334,11 @@
 
 ### Fixed
 
+- `oz project build` cleans up the build output of a deploy whose project is a directory inside the
+  release (`oz deploy run --project`) too: `ProjectBuilder::pruneOrphans()` and `pruneUnkeyed()`
+  took the project directory for the release and did nothing there. `ReleaseLayout::locate()` now
+  finds the deploy root, the release and the project's directory inside it from the path, and
+  `ReleaseLayout::projectDir()` is the one place that joins them, the deploy's included.
 - Releases named `vN` are ordered by number past nine: `ReleaseLayout::releases()` and the prune
   sorted them as text, so `v10` came before `v9` and the previous release, the rollback's default
   and the releases pruned were the wrong ones.
