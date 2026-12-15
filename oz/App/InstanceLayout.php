@@ -80,6 +80,13 @@ final class InstanceLayout
 	public const string PRELOAD_SCRIPT = 'preload.php';
 
 	/**
+	 * The hash naming a release's build directory: of the release's real path ({@see self::releaseKey()}).
+	 *
+	 * Also what a deploy computes on its host, where no `oz` of the release may exist yet.
+	 */
+	public const string RELEASE_KEY_HASH = 'xxh128';
+
+	/**
 	 * Build output: the compiled `.env` files.
 	 */
 	public const string BUILD_ENV = 'env';
@@ -133,7 +140,7 @@ final class InstanceLayout
 
 		// Every path under `build/` goes through here, several times a request: a release does not
 		// move under a running process, so the answer is computed once per spelling of it.
-		return $keys[$root] ??= \hash('xxh128', \realpath($root) ?: $root);
+		return $keys[$root] ??= \hash(self::RELEASE_KEY_HASH, \realpath($root) ?: $root);
 	}
 
 	/**

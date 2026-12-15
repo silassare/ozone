@@ -44,6 +44,17 @@ final class ProjectBuilder
 	private const string RESULT_FILE = 'build.php';
 
 	/**
+	 * What a deployment made directly under `build/` before build output was keyed by release
+	 * ({@see self::pruneUnkeyed()}).
+	 */
+	private const array UNKEYED_DIRS = [
+		InstanceLayout::BUILD_ENV,
+		InstanceLayout::BUILD_SETTINGS,
+		InstanceLayout::BUILD_ROUTES,
+		InstanceLayout::BUILD_PLUGINS,
+	];
+
+	/**
 	 * The scopes of the project: its `scopes/{name}` directories.
 	 *
 	 * @return list<string>
@@ -358,7 +369,7 @@ final class ProjectBuilder
 				$base = \dirname(__DIR__);
 				$live = \is_link($base . '/%s') && \is_dir($base . '/%s') ? \realpath($base . '/%s') : false;
 				$root = false === $live ? $base : $live;
-				$list = __DIR__ . '/%s/' . \hash('xxh128', $root) . '/preload.php';
+				$list = __DIR__ . '/%s/' . \hash('%s', $root) . '/preload.php';
 
 				if (\is_file($list)) {
 					foreach ((array) require $list as $file) {
@@ -371,7 +382,8 @@ final class ProjectBuilder
 			ReleaseLayout::CURRENT,
 			ReleaseLayout::RELEASES,
 			ReleaseLayout::CURRENT,
-			InstanceLayout::BUILD
+			InstanceLayout::BUILD,
+			InstanceLayout::RELEASE_KEY_HASH
 		);
 	}
 
@@ -420,17 +432,12 @@ final class ProjectBuilder
 	/**
 	 * Removes the build directories of releases that are gone.
 	 *
-	 * Only in a deploy root, where `.ozone/` is shared: a pruned release leaves its build directory
-	 * behind and nothing else would ever remove it. What a release still on disk compiled is kept,
-	 * whatever state that release is in -- it may be the live one, or the one a rollback goes back
-	 * to -- and so is anything in `build/` that is not a release directory, which is what a
-	 * deployment made before build output was keyed left there and what a release still running the
-	 * older OZone reads.
-	 *
-	 * This runs as a step of a release, before the release that follows it prunes anything, so it
-	 * collects what an earlier deploy removed: one deploy's worth of build output is orphaned at a
-	 * time, never more. Pruning here and not in the deploy's own prune step is deliberate -- a
-	 * project that is not deployed this way still has one release, itself, and nothing to remove.
+	 * Only in a deploy root, where `.ozone/` is shared. The deploy's prune step removes a release's
+	 * build directory with the release; this collects what it could not see: a release removed by
+	 * hand, or by an OZone whose prune left the build directory behind. What a release still on disk
+	 * compiled is kept, whatever state that release is in -- it may be the live one, or the one a
+	 * rollback goes back to -- and anything in `build/` that is not a release directory is left to
+	 * {@see self::pruneUnkeyed()}.
 	 *
 	 * @param null|string $root the release to prune around, this one by default
 	 *
@@ -438,20 +445,14 @@ final class ProjectBuilder
 	 */
 	public static function pruneOrphans(?string $root = null): int
 	{
-		$root = null === $root ? self::root() : (\realpath($root) ?: $root);
-		$dir  = \dirname(\rtrim($root, '/\\'));
+		$root   = null === $root ? self::root() : (\realpath($root) ?: $root);
+		$deploy = self::deployRootOf($root);
 
-		// A release sits in `{deploy root}/releases/{name}`; anything else is a project of its own,
-		// which owns the whole of `build/` and has nothing to prune.
-		if (ReleaseLayout::RELEASES !== \basename($dir) || !ReleaseLayout::isDeployRoot($deploy = \dirname($dir))) {
+		if (null === $deploy) {
 			return 0;
 		}
 
-		$keep = [];
-
-		foreach (ReleaseLayout::releases($deploy) as $release) {
-			$keep[InstanceLayout::releaseKey(ReleaseLayout::releaseDir($deploy, $release))] = true;
-		}
+		$keep = self::releaseKeys($deploy);
 
 		// Whatever this build is for, even a release directory not listed yet.
 		$keep[InstanceLayout::releaseKey($root)] = true;
@@ -462,8 +463,6 @@ final class ProjectBuilder
 		foreach (\glob($build . DS . '*', \GLOB_ONLYDIR) ?: [] as $path) {
 			$name = \basename($path);
 
-			// A release key and nothing else: `env`, `settings`, `routes` and `plugins` directly
-			// under `build/` are what a deployment made before this keying left there.
 			if (!isset($keep[$name]) && \preg_match('#^[0-9a-f]{32}$#', $name)) {
 				$orphans[] = $name;
 			}
@@ -480,6 +479,92 @@ final class ProjectBuilder
 		}
 
 		return \count($orphans);
+	}
+
+	/**
+	 * Removes what a deployment made before build output was keyed by release, once no release on
+	 * disk can read it.
+	 *
+	 * That output sits directly under `build/` ({@see self::UNKEYED_DIRS}, `classmap.*.php`,
+	 * `preload.*.php`), and a release running an OZone of that time reads it, the live one or the one
+	 * a rollback goes back to. A release runs the keyed layout when its own build directory exists:
+	 * every OZone that keys the output writes that directory at the release's first `oz` command that
+	 * reaches the database, the `orm` step of a deploy, and no older one ever wrote it. A release
+	 * without one -- one of that time, or one that failed before its `orm` step -- keeps the output
+	 * there, which errs on the side of keeping it.
+	 *
+	 * @param null|string $root the release to prune around, this one by default
+	 *
+	 * @return int the directories and files removed
+	 */
+	public static function pruneUnkeyed(?string $root = null): int
+	{
+		$root   = null === $root ? self::root() : (\realpath($root) ?: $root);
+		$deploy = self::deployRootOf($root);
+
+		if (null === $deploy) {
+			return 0;
+		}
+
+		$build = InstanceLayout::buildPath($root);
+
+		foreach (\array_keys(self::releaseKeys($deploy)) as $key) {
+			if (!\is_dir($build . DS . $key)) {
+				return 0;
+			}
+		}
+
+		$fm      = new FilesManager($build);
+		$removed = 0;
+
+		foreach (self::UNKEYED_DIRS as $name) {
+			if (\is_dir($build . DS . $name) && !\is_link($build . DS . $name)) {
+				$fm->rmdir($name);
+				++$removed;
+			}
+		}
+
+		$files = [...\glob($build . DS . 'classmap.*.php') ?: [], ...\glob($build . DS . 'preload.*.php') ?: []];
+
+		foreach ($files as $file) {
+			if (\is_file($file)) {
+				$fm->rm(\basename($file));
+				++$removed;
+			}
+		}
+
+		return $removed;
+	}
+
+	/**
+	 * The deploy root a release sits in, as `{deploy root}/releases/{name}`; null for a project of its
+	 * own, which owns the whole of `build/`.
+	 */
+	private static function deployRootOf(string $root): ?string
+	{
+		$dir = \dirname(\rtrim($root, '/\\'));
+
+		if (ReleaseLayout::RELEASES !== \basename($dir) || !ReleaseLayout::isDeployRoot($deploy = \dirname($dir))) {
+			return null;
+		}
+
+		return $deploy;
+	}
+
+	/**
+	 * The build directory names of the releases on disk in a deploy root.
+	 *
+	 * @return array<string, true>
+	 */
+	private static function releaseKeys(string $deploy): array
+	{
+		$keys = [];
+
+		foreach (ReleaseLayout::releases($deploy) as $release) {
+			$keys[InstanceLayout::releaseKey(ReleaseLayout::releaseDir($deploy, $release))] = true;
+		}
+
+		return $keys;
 	}
 
 	/**

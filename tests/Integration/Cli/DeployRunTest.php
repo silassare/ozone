@@ -291,6 +291,76 @@ final class DeployRunTest extends TestCase
 		self::assertFileExists($stale . \DIRECTORY_SEPARATOR . 'OZSessionsQueryBase.php');
 	}
 
+	/**
+	 * A release named like one still on disk would be checked out over it: refused before anything
+	 * is written, naming the release and its directory.
+	 */
+	public function testAReleaseNameStillOnDiskIsRefused(): void
+	{
+		$live = ReleaseLayout::currentRelease(self::$root);
+
+		self::assertNotNull($live);
+
+		$proc = self::deploy(['--release=' . $live]);
+		$proc->run();
+
+		$said = (string) \preg_replace('~\s+~', ' ', $proc->getOutput() . $proc->getErrorOutput());
+
+		self::assertNotSame(0, $proc->getExitCode());
+		self::assertStringContainsString(
+			\sprintf('The release "%s" already exists: %s', $live, ReleaseLayout::releaseDir(self::$root, $live)),
+			$said
+		);
+		self::assertSame($live, ReleaseLayout::currentRelease(self::$root));
+	}
+
+	/**
+	 * A release name used before, whose directory is gone but whose build output is not, would read
+	 * what that release generated: the classes of another `vendor/`, which kill every command at
+	 * bootstrap, the one that regenerates them included. Refused before the checkout.
+	 */
+	public function testAReleaseNameWhoseBuildOutputIsStillThereIsRefused(): void
+	{
+		$name    = 'reused';
+		$release = ReleaseLayout::releaseDir(self::$root, $name);
+		$live    = ReleaseLayout::currentRelease(self::$root);
+
+		// The key is the release's real path, so the directory is made to take it, then removed by
+		// hand as an operator would, leaving what it compiled behind.
+		\mkdir($release, 0o775, true);
+		$build = InstanceLayout::buildPath(self::$root, InstanceLayout::releaseKey($release));
+		\rmdir($release);
+
+		$stale = $build . \DIRECTORY_SEPARATOR . InstanceLayout::BUILD_PLUGINS . \DIRECTORY_SEPARATOR . 'OZONE'
+			. \DIRECTORY_SEPARATOR . 'Core' . \DIRECTORY_SEPARATOR . 'Db' . \DIRECTORY_SEPARATOR . 'Base';
+
+		\mkdir($stale, 0o775, true);
+		\file_put_contents(
+			$stale . \DIRECTORY_SEPARATOR . 'OZSessionsQueryBase.php',
+			"<?php\n\nnamespace OZONE\\Core\\Db\\Base;\n\n"
+				. "class OZSessionsQueryBase extends \\Gobl\\ORM\\ORMTableQuery\n{\n"
+				. "\tprotected const FILTER_METHODS = [];\n}\n"
+		);
+
+		try {
+			$proc = self::deploy(['--release=' . $name]);
+			$proc->run();
+
+			$said = (string) \preg_replace('~\s+~', ' ', $proc->getOutput() . $proc->getErrorOutput());
+
+			self::assertNotSame(0, $proc->getExitCode(), $said);
+			self::assertStringContainsString(
+				\sprintf('The release "%s" was deployed here before: its build output is still at %s', $name, $build),
+				$said
+			);
+			self::assertDirectoryDoesNotExist($release, 'refused before the checkout');
+			self::assertSame($live, ReleaseLayout::currentRelease(self::$root));
+		} finally {
+			self::rmdir($build);
+			self::rmdir($release);
+		}
+	}
+
 	public function testRollbackPutsThePreviousReleaseBack(): void
 	{
 		self::assertSame('r2', ReleaseLayout::currentRelease(self::$root));
@@ -337,44 +407,63 @@ final class DeployRunTest extends TestCase
 		);
 	}
 
-	public function testTheBuildOutputOfAPrunedReleaseGoesWithTheNextDeploy(): void
+	public function testThePruneRemovesTheBuildOutputOfTheReleasesItRemoves(): void
 	{
 		$build = self::$root . \DIRECTORY_SEPARATOR . InstanceLayout::DIR . \DIRECTORY_SEPARATOR
 			. InstanceLayout::BUILD . \DIRECTORY_SEPARATOR;
 
-		$dir_of = static fn (string $release): string => $build . InstanceLayout::releaseKey(
-			ReleaseLayout::releaseDir(self::$root, $release)
-		);
-
-		// r1 and r2 were pruned by the deploy before this one, and what they compiled is still there:
-		// `oz project build` is a step of the release, and it runs before the release that follows it
-		// prunes anything, so it only ever sees the releases an earlier deploy removed. One deploy's
-		// worth of build output is orphaned at a time, never more.
+		// The deploy of r3 kept one release: r1 and r2 went, and what they compiled went with them, in
+		// the same step. Nothing else would remove it before the next deploy's build.
 		self::assertSame(['r3'], ReleaseLayout::releases(self::$root));
 		self::assertCount(2, self::$build_dirs, 'the directories of r1 and r2, taken while they existed');
 
 		foreach (self::$build_dirs as $name => $dir) {
-			self::assertDirectoryExists($dir, $name . ' was pruned, what it compiled is still here');
+			self::assertDirectoryDoesNotExist($dir, $name . ' was pruned, and what it compiled with it');
 		}
+
+		self::assertDirectoryExists(
+			$build . InstanceLayout::releaseKey(ReleaseLayout::releaseDir(self::$root, 'r3')),
+			'the live release keeps what it compiled'
+		);
+	}
+
+	/**
+	 * What a deployment made directly under `build/` before the output was keyed by release is read by
+	 * a release of that time, which has no build directory of its own: kept while one is on disk, and
+	 * removed by the first build that finds none.
+	 */
+	public function testTheBuildOutputMadeBeforeItWasKeyedGoesOnceNoReleaseReadsIt(): void
+	{
+		$build = self::$root . \DIRECTORY_SEPARATOR . InstanceLayout::DIR . \DIRECTORY_SEPARATOR
+			. InstanceLayout::BUILD . \DIRECTORY_SEPARATOR;
+		$old   = $build . InstanceLayout::BUILD_PLUGINS . \DIRECTORY_SEPARATOR . 'OZONE' . \DIRECTORY_SEPARATOR
+			. 'Core' . \DIRECTORY_SEPARATOR . 'Db' . \DIRECTORY_SEPARATOR . 'Base';
+		$map   = $build . 'classmap.' . \str_repeat('0', 32) . '.php';
+
+		@\mkdir($old, 0o775, true);
+		\file_put_contents($old . \DIRECTORY_SEPARATOR . 'OZSessionsQueryBase.php', "<?php\n");
+		\file_put_contents($map, "<?php\n\nreturn [];\n");
+
+		// A release of that time: on disk, sorted first, and without a build directory of its own.
+		$unkeyed = ReleaseLayout::releaseDir(self::$root, 'a0-unkeyed');
+
+		\mkdir($unkeyed, 0o775, true);
 
 		self::deploy(['--release=r3b'])->mustRun();
 
-		foreach (self::$build_dirs as $name => $dir) {
-			self::assertDirectoryDoesNotExist(
-				$dir,
-				$name . ' is gone, and nothing else would ever remove what it compiled'
-			);
-		}
+		self::assertDirectoryExists($old, 'a release on disk may still read it');
+		self::assertFileExists($map);
 
-		self::assertDirectoryExists($dir_of('r3'), 'a release still on disk keeps what it compiled');
-		self::assertDirectoryExists($dir_of('r3b'), 'and so does the live one');
+		// Gone as a prune would remove it.
+		self::rmdir($unkeyed);
 
-		// Not a release directory, so not an orphan: it is what a release still running the older
-		// OZone reads, and removing it would stop that release serving.
-		self::assertFileExists(
-			$build . InstanceLayout::BUILD_PLUGINS . \DIRECTORY_SEPARATOR . 'OZONE'
-				. \DIRECTORY_SEPARATOR . 'Core' . \DIRECTORY_SEPARATOR . 'Db' . \DIRECTORY_SEPARATOR
-				. 'Base' . \DIRECTORY_SEPARATOR . 'OZSessionsQueryBase.php'
+		self::deploy(['--release=r3c'])->mustRun();
+
+		self::assertDirectoryDoesNotExist($build . InstanceLayout::BUILD_PLUGINS, 'no release on disk reads it');
+		self::assertFileDoesNotExist($map);
+		self::assertDirectoryExists(
+			$build . InstanceLayout::releaseKey(ReleaseLayout::releaseDir(self::$root, 'r3c')),
+			'what is keyed stays'
 		);
 	}
 

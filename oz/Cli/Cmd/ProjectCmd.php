@@ -658,9 +658,9 @@ final class ProjectCmd extends Command
 			$cli->executeString('db build --build-all --class-only');
 		}
 
-		// Only in a deploy root: the build directory of a release that was pruned is read by nothing
-		// and removed by nothing else. Housekeeping, so a directory it cannot remove is said and not
-		// raised: a deploy must not fail over one.
+		// Only in a deploy root: the build directory of a release removed without it (by hand, or by an
+		// older prune) is read by nothing. Housekeeping, so a directory it cannot remove is said and
+		// not raised: a deploy must not fail over one.
 		try {
 			$pruned = ProjectBuilder::pruneOrphans();
 
@@ -670,6 +670,24 @@ final class ProjectCmd extends Command
 		} catch (Throwable $t) {
 			$cli->error(
 				'Unable to remove the build output of the releases that are gone: ' . $t->getMessage(),
+				true,
+				null
+			);
+		}
+
+		// The same housekeeping for what was built before the output was keyed by release.
+		try {
+			$pruned = ProjectBuilder::pruneUnkeyed();
+
+			if ($pruned > 0) {
+				$cli->info(\sprintf(
+					'Removed %d build output(s) made before it was kept per release: no release on disk reads them.',
+					$pruned
+				));
+			}
+		} catch (Throwable $t) {
+			$cli->error(
+				'Unable to remove the build output made before it was kept per release: ' . $t->getMessage(),
 				true,
 				null
 			);

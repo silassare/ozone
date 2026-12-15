@@ -2,6 +2,18 @@
 
 ### Breaking changes
 
+- **`oz deploy run` refuses a release name used before**, in its `prepare` step and before the
+  checkout: a release directory of that name (the live one included, which a checkout would have
+  rewritten in place), or a build directory under `.ozone/build/` left by a release of that name,
+  which the new release would have read. The error names the release and the path; give another
+  name, or remove the build directory.
+- **The `prune` step of `oz deploy run` removes a pruned release's build directory with it**,
+  computed on the host by its PHP; a release that cannot be removed keeps it. `oz project build`
+  still collects one left by a release removed otherwise.
+- **`oz project build` removes the build output made before it was kept per release**
+  (`.ozone/build/{env,settings,routes,plugins}`, `classmap.*.php`, `preload.*.php`) once every
+  release on disk has its own build directory, which no release of that time writes
+  (`ProjectBuilder::pruneUnkeyed()`). A deploy root still holding such a release keeps it.
 - **`oz deploy rollback` restores the database**, from the backup the release it leaves took
   before its migrations, then points `current` back; it refuses where that backup is missing or
   cut short, or where a release left predates backups, unless `--code-only`, which moves the code

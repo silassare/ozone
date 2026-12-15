@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace OZONE\Core\Cli\Deploy;
 
+use OZONE\Core\App\InstanceLayout;
 use OZONE\Core\Cli\Db\NativeDump;
 use OZONE\Core\Cli\Process;
 use OZONE\Core\Cli\Server\Interfaces\HostInterface;
@@ -290,7 +291,8 @@ final readonly class Releaser
 
 		$steps[] = new ProvisionStep(
 			'prepare',
-			'Create the deploy root, its releases and backups directories and the shared state directories.',
+			'Create the deploy root, its releases and backups directories and the shared state directories,'
+				. ' and refuse a release name used before.',
 			\array_merge(
 				[
 					\sprintf('mkdir -p %s', \escapeshellarg(ReleaseLayout::releasesDir($this->root))),
@@ -302,7 +304,8 @@ final readonly class Releaser
 						\escapeshellarg($root . DS . $dir)
 					),
 					ReleaseLayout::sharedDirs()
-				)
+				),
+				[$this->freshNameCommand($name)],
 			),
 		);
 
@@ -549,7 +552,11 @@ final readonly class Releaser
 
 		$steps[] = new ProvisionStep(
 			self::STEP_PRUNE,
-			\sprintf('Remove the releases older than the last %d, and the backups of releases removed.', $this->keep),
+			\sprintf(
+				'Remove the releases older than the last %d with their build output, and the backups of the'
+					. ' releases removed.',
+				$this->keep
+			),
 			[$this->pruneCommand(), $this->pruneBackupsCommand()],
 		);
 
@@ -1126,23 +1133,87 @@ final readonly class Releaser
 	}
 
 	/**
-	 * Deletes the releases beyond the last `$keep`, and never the live one.
+	 * Refuses a release name used before, on the host and before the checkout: a directory of that
+	 * name would be checked out over, the live release's included, and a build directory left by a
+	 * release of that name would be read by the new one -- what another `vendor/` generated.
+	 *
+	 * Run by the host's PHP and not by an `oz`: the release has none yet, and the live one may be of
+	 * an OZone that does not know the check. The build directory is named as
+	 * {@see InstanceLayout::releaseKey()} names it, from the real path the release's project
+	 * directory will have.
+	 */
+	private function freshNameCommand(string $name): string
+	{
+		$code = <<<'PHP'
+			[, $releases, $name, $project, $build, $hash] = $argv;
+			$dir = $releases . '/' . $name;
+			if (\file_exists($dir) || \is_link($dir)) {
+				\fwrite(\STDERR, \sprintf(
+					"The release \"%s\" already exists: %s. Give the release another name.\n",
+					$name,
+					$dir
+				));
+				exit(1);
+			}
+			$real = \realpath($releases);
+			$path = (false === $real ? $releases : $real) . '/' . $name;
+			$path .= '' === $project ? '' : '/' . $project;
+			$key  = $build . '/' . \hash($hash, $path);
+			if (\file_exists($key)) {
+				\fwrite(\STDERR, \sprintf(
+					"The release \"%s\" was deployed here before: its build output is still at %s."
+						. " Give the release another name, or remove that directory.\n",
+					$name,
+					$key
+				));
+				exit(1);
+			}
+			PHP;
+
+		return \sprintf(
+			'%s -r %s -- %s %s %s %s %s',
+			\escapeshellarg($this->php()),
+			\escapeshellarg($code),
+			\escapeshellarg(ReleaseLayout::releasesDir($this->root)),
+			\escapeshellarg($name),
+			\escapeshellarg($this->project),
+			\escapeshellarg(InstanceLayout::buildPath($this->root)),
+			\escapeshellarg(InstanceLayout::RELEASE_KEY_HASH)
+		);
+	}
+
+	/**
+	 * Deletes the releases beyond the last `$keep`, and never the live one, each with its build
+	 * directory in the shared `.ozone/build/`.
 	 */
 	private function pruneCommand(): string
 	{
 		$dir = ReleaseLayout::releasesDir($this->root);
 
+		// The build directory is named after the real path of the release's project directory
+		// ({@see InstanceLayout::releaseKey()}), so it is computed while the release is still there,
+		// by the host's PHP, and removed once the release is: a release that could not be removed
+		// keeps what it compiled. Nothing is printed for a path that does not resolve.
+		$key = '$p = \realpath($argv[1]); if (false !== $p) { echo \hash($argv[2], $p); }';
+
 		// `ls -1` in version order (`v10` after `v9`, as `ReleaseLayout::releases()` sorts), all
 		// but the newest $keep, and never what `current` resolves to. A loop's status is its last
 		// command's, so a removal that fails before the last one is remembered and the group exits
-		// with it.
+		// with it. The PHP reads nothing of the loop's input.
 		return \sprintf(
 			'cd %s && ls -1 | sort -V | head -n -%d | { failed=0; while read -r old; do '
-				. '[ "$(readlink -f %s)" = "$(readlink -f "$old")" ] || rm -rf -- "$old" || failed=1; done; '
-				. 'exit $failed; }',
+				. '[ "$(readlink -f %s)" = "$(readlink -f "$old")" ] && continue; '
+				. 'key=$(%s -r %s -- "$old"%s %s </dev/null); '
+				. 'if rm -rf -- "$old"; then [ -z "$key" ] || rm -rf -- %s/"$key" || failed=1; else failed=1; fi; '
+				. 'done; exit $failed; }',
 			\escapeshellarg($dir),
 			\max(1, $this->keep),
-			\escapeshellarg(ReleaseLayout::currentLink($this->root))
+			\escapeshellarg(ReleaseLayout::currentLink($this->root)),
+			\escapeshellarg($this->php()),
+			\escapeshellarg($key),
+			'' === $this->project ? '' : \escapeshellarg('/' . $this->project),
+			\escapeshellarg(InstanceLayout::RELEASE_KEY_HASH),
+			\escapeshellarg(InstanceLayout::buildPath($this->root))
 		);
 	}
 

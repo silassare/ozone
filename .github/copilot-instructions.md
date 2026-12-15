@@ -343,7 +343,11 @@ cache is `.ozone/cache/{scope}/`, the same slug.
   request fills on demand (image renditions, compiled templates, a file store's disposable entries)
   and may be dropped mid-flight; `logs/`; and `preload.php`, which stays directly under `.ozone/`
   because `opcache.preload` points at that one path for every release. `ProjectBuilder::clear()`
-  removes build output only.
+  removes build output only. In a deploy root a release's build directory goes with
+  the release: the deploy's prune step removes both, `oz project build` collects one a release
+  removed otherwise left (`pruneOrphans()`), and the unkeyed output of an older OZone once every
+  release on disk has a build directory of its own (`pruneUnkeyed()`). A release name used before
+  -- its directory or its build directory still there -- is refused before the checkout.
 - `example.com/static/x` and `scope.example.com/static/x` are different files, and either may hold what
   no DB row tracks. But **`OZFile` rows resolve against the root pool** (a row has a storage name and a
   `Y/m/name` ref, no scope), so the local drivers use `app()->getPublicFilesDir()` /

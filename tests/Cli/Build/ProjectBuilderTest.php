@@ -111,7 +111,7 @@ final class ProjectBuilderTest extends TestCase
 		self::remove($this->dir . '/releases/r3');
 
 		// What a deployment made before build output was keyed, and what a release still running it
-		// reads: not a release directory, so not an orphan.
+		// reads: not a release directory, so not an orphan (pruneUnkeyed() decides when it goes).
 		\mkdir($this->dir . '/.ozone/build/plugins/OZONE/Core/Db', 0o775, true);
 		\file_put_contents($this->dir . '/.ozone/build/plugins/OZONE/Core/Db/Old.php', "<?php\n");
 
@@ -126,10 +126,43 @@ final class ProjectBuilderTest extends TestCase
 		self::assertSame(0, ProjectBuilder::pruneOrphans($this->dir . '/releases/r2'));
 	}
 
+	public function testTheUnkeyedBuildOutputIsKeptWhileAReleaseWithoutItsOwnDirectoryIsOnDisk(): void
+	{
+		// r1 runs the keyed layout; r2 is of the time before it, and has no build directory.
+		foreach (['r1', 'r2'] as $release) {
+			\mkdir($this->dir . '/releases/' . $release, 0o775, true);
+			\symlink($this->dir . '/.ozone', $this->dir . '/releases/' . $release . '/.ozone');
+		}
+
+		$this->writeList($this->dir . '/releases/r1', 'r1');
+
+		$build = $this->dir . '/.ozone/build/';
+
+		\mkdir($build . 'plugins/OZONE/Core/Db', 0o775, true);
+		\mkdir($build . 'settings', 0o775, true);
+		\file_put_contents($build . 'plugins/OZONE/Core/Db/Old.php', "<?php\n");
+		\file_put_contents($build . 'classmap.' . \str_repeat('0', 32) . '.php', "<?php\n");
+		\file_put_contents($build . 'preload.' . \str_repeat('0', 32) . '.php', "<?php\n");
+
+		self::assertSame(0, ProjectBuilder::pruneUnkeyed($this->dir . '/releases/r1'));
+		self::assertFileExists($build . 'plugins/OZONE/Core/Db/Old.php', 'r2 may still read it');
+
+		// r2 builds with the keyed layout: no release on disk reads the old output any more.
+		$this->writeList($this->dir . '/releases/r2', 'r2');
+
+		self::assertSame(4, ProjectBuilder::pruneUnkeyed($this->dir . '/releases/r1'));
+		self::assertDirectoryDoesNotExist($build . 'plugins');
+		self::assertDirectoryDoesNotExist($build . 'settings');
+		self::assertSame([], \glob($build . '*.php'));
+		self::assertDirectoryExists($build . InstanceLayout::releaseKey($this->dir . '/releases/r1'));
+		self::assertDirectoryExists($build . InstanceLayout::releaseKey($this->dir . '/releases/r2'));
+	}
+
 	public function testAProjectOutsideADeployRootPrunesNothing(): void
 	{
 		$this->writeList($this->dir, 'project');
 
+		self::assertSame(0, ProjectBuilder::pruneUnkeyed($this->dir));
 		self::assertSame(0, ProjectBuilder::pruneOrphans($this->dir));
 		self::assertFileExists(ProjectBuilder::preloadListFor($this->dir));
 	}
