@@ -66,6 +66,20 @@ final class DeployCmd extends Command
 
 		$cli   = $this->getCli();
 		$force = (bool) $args->get('force');
+		$env   = [];
+
+		foreach ((array) $args->get('pool-env') as $pair) {
+			$pair = (string) $pair;
+			$at = \strpos($pair, '=');
+
+			if (false === $at) {
+				$cli->error(\sprintf('--pool-env takes NAME=value: "%s" has no "=".', $pair));
+
+				return;
+			}
+
+			$env[\substr($pair, 0, $at)] = \substr($pair, $at + 1);
+		}
 
 		$initializer = new DeployInitializer(
 			(string) $args->get('target'),
@@ -81,6 +95,9 @@ final class DeployCmd extends Command
 			web_server: (string) $args->get('web-server'),
 			slug: '' === (string) $args->get('slug') ? null : (string) $args->get('slug'),
 			brotli: !$args->get('no-brotli'),
+			listen: '' === (string) $args->get('listen') ? null : (string) $args->get('listen'),
+			open_basedir: \array_values(\array_map(\strval(...), (array) $args->get('open-basedir'))),
+			pool_env: $env,
 		);
 
 		$plan = $initializer->plan();
@@ -992,6 +1009,27 @@ final class DeployCmd extends Command
 			)
 			->bool()
 			->def(false);
+		$init->option('listen')
+			->description(
+				'For --target=bare: what the sites listen on in place of port 80, a port or an address'
+					. ' and a port (127.0.0.1:5300, [::1]:5300), for a site behind a proxy.'
+			)
+			->string()
+			->def('');
+		$init->option('open-basedir')
+			->description(
+				'For --target=bare: a directory the PHP-FPM pools may read besides the project\'s, an'
+					. ' absolute path added to open_basedir; once per directory.'
+			)
+			->repeatable()
+			->string();
+		$init->option('pool-env')
+			->description(
+				'For --target=bare: a variable added to each PHP-FPM pool\'s environment, NAME=value;'
+					. ' once per variable.'
+			)
+			->repeatable()
+			->string();
 		$init->option('slug')
 			->description(
 				'For --target=bare: the name the units, pools, sites and files are named after, a slug;'

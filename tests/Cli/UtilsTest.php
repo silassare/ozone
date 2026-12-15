@@ -13,6 +13,10 @@ declare(strict_types=1);
 
 namespace OZONE\Tests\Cli;
 
+use Gobl\DBAL\Column;
+use Gobl\DBAL\Table;
+use Gobl\DBAL\Types\TypeInt;
+use Gobl\DBAL\Types\TypeString;
 use OZONE\Core\Cli\Process;
 use OZONE\Core\Cli\Utils\Utils;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -133,6 +137,23 @@ final class UtilsTest extends TestCase
 		self::assertFalse($type->validate('user_is_valid', 'false'));
 		self::assertFalse($type->validate('user_is_valid', '0'));
 		self::assertTrue($type->validate('user_is_valid', 'yes'));
+	}
+
+	/**
+	 * A value the column takes is taken, even one it cleans to a falsy value: an empty string, "0".
+	 */
+	public function testTableCliOptionsTakeWhatTheColumnTakesEvenFalsy(): void
+	{
+		$table = new Table('notes', 'note');
+
+		$table->addColumn(new Column('body', 'note', new TypeString()));
+		$table->addColumn(new Column('rank', 'note', new TypeInt()));
+
+		$options = Utils::buildTableCliOptions($table);
+
+		self::assertSame('', $options['note_body']->getType()->validate('note_body', ''));
+		self::assertSame('0', $options['note_body']->getType()->validate('note_body', '0'));
+		self::assertSame('0', $options['note_rank']->getType()->validate('note_rank', '0'));
 	}
 
 	public function testTableCliOptionsIncludesAndExcludes(): void

@@ -359,6 +359,38 @@ final class ProvisionerTest extends TestCase
 		);
 	}
 
+	/**
+	 * Apache gets the modules the generated sites use, mod_headers among them, in a step of its own
+	 * so an Apache already there gets them too: each distribution as its packaging loads them.
+	 */
+	public function testApacheGetsTheModulesTheSitesUseAsEachDistributionLoadsThem(): void
+	{
+		$commands = static fn (PackageManager $manager): array => self::stepCommands(
+			new Provisioner($manager, web_server: 'apache')->plan(),
+			'web:apache-modules'
+		);
+
+		self::assertSame(["a2enmod 'rewrite' 'headers' 'proxy_fcgi'"], $commands(PackageManager::APT));
+		// mod_headers is loaded already; mod_proxy_fcgi comes with a package of its own.
+		self::assertSame(
+			[
+				"apk add --no-cache 'apache2-proxy'",
+				"sed -i -E 's~^#(LoadModule (rewrite|headers)_module )~\\1~' '/etc/apache2/httpd.conf'",
+			],
+			$commands(PackageManager::APK)
+		);
+		self::assertSame(
+			["sed -i -E 's~^#(LoadModule (rewrite|headers|proxy_fcgi|proxy)_module )~\\1~' '/etc/httpd/conf/httpd.conf'"],
+			$commands(PackageManager::PACMAN)
+		);
+		// Fedora's httpd loads every one of them.
+		self::assertNotContains(
+			'web:apache-modules',
+			self::stepNames(new Provisioner(PackageManager::DNF, web_server: 'apache')->plan())
+		);
+		self::assertNotContains('web:apache-modules', self::stepNames(new Provisioner(PackageManager::APT)->plan()));
+	}
+
 	public function testNoWebServerMeansNoHttpPorts(): void
 	{
 		$plan     = new Provisioner(PackageManager::APT, web_server: 'none')->plan();

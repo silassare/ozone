@@ -98,6 +98,19 @@ final readonly class DeployInitializer
 	/** How long a browser keeps a file of a public prefix ({@see self::publicPrefixes()}): 30 days. */
 	public const string PUBLIC_CACHE_CONTROL = 'public, max-age=2592000';
 
+	/**
+	 * What a site listens on (`--listen`): a port, an IPv4 address and a port, or a bracketed IPv6
+	 * address and a port. A host name is not one: a web server binds an address.
+	 */
+	public const string LISTEN_PATTERN = '~^(?:(?<v4>\d{1,3}(?:\.\d{1,3}){3})|\[(?<v6>[0-9A-Fa-f:.]+)\]):(?<port>\d{1,5})$'
+		. '|^(?<only>\d{1,5})$~';
+
+	/** The name of a variable of a pool's environment (`--pool-env`). */
+	public const string POOL_ENV_NAME_PATTERN = '~^[A-Za-z_][A-Za-z0-9_]*$~';
+
+	/** The variable of a pool's environment the generated pool sets itself: the scope it serves. */
+	public const string POOL_SCOPE_ENV = 'OZ_SCOPE_NAME';
+
 	/** How often the certificates of the custom domains are put in place (`oz domains certify`). */
 	public const string CERTIFY_EVERY = '*:0/5';
 
@@ -124,6 +137,13 @@ final readonly class DeployInitializer
 	 *                                  made from the project's name, which a rename then changes
 	 * @param bool         $brotli     for a bare server's nginx: whether its sites compress with brotli
 	 *                                  too, which needs the module `oz server provision` installs
+	 * @param null|string  $listen     for a bare server: what its sites listen on in place of port 80
+	 *                                  ({@see self::LISTEN_PATTERN}), `127.0.0.1:5300` for a site behind
+	 *                                  a proxy of the same machine; a port alone listens on every address
+	 * @param list<string> $open_basedir for a bare server: directories a pool may read besides the
+	 *                                    project's, absolute paths added to its `open_basedir`
+	 * @param array<string, string> $pool_env for a bare server: variables added to each pool's
+	 *                                        environment, by name
 	 */
 	public function __construct(
 		private string $target = self::TARGET_DOCKER,
@@ -140,6 +160,9 @@ final readonly class DeployInitializer
 		private string $web_server = 'nginx',
 		private ?string $slug = null,
 		private bool $brotli = true,
+		private ?string $listen = null,
+		private array $open_basedir = [],
+		private array $pool_env = [],
 	) {
 		if (!\in_array($this->target, [self::TARGET_DOCKER, self::TARGET_BARE], true)) {
 			throw new InvalidArgumentException(\sprintf('Unknown deploy target "%s".', $this->target));
@@ -164,6 +187,92 @@ final readonly class DeployInitializer
 				$this->slug
 			));
 		}
+
+		if (null !== $this->listen) {
+			self::listenParts($this->listen);
+		}
+
+		foreach ($this->open_basedir as $dir) {
+			// `:` separates the directories of open_basedir, and a quote or a control character would
+			// end the pool's line.
+			if (!\str_starts_with($dir, '/') || \preg_match('~[:"\\\\\x00-\x1F\x7F]~', $dir)) {
+				throw new InvalidArgumentException(\sprintf(
+					'"%s" is not a directory open_basedir can take: an absolute path without ":", a quote,'
+						. ' a backslash or a control character.',
+					$dir
+				));
+			}
+		}
+
+		foreach ($this->pool_env as $name => $value) {
+			if (!\preg_match(self::POOL_ENV_NAME_PATTERN, $name)) {
+				throw new InvalidArgumentException(\sprintf(
+					'"%s" is not a name of an environment variable: letters, digits and "_", not starting'
+						. ' with a digit.',
+					$name
+				));
+			}
+
+			if (self::POOL_SCOPE_ENV === $name) {
+				throw new InvalidArgumentException(\sprintf(
+					'%s is set by the pool itself, to the scope it serves.',
+					self::POOL_SCOPE_ENV
+				));
+			}
+
+			// The value is written between double quotes, where PHP-FPM's ini reader expands `${...}`.
+			if (\preg_match('~["\\\\$\x00-\x1F\x7F]~', $value)) {
+				throw new InvalidArgumentException(\sprintf(
+					'The value of %s cannot hold a double quote, a backslash, "$" or a control character.',
+					$name
+				));
+			}
+		}
+	}
+
+	/**
+	 * The parts of what a site listens on: its address, null for every address, and its port.
+	 *
+	 * @return array{0: null|string, 1: int} the address as a web server writes it, an IPv6 one in
+	 *                                       brackets
+	 *
+	 * @throws InvalidArgumentException when it is not one ({@see self::LISTEN_PATTERN})
+	 */
+	public static function listenParts(string $listen): array
+	{
+		$error = new InvalidArgumentException(\sprintf(
+			'"%s" is not what a site listens on: a port, an IPv4 address and a port (127.0.0.1:5300) or'
+				. ' a bracketed IPv6 address and a port ([::1]:5300).',
+			$listen
+		));
+
+		if (!\preg_match(self::LISTEN_PATTERN, $listen, $m)) {
+			throw $error;
+		}
+
+		$port = (int) (($m['only'] ?? '') ?: $m['port']);
+
+		if ($port < 1 || $port > 65535) {
+			throw $error;
+		}
+
+		if ('' !== ($m['v4'] ?? '')) {
+			if (false === \filter_var($m['v4'], \FILTER_VALIDATE_IP, \FILTER_FLAG_IPV4)) {
+				throw $error;
+			}
+
+			return [$m['v4'], $port];
+		}
+
+		if ('' !== ($m['v6'] ?? '')) {
+			if (false === \filter_var($m['v6'], \FILTER_VALIDATE_IP, \FILTER_FLAG_IPV6)) {
+				throw $error;
+			}
+
+			return ['[' . $m['v6'] . ']', $port];
+		}
+
+		return [null, $port];
 	}
 
 	/**
@@ -375,6 +484,31 @@ final readonly class DeployInitializer
 
 		$custom = $this->customDomainsScope();
 
+		// The custom domains site is the machine's default server, on 80 and 443: a domain's
+		// certificate is asked for over port 80, which a site on another port never answers.
+		if (null !== $custom && null !== $this->listen) {
+			throw new InvalidArgumentException(\sprintf(
+				'The "%s" scope takes custom domains, whose site answers on ports 80 and 443: --listen'
+					. ' cannot move it.',
+				$custom
+			));
+		}
+
+		if ('apache' === $this->web_server && null !== $this->listen) {
+			[$address, $port] = self::listenParts($this->listen);
+
+			$plan->add(new DeployFile(
+				'deploy' . DS . 'apache-conf' . DS . $slug . '-listen.conf',
+				DeployTemplates::render('apache.listen.conf', [
+					'project' => $project_name,
+					'name'    => $slug,
+					'listen'  => (null === $address ? '' : $address . ':') . $port,
+				]),
+				false,
+				'Apache\'s Listen directive for the sites, once for all of them'
+			));
+		}
+
 		if (null !== $custom) {
 			$this->planCustomDomains($plan, $project_name, $slug, [
 				'scope'         => $custom,
@@ -383,6 +517,8 @@ final readonly class DeployInitializer
 				'pool'          => $slug . '-' . $custom,
 			]);
 		}
+
+		$base_dir = self::baseDir($here);
 
 		foreach ($this->scopes() as $scope_name) {
 			$pool = $slug . '-' . $scope_name;
@@ -399,7 +535,8 @@ final readonly class DeployInitializer
 					'web_user'      => $this->web_user,
 					'web_group'     => $this->web_user,
 					'logs_dir'      => $logs,
-					'base_dir'      => self::baseDir($here),
+					'open_basedir'  => \implode(':', [$base_dir, '/tmp', '/usr/share/php', ...$this->open_basedir]),
+					'pool_env'      => $this->poolEnv(),
 					'max_body_size' => $this->max_body,
 				]),
 				false,
@@ -580,7 +717,7 @@ final readonly class DeployInitializer
 		if (!$alone) {
 			$plan->add(new DeployFile(
 				self::sitePath($this->web_server, $server_name),
-				self::sharedVhost($server_name, $project_name, $this->max_body, $served, $this->brotli),
+				self::sharedVhost($server_name, $project_name, $this->max_body, $served, $this->brotli, $this->listen),
 				false,
 				\sprintf(
 					'nginx vhost for the scopes %s, each at its path',
@@ -590,6 +727,8 @@ final readonly class DeployInitializer
 
 			return;
 		}
+
+		[$address, $port] = null === $this->listen ? [null, 80] : self::listenParts($this->listen);
 
 		$tokens = [
 			'scope'         => $first['scope'],
@@ -607,15 +746,23 @@ final readonly class DeployInitializer
 			match ($this->web_server) {
 				'apache' => DeployTemplates::render('apache.vhost.conf', [
 					...$tokens,
+					'vhost_address'  => (null === $address ? '*' : $address) . ':' . $port,
 					'max_body_bytes' => (string) self::bytesOf($this->max_body),
 					'apache_common'  => self::apacheCommon($first['pool']),
 				]),
 				'caddy'  => DeployTemplates::render('caddy.vhost.conf', [
 					...$tokens,
-					'caddy_common' => self::caddyCommon($first['document_root'], $first['pool'], $this->max_body),
+					'caddy_address' => 'http://' . $server_name . (null === $this->listen ? '' : ':' . $port),
+					'caddy_common'  => self::caddyCommon(
+						$first['document_root'],
+						$first['pool'],
+						$this->max_body,
+						null === $address ? null : \trim($address, '[]')
+					),
 				]),
 				default  => DeployTemplates::render('nginx.vhost.conf', [
 					...$tokens,
+					'listen'           => self::nginxListen($this->listen),
 					'compression'      => self::nginxCompression($this->brotli),
 					'public_locations' => self::nginxPublicLocations(),
 				]),
@@ -706,17 +853,38 @@ final readonly class DeployInitializer
 	}
 
 	/**
+	 * The lines a pool adds to its environment, one per variable of `--pool-env`.
+	 */
+	private function poolEnv(): string
+	{
+		$lines = '';
+
+		foreach ($this->pool_env as $name => $value) {
+			$lines .= \sprintf("env[%s] = \"%s\"\n", $name, $value);
+		}
+
+		return $lines;
+	}
+
+	/**
 	 * What an Apache site of a scope at its root holds beside its document root: certbot's answers,
 	 * PHP through the scope's pool, OZone's own paths, no dotfile, and every other path that is no
 	 * file to the entry point.
 	 */
 	private static function apacheCommon(string $pool): string
 	{
-		$acme  = Provisioner::ACME_WEBROOT;
-		$sock  = self::fpmSocket($pool);
-		$types = \implode(' ', ['text/html', ...self::COMPRESSED_TYPES]);
+		$acme   = Provisioner::ACME_WEBROOT;
+		$sock   = self::fpmSocket($pool);
+		$types  = \implode(' ', ['text/html', ...self::COMPRESSED_TYPES]);
+		$cache  = self::PUBLIC_CACHE_CONTROL;
+		$public = \implode('|', \array_map(\preg_quote(...), self::publicPrefixes()));
 
 		return <<<APACHE
+				# The paths served as files, kept by browsers as nginx's sites have them kept (mod_headers).
+				<LocationMatch "^/(?:{$public})/">
+					Header set Cache-Control "{$cache}"
+				</LocationMatch>
+
 				# Text compressed, where mod_deflate and mod_filter are loaded (Debian's Apache loads both).
 				<IfModule mod_deflate.c>
 					<IfModule mod_filter.c>
@@ -748,20 +916,37 @@ final readonly class DeployInitializer
 
 	/**
 	 * What a Caddy site of a scope at its root holds: the same as {@see self::apacheCommon()}.
+	 *
+	 * @param null|string $bind the address it is bound to, without brackets; every one when null
 	 */
-	private static function caddyCommon(string $document_root, string $pool, string $max_body): string
-	{
+	private static function caddyCommon(
+		string $document_root,
+		string $pool,
+		string $max_body,
+		?string $bind = null
+	): string {
 		$acme  = Provisioner::ACME_WEBROOT;
 		$sock  = self::fpmSocket($pool);
-		$bytes = self::bytesOf($max_body);
-		$min   = self::COMPRESSED_MIN_BYTES;
+		$bytes  = self::bytesOf($max_body);
+		$min    = self::COMPRESSED_MIN_BYTES;
+		$cache  = self::PUBLIC_CACHE_CONTROL;
+		$public = \implode(' ', \array_map(
+			static fn (string $prefix): string => '/' . $prefix . '/*',
+			self::publicPrefixes()
+		));
+
+		$bind = null === $bind ? '' : "bind {$bind}\n\n";
 
 		return <<<CADDY
-				root * {$document_root}
+				{$bind}root * {$document_root}
 
 				request_body {
 					max_size {$bytes}
 				}
+
+				# The paths served as files, kept by browsers as nginx's sites have them kept.
+				@public path {$public}
+				header @public Cache-Control "{$cache}"
 
 				# Text compressed: Caddy's own list of the types worth it.
 				encode zstd gzip {
@@ -941,15 +1126,19 @@ final readonly class DeployInitializer
 	 * @param list<array{scope: string, path: string, document_root: string, pool: string}> $served
 	 * @param bool                                                                          $brotli whether
 	 *        it compresses with brotli too ({@see self::nginxCompression()})
+	 * @param null|string                                                                   $listen what
+	 *        it listens on in place of port 80 ({@see self::nginxListen()})
 	 */
 	public static function sharedVhost(
 		string $server_name,
 		string $project,
 		string $max_body,
 		array $served,
-		bool $brotli = true
+		bool $brotli = true,
+		?string $listen = null
 	): string {
 		return DeployTemplates::render('nginx.vhost.shared.conf', [
+			'listen'        => self::nginxListen($listen),
 			'project'       => $project,
 			'server_name'   => $server_name,
 			'max_body_size' => $max_body,
@@ -957,6 +1146,21 @@ final readonly class DeployInitializer
 			'acme_webroot'  => Provisioner::ACME_WEBROOT,
 			'compression'   => self::nginxCompression($brotli),
 		]);
+	}
+
+	/**
+	 * The `listen` lines of an nginx site: port 80 on every address, IPv4 and IPv6, by default; what
+	 * `--listen` names otherwise ({@see self::listenParts()}), a port alone on every address.
+	 */
+	public static function nginxListen(?string $listen): string
+	{
+		[$address, $port] = null === $listen ? [null, 80] : self::listenParts($listen);
+
+		if (null !== $address) {
+			return "\tlisten {$address}:{$port};";
+		}
+
+		return "\tlisten {$port};\n\tlisten [::]:{$port};";
 	}
 
 	/**

@@ -305,6 +305,50 @@ enum PackageManager: string
 	}
 
 	/**
+	 * The commands loading Apache's modules `$modules` (as `a2enmod` names them: `rewrite`,
+	 * `headers`, `proxy_fcgi`), where the distribution's Apache does not load them; idempotent.
+	 *
+	 * - Debian: `a2enmod`, which enables `proxy` with `proxy_fcgi`.
+	 * - Alpine: mod_proxy and mod_proxy_fcgi come with `apache2-proxy`, whose `conf.d/proxy.conf` loads
+	 *   them; the others are commented out `LoadModule` lines of `/etc/apache2/httpd.conf`.
+	 * - Arch: commented out `LoadModule` lines of `/etc/httpd/conf/httpd.conf`, mod_proxy among them.
+	 * - Fedora: none, its `conf.modules.d/` loads them all (`00-base.conf`, `00-proxy.conf`).
+	 *
+	 * Empty where nothing is needed or nothing is known (Homebrew, an unknown manager).
+	 *
+	 * @param list<string> $modules
+	 *
+	 * @return list<string>
+	 */
+	public function apacheModulesCommands(array $modules): array
+	{
+		$uncomment = static function (string $conf, array $modules): string {
+			$names = \implode('|', \array_map(static fn (string $m): string => \preg_quote($m, '~'), $modules));
+
+			return \sprintf(
+				"sed -i -E 's~^#(LoadModule (%s)_module )~\\1~' %s",
+				$names,
+				\escapeshellarg($conf)
+			);
+		};
+
+		return match ($this) {
+			self::APT    => ['a2enmod ' . \implode(' ', \array_map(\escapeshellarg(...), $modules))],
+			self::APK    => \in_array('proxy_fcgi', $modules, true)
+				? [
+					$this->installCommand(['apache2-proxy']),
+					$uncomment('/etc/apache2/httpd.conf', \array_values(\array_diff($modules, ['proxy_fcgi']))),
+				]
+				: [$uncomment('/etc/apache2/httpd.conf', $modules)],
+			self::PACMAN => [$uncomment(
+				'/etc/httpd/conf/httpd.conf',
+				\in_array('proxy_fcgi', $modules, true) ? [...$modules, 'proxy'] : $modules
+			)],
+			default      => [],
+		};
+	}
+
+	/**
 	 * The name a service is started by, which is not always its package's
 	 * ({@see self::servicePackage()}).
 	 *

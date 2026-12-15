@@ -73,6 +73,9 @@ final readonly class Provisioner
 
 	public const array WEB_SERVERS = ['nginx', 'apache', 'caddy', 'none'];
 
+	/** The Apache modules the sites `oz deploy init` writes use, as `a2enmod` names them. */
+	public const array APACHE_MODULES = ['rewrite', 'headers', 'proxy_fcgi'];
+
 	/**
 	 * The DNS providers a certificate may be proved through, by name, with what certbot needs of
 	 * each: its plugin, and the line of its credentials file holding the API token. A DNS challenge
@@ -439,6 +442,19 @@ final readonly class Provisioner
 					'web:nginx-brotli',
 					'nginx\'s brotli module, which the generated sites compress with besides gzip.',
 					[$this->manager->installCommand($brotli)],
+				));
+			}
+
+			// The modules the sites `oz deploy init` writes need, where the distribution's Apache does
+			// not load them. Its own step, so an Apache already there gets them too; each command
+			// leaves a module already loaded as it is.
+			$modules = 'apache' === $this->web_server ? $this->manager->apacheModulesCommands(self::APACHE_MODULES) : [];
+
+			if ([] !== $modules) {
+				$plan->add(new ProvisionStep(
+					'web:apache-modules',
+					'Apache\'s modules the generated sites need: rewrite, headers and proxy_fcgi.',
+					$modules,
 				));
 			}
 

@@ -250,7 +250,10 @@ final class Utils
 			} else {
 				$kli_type = new KliTypeString();
 
-				$kli_type->validator(static fn ($value) => $db_type->validate($value)->getCleanValue());
+				// Kli's validator answers whether the value is taken, and its truth is all kli reads:
+				// the column's clean value is no answer, as a column taking '' or '0' cleans it to a
+				// falsy one. The column's own refusal is thrown, with its reason.
+				$kli_type->validator(static fn (string $value): bool => $db_type->validate($value)->isValid());
 			}
 
 			$option->type($kli_type)

@@ -555,12 +555,12 @@
             "source": {
                 "type": "git",
                 "url": "https://github.com/silassare/kli.git",
-                "reference": "dcda1f75f3ffd80a84955661be961ee251324755"
+                "reference": "e1527d55202471395c1da1e286f662e09460100e"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/silassare/kli/zipball/dcda1f75f3ffd80a84955661be961ee251324755",
-                "reference": "dcda1f75f3ffd80a84955661be961ee251324755",
+                "url": "https://api.github.com/repos/silassare/kli/zipball/e1527d55202471395c1da1e286f662e09460100e",
+                "reference": "e1527d55202471395c1da1e286f662e09460100e",
                 "shasum": ""
             },
             "require": {
@@ -611,7 +611,7 @@
                 "issues": "https://github.com/silassare/kli/issues",
                 "source": "https://github.com/silassare/kli/tree/main"
             },
-            "time": "2026-12-01T08:03:11+00:00"
+            "time": "2026-12-15T16:36:58+00:00"
         },
         {
             "name": "silassare/php-utils",

@@ -89,6 +89,17 @@ final class DeployInitializerTest extends TestCase
 			'no web server' => [[DeployInitializer::TARGET_BARE, 'web_server' => 'none']],
 			'slug'          => [[DeployInitializer::TARGET_BARE, 'slug' => 'My App']],
 			'slug dash'     => [[DeployInitializer::TARGET_BARE, 'slug' => '-app']],
+			'listen host'   => [[DeployInitializer::TARGET_BARE, 'listen' => 'localhost:5300']],
+			'listen port'   => [[DeployInitializer::TARGET_BARE, 'listen' => '70000']],
+			'listen zero'   => [[DeployInitializer::TARGET_BARE, 'listen' => '0']],
+			'listen ipv4'   => [[DeployInitializer::TARGET_BARE, 'listen' => '999.0.0.1:5300']],
+			'listen ipv6'   => [[DeployInitializer::TARGET_BARE, 'listen' => '::1:5300']],
+			'basedir path'  => [[DeployInitializer::TARGET_BARE, 'open_basedir' => ['srv/builder']]],
+			'basedir colon' => [[DeployInitializer::TARGET_BARE, 'open_basedir' => ['/srv/a:/etc']]],
+			'env name'      => [[DeployInitializer::TARGET_BARE, 'pool_env' => ['1ST' => 'x']]],
+			'env scope'     => [[DeployInitializer::TARGET_BARE, 'pool_env' => ['OZ_SCOPE_NAME' => 'x']]],
+			'env quote'     => [[DeployInitializer::TARGET_BARE, 'pool_env' => ['A' => 'x"y']]],
+			'env dollar'    => [[DeployInitializer::TARGET_BARE, 'pool_env' => ['A' => '${HOME}']]],
 		];
 	}
 
@@ -679,6 +690,138 @@ final class DeployInitializerTest extends TestCase
 				self::assertStringContainsString('is not a prefix served as files', $e->getMessage());
 			}
 		}
+	}
+
+	/**
+	 * Apache and Caddy send the same cache header as nginx for every prefix served as files.
+	 */
+	public function testApacheAndCaddyCacheThePrefixesServedAsFiles(): void
+	{
+		$off = PublicPrefixesCollect::listen(static fn (PublicPrefixesCollect $collect) => $collect->add('assets/app'));
+
+		try {
+			$apache = self::sites(new DeployInitializer(DeployInitializer::TARGET_BARE, web_server: 'apache')->plan(), 'apache');
+			$caddy  = self::sites(new DeployInitializer(DeployInitializer::TARGET_BARE, web_server: 'caddy')->plan(), 'caddy');
+		} finally {
+			$off();
+		}
+
+		$cache = 'Cache-Control "' . DeployInitializer::PUBLIC_CACHE_CONTROL . '"';
+
+		self::assertNotEmpty($apache);
+		self::assertNotEmpty($caddy);
+
+		foreach ($apache as $path => $site) {
+			self::assertStringContainsString(
+				"<LocationMatch \"^/(?:static|assets/app)/\">\n\t\tHeader set {$cache}\n\t</LocationMatch>",
+				$site,
+				$path
+			);
+		}
+
+		foreach ($caddy as $path => $site) {
+			self::assertStringContainsString("@public path /static/* /assets/app/*\n\theader @public {$cache}\n", $site, $path);
+		}
+	}
+
+	/**
+	 * Every site listens where `--listen` says, in place of port 80: nginx on the address given, or
+	 * on every address for a port alone; Apache's virtual hosts on it, with one file of its own
+	 * holding the `Listen` the sites share; Caddy on the port, bound to the address.
+	 */
+	public function testTheSitesListenWhereTheyAreTold(): void
+	{
+		foreach (self::sites(new DeployInitializer(DeployInitializer::TARGET_BARE)->plan(), 'nginx') as $path => $site) {
+			self::assertStringContainsString("\n\tlisten 80;\n\tlisten [::]:80;\n", $site, $path);
+		}
+
+		$sites = self::sites(new DeployInitializer(DeployInitializer::TARGET_BARE, listen: '127.0.0.1:5300')->plan(), 'nginx');
+
+		self::assertNotEmpty($sites);
+
+		foreach ($sites as $path => $site) {
+			self::assertStringContainsString("\n\tlisten 127.0.0.1:5300;\n", $site, $path);
+			self::assertStringNotContainsString('listen 80', $site, $path);
+			self::assertStringNotContainsString('listen [::]', $site, $path);
+		}
+
+		foreach (self::sites(new DeployInitializer(DeployInitializer::TARGET_BARE, listen: '8080')->plan(), 'nginx') as $path => $site) {
+			self::assertStringContainsString("\n\tlisten 8080;\n\tlisten [::]:8080;\n", $site, $path);
+		}
+
+		self::assertStringContainsString(
+			"\n\tlisten [::1]:5300;\n",
+			DeployInitializer::sharedVhost('h.example.com', 'P', '10M', [
+				['scope' => 'api', 'path' => '/api', 'document_root' => '/srv/api', 'pool' => 'p-api'],
+			], false, '[::1]:5300')
+		);
+
+		$plan   = new DeployInitializer(DeployInitializer::TARGET_BARE, web_server: 'apache', slug: 'shop', listen: '127.0.0.1:5300')->plan();
+		$apache = self::sites($plan, 'apache');
+
+		self::assertNotEmpty($apache);
+
+		foreach ($apache as $path => $site) {
+			self::assertStringContainsString("\n<VirtualHost 127.0.0.1:5300>\n", $site, $path);
+		}
+
+		$listen = $plan->get('deploy' . \DIRECTORY_SEPARATOR . 'apache-conf' . \DIRECTORY_SEPARATOR . 'shop-listen.conf');
+
+		self::assertNotNull($listen);
+		self::assertStringContainsString("\nListen 127.0.0.1:5300\n", $listen->content);
+		self::assertNull(
+			new DeployInitializer(DeployInitializer::TARGET_BARE, web_server: 'apache', slug: 'shop')->plan()
+				->get('deploy' . \DIRECTORY_SEPARATOR . 'apache-conf' . \DIRECTORY_SEPARATOR . 'shop-listen.conf')
+		);
+
+		$caddy = self::sites(new DeployInitializer(DeployInitializer::TARGET_BARE, web_server: 'caddy', listen: '127.0.0.1:5300')->plan(), 'caddy');
+
+		self::assertNotEmpty($caddy);
+
+		foreach ($caddy as $path => $site) {
+			self::assertMatchesRegularExpression('~^http://[^ ]+:5300 \{\n\tbind 127\.0\.0\.1\n~m', $site, $path);
+		}
+	}
+
+	public function testTheCustomDomainsSiteCannotListenElsewhere(): void
+	{
+		$this->takeCustomDomains();
+
+		$this->expectException(InvalidArgumentException::class);
+		$this->expectExceptionMessage('--listen cannot move it');
+
+		new DeployInitializer(DeployInitializer::TARGET_BARE, listen: '127.0.0.1:5300')->plan();
+	}
+
+	/**
+	 * A pool reads the directories `--open-basedir` adds besides the project's, and carries the
+	 * variables `--pool-env` gives it.
+	 */
+	public function testThePoolTakesDirectoriesAndVariablesGiven(): void
+	{
+		$plan = new DeployInitializer(
+			DeployInitializer::TARGET_BARE,
+			open_basedir: ['/srv/builder', '/var/lib/ozone/acme'],
+			pool_env: ['OZ_BUILDER_ROOT' => '/srv/builder', 'MODE' => 'a b, c'],
+		)->plan();
+		$base = DeployInitializer::baseDir(app()->getProjectDir()->getRoot());
+		$seen = 0;
+
+		foreach ($plan->files() as $file) {
+			if (\str_contains($file->path, 'php-fpm')) {
+				self::assertStringContainsString(
+					"\nphp_admin_value[open_basedir] = {$base}:/tmp:/usr/share/php:/srv/builder:/var/lib/ozone/acme\n",
+					$file->content
+				);
+				self::assertMatchesRegularExpression(
+					'~\nenv\[OZ_SCOPE_NAME\] = [^\n]+\nenv\[OZ_BUILDER_ROOT\] = "/srv/builder"\nenv\[MODE\] = "a b, c"\n~',
+					$file->content
+				);
+				++$seen;
+			}
+		}
+
+		self::assertGreaterThan(0, $seen);
 	}
 
 	public function testCiIsOptional(): void

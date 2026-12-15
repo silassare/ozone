@@ -544,6 +544,15 @@
   (`ActingAsGranted`, values only). Refused on the routes of an `AccountServiceInterface`, and never
   granting again. In no method list by default: a project adds it. The grant route and who may grant
   are the caller's.
+- **`oz deploy init --listen`, `--open-basedir`, `--pool-env`** (bare target): what the sites listen
+  on in place of port 80 (a port, `127.0.0.1:5300` or `[::1]:5300`; nginx's `listen`, Apache's
+  `<VirtualHost>` plus a `deploy/apache-conf/<slug>-listen.conf` holding the one `Listen`, Caddy's
+  site address and `bind`), refused with a scope taking custom domains; directories added to each
+  pool's `open_basedir`; variables added to each pool's environment (`OZ_SCOPE_NAME` is the pool's
+  own). Each validated; the last two are given once per item (`--pool-env=A=1 --pool-env=B=2`).
+- **Apache and Caddy cache the paths served as files** for 30 days, as nginx does: Apache through
+  mod_headers (`<LocationMatch>`), which `oz server provision` now enables on Debian with
+  `a2enmod rewrite headers proxy_fcgi` in a step of its own (`web:apache-modules`).
 - **Paths of a document root served as files, beyond `static/`**: `oz deploy init` dispatches
   `PublicPrefixesCollect`, whose listeners add prefixes (`DeployInitializer::publicPrefixes()`,
   `static` always first). nginx serves each as `static/` is: at a host's root a location following
