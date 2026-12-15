@@ -17,15 +17,61 @@ use Gobl\CRUD\CRUDAction;
 use LogicException;
 use OZONE\Core\App\Context;
 use OZONE\Core\Lang\I18n;
+use OZONE\Core\Roles\Enums\Role;
+use OZONE\Core\Roles\Enums\RoleStrategy;
 use OZONE\Core\Roles\Interfaces\RoleInterface;
 use OZONE\Core\Roles\Roles;
 use OZONE\Core\Roles\RolesUtils;
 
 /**
  * Class AllowRuleBuilder.
+ *
+ * One grant of a table action: who it is for, and what it opens to them. An action holds several
+ * grants, combined with OR ({@see BaseHandler::grant()}).
+ *
+ * Who: every condition set must hold (signed in or not, a user type, roles, rights, a condition of
+ * the handler's own); a grant with none throws, unless it is said to be for {@see self::anyone()}.
+ *
+ * What, once it is for the reader:
+ * - {@see self::rows()}: the rows it opens ({@see RowScope}), every row without it;
+ * - {@see self::set()}: values forced on a create or an update it allows;
+ * - {@see self::deny()}: columns it never lets be written;
+ * - {@see self::check()}: foreign key columns whose written value must name a row the reader may
+ *   read, by the referenced table's own read rules.
  */
 class AllowRuleBuilder
 {
+	protected bool $anyone = false;
+
+	protected ?bool $signed_in = null;
+
+	/**
+	 * @var null|array{roles: list<string>, strategy: RoleStrategy, strict: bool}
+	 */
+	protected ?array $roles_rule = null;
+
+	/**
+	 * @var null|list<string>
+	 */
+	protected ?array $rights = null;
+
+	protected ?array $rows = null;
+
+	/**
+	 * @var array<string, mixed>
+	 */
+	protected array $set = [];
+
+	/**
+	 * @var list<string>
+	 */
+	protected array $deny = [];
+
+	/**
+	 * @var list<string>
+	 */
+	protected array $check = [];
+
 	/**
 	 * @var null|array{roles:RoleInterface[], or_at_least:null|RoleInterface, and_when:null|callable(CRUDAction):bool}
 	 */
@@ -86,59 +132,225 @@ class AllowRuleBuilder
 	}
 
 	/**
-	 * Checks if the action is allowed for the current context.
+	 * For every reader, signed in or not, unless another condition says otherwise.
+	 */
+	public function anyone(): static
+	{
+		$this->anyone = true;
+
+		return $this;
+	}
+
+	/**
+	 * For a signed-in reader only (`true`), or an anonymous one only (`false`).
+	 */
+	public function signedIn(bool $signed_in = true): static
+	{
+		$this->signed_in = $signed_in;
+
+		return $this;
+	}
+
+	/**
+	 * For a reader of one of these user types.
+	 *
+	 * @param list<string> $types
+	 */
+	public function types(array $types): static
+	{
+		$this->onlyIfIs($types);
+
+		return $this;
+	}
+
+	/**
+	 * For a reader whose roles satisfy `$roles` by `$strategy` ({@see Roles::satisfies()}). A
+	 * super administrator passes whatever the list, unless `$strict`.
+	 *
+	 * @param list<RoleInterface|string> $roles
+	 */
+	public function roles(array $roles, RoleStrategy $strategy = RoleStrategy::ANY, bool $strict = false): static
+	{
+		$this->roles_rule = [
+			'roles'    => RolesUtils::ensureRolesString($roles),
+			'strategy' => $strategy,
+			'strict'   => $strict,
+		];
+
+		return $this;
+	}
+
+	/**
+	 * For a reader holding every one of these access rights.
+	 *
+	 * @param list<string> $rights
+	 */
+	public function rights(array $rights): static
+	{
+		$this->rights = $rights;
+
+		return $this;
+	}
+
+	/**
+	 * The rows this grant opens: a row scope ({@see RowScope}). Without one, every row.
+	 */
+	public function rows(array $rows): static
+	{
+		$this->rows = $rows;
+
+		return $this;
+	}
+
+	/**
+	 * Values forced on a write this grant allows, by column name: a reader's word
+	 * ({@see AccessReader::TOKENS}) is replaced by its value.
+	 *
+	 * @param array<string, mixed> $values
+	 */
+	public function set(array $values): static
+	{
+		$this->set = $values;
+
+		return $this;
+	}
+
+	/**
+	 * Columns a write this grant allows may not hold.
+	 *
+	 * @param list<string> $columns
+	 */
+	public function deny(array $columns): static
+	{
+		$this->deny = $columns;
+
+		return $this;
+	}
+
+	/**
+	 * Foreign key columns whose written value must name a row the reader may read.
+	 *
+	 * @param list<string> $columns
+	 */
+	public function check(array $columns): static
+	{
+		$this->check = $columns;
+
+		return $this;
+	}
+
+	/**
+	 * The row scope, null for every row.
+	 */
+	public function getRows(): ?array
+	{
+		return $this->rows;
+	}
+
+	/**
+	 * @return array<string, mixed>
+	 */
+	public function getSet(): array
+	{
+		return $this->set;
+	}
+
+	/**
+	 * @return list<string>
+	 */
+	public function getDeny(): array
+	{
+		return $this->deny;
+	}
+
+	/**
+	 * @return list<string>
+	 */
+	public function getCheck(): array
+	{
+		return $this->check;
+	}
+
+	/**
+	 * Whether this grant is for the reader of `$context`: every condition set holds.
 	 */
 	public function allowed(Context $context, CRUDAction $action): AllowCheckResult
 	{
+		$configured = $this->anyone;
+		$signed     = $context->hasAuthenticatedUser();
+
+		if (null !== $this->signed_in) {
+			$configured = true;
+
+			if ($this->signed_in !== $signed) {
+				return AllowCheckResult::reject(I18n::m(
+					$this->signed_in ? 'OZ_ERROR_UNAUTHENTICATED' : 'OZ_ERROR_NOT_ALLOWED'
+				));
+			}
+		}
+
 		if (isset($this->has_roles)) {
+			$configured  = true;
 			$roles       = $this->has_roles['roles'];
 			$or_at_least = $this->has_roles['or_at_least'];
 			$and_when    = $this->has_roles['and_when'] ?? null;
 
-			if (!$context->hasAuthenticatedUser()) {
+			if (!$signed) {
 				return AllowCheckResult::reject(I18n::m('OZ_ERROR_UNAUTHENTICATED'));
 			}
 
-			$has_role = Roles::hasOneOfRoles(user($context), $roles, $or_at_least);
-
-			if (!$has_role) {
+			if (!Roles::hasOneOfRoles(user($context), $roles, $or_at_least)) {
 				return AllowCheckResult::reject(I18n::m(
 					'OZ_ERROR_USER_IS_MISSING_REQUIRED_ROLE',
 					[
-						'_allowed_roles' => RolesUtils::ensureRolesString($roles),
+						'_allowed_roles'    => RolesUtils::ensureRolesString($roles),
 						'_or_at_least_role' => $or_at_least?->value,
 					]
 				));
 			}
+
 			if (null !== $and_when && !\call_user_func($and_when, $action)) {
-				return AllowCheckResult::reject(I18n::m(
-					'CONDITION_NOT_MET'
-				));
+				return AllowCheckResult::reject(I18n::m('CONDITION_NOT_MET'));
 			}
-
-			return AllowCheckResult::allow(I18n::m('ROLES_AND_CONDITION_MET'));
 		}
 
-		if (isset($this->condition)) {
-			if (!\call_user_func($this->condition, $action)) {
-				return AllowCheckResult::reject(I18n::m(
-					'CONDITION_NOT_MET'
-				));
-			}
+		if (isset($this->roles_rule)) {
+			$configured = true;
 
-			return AllowCheckResult::allow(I18n::m('CONDITION_MET'));
-		}
-
-		if (isset($this->only_if_user_is)) {
-			$types     = $this->only_if_user_is['types'];
-			$and_when  = $this->only_if_user_is['and_when'] ?? null;
-
-			if (!$context->hasAuthenticatedUser()) {
+			if (!$signed) {
 				return AllowCheckResult::reject(I18n::m('OZ_ERROR_UNAUTHENTICATED'));
 			}
 
-			$user      = user($context);
-			$user_type = $user->getAuthUserType();
+			$rule = $this->roles_rule;
+
+			$satisfied = Roles::satisfies(
+				user($context),
+				$rule['roles'],
+				$rule['strategy'],
+				$rule['strict'] ? null : Role::SUPER_ADMIN
+			);
+
+			if (!$satisfied) {
+				return AllowCheckResult::reject(I18n::m(
+					'OZ_ERROR_USER_IS_MISSING_REQUIRED_ROLE',
+					[
+						'_allowed_roles'    => $rule['roles'],
+						'_or_at_least_role' => null,
+					]
+				));
+			}
+		}
+
+		if (isset($this->only_if_user_is)) {
+			$configured = true;
+			$types      = $this->only_if_user_is['types'];
+			$and_when   = $this->only_if_user_is['and_when'] ?? null;
+
+			if (!$signed) {
+				return AllowCheckResult::reject(I18n::m('OZ_ERROR_UNAUTHENTICATED'));
+			}
+
+			$user_type = user($context)->getAuthUserType();
 
 			if (!\in_array($user_type, $types, true)) {
 				return AllowCheckResult::reject(I18n::m(
@@ -153,12 +365,30 @@ class AllowRuleBuilder
 			if (null !== $and_when && !\call_user_func($and_when, $action)) {
 				return AllowCheckResult::reject(I18n::m('CONDITION_NOT_MET'));
 			}
-
-			return AllowCheckResult::allow(I18n::m('AUTH_USER_TYPE_AND_CONDITION_MET'));
 		}
 
-		throw new LogicException(
-			\sprintf('No rule was set for the action: %s', \get_debug_type($action))
-		);
+		if (isset($this->rights)) {
+			$configured = true;
+
+			if (!$signed || !auth($context)->getAccessRights()->can(...$this->rights)) {
+				return AllowCheckResult::reject(I18n::m('OZ_ERROR_NOT_ALLOWED'));
+			}
+		}
+
+		if (isset($this->condition)) {
+			$configured = true;
+
+			if (!\call_user_func($this->condition, $action)) {
+				return AllowCheckResult::reject(I18n::m('CONDITION_NOT_MET'));
+			}
+		}
+
+		if (!$configured) {
+			throw new LogicException(
+				\sprintf('No rule was set for the action: %s', \get_debug_type($action))
+			);
+		}
+
+		return AllowCheckResult::allow(I18n::m('CONDITION_MET'));
 	}
 }

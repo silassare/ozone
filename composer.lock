@@ -476,12 +476,12 @@
             "source": {
                 "type": "git",
                 "url": "https://github.com/silassare/gobl.git",
-                "reference": "3392f9098f32778030025623170478e99fff2efc"
+                "reference": "86cabf3c5dc467eaa59b8aea247ef8e35bf6178a"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/silassare/gobl/zipball/3392f9098f32778030025623170478e99fff2efc",
-                "reference": "3392f9098f32778030025623170478e99fff2efc",
+                "url": "https://api.github.com/repos/silassare/gobl/zipball/86cabf3c5dc467eaa59b8aea247ef8e35bf6178a",
+                "reference": "86cabf3c5dc467eaa59b8aea247ef8e35bf6178a",
                 "shasum": ""
             },
             "require": {
@@ -547,7 +547,7 @@
                 "issues": "https://github.com/silassare/gobl/issues",
                 "source": "https://github.com/silassare/gobl/tree/main"
             },
-            "time": "2026-12-15T15:31:00+00:00"
+            "time": "2026-12-15T18:42:04+00:00"
         },
         {
             "name": "silassare/kli",
@@ -619,12 +619,12 @@
             "source": {
                 "type": "git",
                 "url": "https://github.com/silassare/php-utils.git",
-                "reference": "1c1c2b72a6b452e6e294ef190049678e34021490"
+                "reference": "05a098909870595684d3cdce2e21b8274a65c223"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/silassare/php-utils/zipball/1c1c2b72a6b452e6e294ef190049678e34021490",
-                "reference": "1c1c2b72a6b452e6e294ef190049678e34021490",
+                "url": "https://api.github.com/repos/silassare/php-utils/zipball/05a098909870595684d3cdce2e21b8274a65c223",
+                "reference": "05a098909870595684d3cdce2e21b8274a65c223",
                 "shasum": ""
             },
             "require": {
@@ -672,7 +672,7 @@
                 "issues": "https://github.com/silassare/php-utils/issues",
                 "source": "https://github.com/silassare/php-utils/tree/main"
             },
-            "time": "2026-12-04T12:26:53+00:00"
+            "time": "2026-12-15T19:12:58+00:00"
         },
         {
             "name": "symfony/deprecation-contracts",

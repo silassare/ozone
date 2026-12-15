@@ -13,6 +13,9 @@ declare(strict_types=1);
 
 namespace OZONE\Core\REST;
 
+use Gobl\DBAL\Collections\Collection;
+use Gobl\DBAL\Filters\Filters;
+use Gobl\DBAL\Operator;
 use Gobl\DBAL\Relations\Relation;
 use Gobl\DBAL\Relations\VirtualRelation;
 use Gobl\DBAL\Table;
@@ -24,10 +27,12 @@ use Gobl\ORM\ORM;
 use Gobl\ORM\ORMController;
 use Gobl\ORM\ORMEntity;
 use Gobl\ORM\ORMOptions;
+use Gobl\ORM\ORMResults;
 use InvalidArgumentException;
 use Override;
 use PHPUtils\Interfaces\RichExceptionInterface;
 use OZONE\Core\Access\AtomicAction;
+use OZONE\Core\CRUD\Interfaces\ReadRulesOptOutInterface;
 use OZONE\Core\CRUD\TableActions;
 use OZONE\Core\Access\AtomicActionsRegistry;
 use OZONE\Core\App\Context;
@@ -461,6 +466,8 @@ abstract class RESTFulService extends Service
 			}
 
 			$orm_results = $collection->getItems($req);
+
+			self::underReadRules($this->table, $collection, $orm_results, $controller);
 		} else {
 			$orm_results = $controller->getAllItems($req);
 		}
@@ -483,6 +490,59 @@ abstract class RESTFulService extends Service
 					->getMessage()
 			)
 			->setData($data);
+	}
+
+	/**
+	 * Narrows what a collection answers to the rows its table's read rules let the reader read
+	 * (who may read, and the row scope), unless the collection opts out with a reason.
+	 *
+	 * A collection builds its own query, which the rules cannot be added to as a list's are: they
+	 * are asked of a query of the table, and the collection's rows kept to those that query selects.
+	 *
+	 * @throws Throwable when the reader may not read the table
+	 */
+	public static function underReadRules(
+		Table $table,
+		Collection $collection,
+		ORMResults $results,
+		ORMController $controller
+	): void {
+		if ($collection instanceof ReadRulesOptOutInterface) {
+			if ('' === \trim($collection->readRulesOptOutReason())) {
+				throw new RuntimeException(\sprintf(
+					'The collection "%s" of the table "%s" is served without its read rules and says not why.',
+					$collection->getName(),
+					$table->getName()
+				));
+			}
+
+			return;
+		}
+
+		$rules = ORM::query($table);
+
+		$controller->getCRUD()->assertReadAll($rules);
+
+		if ($rules->getFilters()->isEmpty()) {
+			return;
+		}
+
+		if (!$table->hasSinglePKColumn()) {
+			throw new RuntimeException(\sprintf(
+				'The collection "%s" of the table "%s" cannot be kept to the rows its read rules open:'
+					. ' the table is not keyed by one column.',
+				$collection->getName(),
+				$table->getName()
+			));
+		}
+
+		$key = $table->getSinglePKColumnOrFail()->getFullName();
+		$sel = $results->getSelect();
+
+		$sel->andWhere(Filters::fromArray(
+			[$sel->fullyQualifiedName($table, $key), Operator::IN->value, $rules->select(null, [$key])],
+			$sel
+		));
 	}
 
 	/**

@@ -18,20 +18,42 @@ use Gobl\CRUD\CRUDEventProducer;
 use Gobl\CRUD\Enums\ActionType;
 use Gobl\CRUD\Events\BeforeCreate;
 use Gobl\CRUD\Events\BeforeCreateBulk;
+use Gobl\CRUD\Events\BeforeCreateFlush;
 use Gobl\CRUD\Events\BeforeDelete;
 use Gobl\CRUD\Events\BeforeDeleteAll;
 use Gobl\CRUD\Events\BeforeRead;
 use Gobl\CRUD\Events\BeforeReadAll;
 use Gobl\CRUD\Events\BeforeUpdate;
 use Gobl\CRUD\Events\BeforeUpdateAll;
+use Gobl\CRUD\Events\BeforeUpdateAllFlush;
+use Gobl\CRUD\Events\BeforeUpdateFlush;
 use Gobl\DBAL\Table;
+use Gobl\ORM\ORM;
 use Gobl\ORM\ORMEntity;
+use Gobl\ORM\ORMOptions;
+use Gobl\ORM\ORMTableQuery;
 use InvalidArgumentException;
+use OZONE\Core\Exceptions\ForbiddenException;
+use OZONE\Core\Exceptions\RuntimeException;
 use OZONE\Core\Lang\I18n;
 use OZONE\Core\Roles\Enums\Role;
+use Throwable;
 
 /**
  * Class BaseHandler.
+ *
+ * What a table's rules mean, for every handler written on it, by hand or generated.
+ *
+ * An action holds grants combined with OR ({@see self::grant()}); none for the reader, it is refused.
+ * The grants that are for the reader decide:
+ * - the rows: a grant without a row scope opens every row, otherwise the action's query is narrowed
+ *   to the rows any of their scopes opens, for a read, a read of all, an update, a delete (one or
+ *   all) and a relation read alike, so a row outside answers "not found";
+ * - a write (create, update one or all): the first of them whose denied columns the write does not
+ *   hold and whose checked foreign keys name rows the reader may read takes it, with its forced
+ *   values; none, it is refused.
+ *
+ * An explicit access right `{morph type}.{action}` bypasses all of it, rows included.
  *
  * @template TEntity of ORMEntity
  *
@@ -39,13 +61,24 @@ use OZONE\Core\Roles\Enums\Role;
  */
 abstract class BaseHandler extends TableCRUDListener
 {
+	/** What {@see self::$matched} holds for an action an explicit right allowed. */
+	private const string BYPASS = 'bypass';
+
 	/**
-	 * By table action name ({@see TableActions}).
+	 * The grants of each action, by table action name ({@see TableActions}).
 	 *
-	 * @var array<string, AllowRuleBuilder>
+	 * @var array<string, list<AllowRuleBuilder>>
 	 */
 	private array $allow_rules                         = [];
 	private ?AllowCheckResult $last_allow_check_result = null;
+
+	/**
+	 * The grants the last check of each action found for the reader, for its write to be checked
+	 * against when it is flushed; {@see self::BYPASS} when an explicit right allowed it.
+	 *
+	 * @var array<string, list<AllowRuleBuilder>|string>
+	 */
+	private array $matched = [];
 
 	public function __construct(protected Table $table)
 	{
@@ -70,17 +103,47 @@ abstract class BaseHandler extends TableCRUDListener
 	}
 
 	/**
-	 * The rule of a table action.
+	 * The rule of a table action: one grant, in place of every grant the action had.
 	 *
 	 * @param string $action a table action's name ({@see TableActions::names()})
 	 */
 	public function allow(string $action): AllowRuleBuilder
 	{
-		if (!TableActions::isName($action)) {
-			throw new InvalidArgumentException('Invalid action: ' . $action);
-		}
+		self::assertAction($action);
 
-		return $this->allow_rules[$action] = new AllowRuleBuilder();
+		$grant = new AllowRuleBuilder();
+
+		$this->allow_rules[$action] = [$grant];
+
+		return $grant;
+	}
+
+	/**
+	 * One more grant of a table action, combined with the others with OR.
+	 *
+	 * @param string $action a table action's name ({@see TableActions::names()})
+	 */
+	public function grant(string $action): AllowRuleBuilder
+	{
+		self::assertAction($action);
+
+		$grant = new AllowRuleBuilder();
+
+		$this->allow_rules[$action][] = $grant;
+
+		return $grant;
+	}
+
+	/**
+	 * The grants of a table action, in the order they were declared.
+	 *
+	 * @return list<AllowRuleBuilder>
+	 */
+	public function grants(string $action): array
+	{
+		self::assertAction($action);
+
+		return $this->allow_rules[$action] ?? [];
 	}
 
 	protected function adminOnlyRules(): void
@@ -104,40 +167,111 @@ abstract class BaseHandler extends TableCRUDListener
 		// The request being handled, whoever it is for: never the context the handler was built in.
 		$context = $this->context();
 
+		unset($this->matched[$action]);
+
 		if ($context->hasAuthenticatedUser()) {
 			$full_action = \sprintf('%s.%s', $this->table->getMorphType(), $action);
 
-			// if the access right on this action was explicitly set
-			// allow it
+			// An explicit access right on the action allows it, every row and every value included.
 			if (auth($context)->getAccessRights()->can($full_action)) {
 				$this->last_allow_check_result = AllowCheckResult::allow(
 					I18n::m('HAS_REQUIRED_ACCESS_RIGHT', [
 						'_action' => $full_action,
 					])
 				);
+				$this->matched[$action] = self::BYPASS;
 
 				return true;
 			}
 		}
 
-		$rule = $this->allow_rules[$action] ?? null;
+		$grants = $this->allow_rules[$action] ?? [];
 
-		// otherwise, if there is a rule defined we check if the action is allowed
-		if ($rule) {
-			$result = $rule->allowed($context, $event);
+		if ([] === $grants) {
+			// Strict: an action is allowed by a grant or an access right, never by default.
+			$this->last_allow_check_result = AllowCheckResult::reject(
+				I18n::m('NO_RULE_DEFINED_FOR_ACTION', ['_action' => $action])
+			);
 
-			$this->last_allow_check_result = $result;
-
-			return $result->isAllowed();
+			return false;
 		}
 
-		$this->last_allow_check_result = AllowCheckResult::reject(
-			I18n::m('NO_RULE_DEFINED_FOR_ACTION', ['_action' => $action])
-		);
+		$matched = [];
+		$allowed = null;
+		$refusal = null;
 
-		// we are strict, we want that any action to be explicitly allowed
-		// or granted through the access rights
-		return false;
+		foreach ($grants as $grant) {
+			$result = $grant->allowed($context, $event);
+
+			if ($result->isAllowed()) {
+				$matched[] = $grant;
+				$allowed ??= $result;
+			} else {
+				$refusal ??= $result;
+			}
+		}
+
+		if (null === $allowed) {
+			$this->last_allow_check_result = $refusal;
+
+			return false;
+		}
+
+		$this->last_allow_check_result = $allowed;
+		$this->matched[$action]        = $matched;
+
+		$query = self::queryOf($event);
+
+		if (null !== $query) {
+			$this->scopeRows($query, $matched, AccessReader::of($context));
+		}
+
+		return true;
+	}
+
+	/**
+	 * Checks a write against the grants that allowed it, and forces their values: the first grant
+	 * whose denied columns it does not hold and whose checked foreign keys name readable rows takes
+	 * it.
+	 *
+	 * @param string $action a table action's name ({@see TableActions::names()})
+	 *
+	 * @throws ForbiddenException when no grant takes the write
+	 */
+	protected function checkWrite(string $action, BeforeCreateFlush|BeforeUpdateAllFlush|BeforeUpdateFlush $event): void
+	{
+		$matched = $this->matched[$action] ?? null;
+
+		unset($this->matched[$action]);
+
+		// Nothing found for it (the check was another handler's), or an explicit right: all open.
+		if (null === $matched || \is_string($matched)) {
+			return;
+		}
+
+		$reader  = AccessReader::of($this->context());
+		$form    = $event->getForm();
+		$refusal = null;
+
+		foreach ($matched as $grant) {
+			try {
+				$this->assertWritable($grant, $form);
+			} catch (ForbiddenException $e) {
+				$refusal ??= $e;
+
+				continue;
+			}
+
+			foreach ($grant->getSet() as $column => $value) {
+				$value = AccessReader::isToken($value) ? $reader->valueOf($value) : $value;
+
+				$event->setField($column, $value);
+			}
+
+			return;
+		}
+
+		throw $refusal ?? new ForbiddenException();
 	}
 
 	protected function listen(): void
@@ -151,6 +285,9 @@ abstract class BaseHandler extends TableCRUDListener
 			$crud->onBeforeReadAll(fn (BeforeReadAll $ev) => $this->can(TableActions::nameOf(ActionType::READ_ALL), $ev));
 			$crud->onBeforeDelete(fn (BeforeDelete $ev) => $this->can(TableActions::nameOf(ActionType::DELETE), $ev));
 			$crud->onBeforeDeleteAll(fn (BeforeDeleteAll $ev) => $this->can(TableActions::nameOf(ActionType::DELETE_ALL), $ev));
+			$crud->onBeforeCreateFlush(fn (BeforeCreateFlush $ev) => $this->checkWrite(TableActions::nameOf(ActionType::CREATE), $ev));
+			$crud->onBeforeUpdateFlush(fn (BeforeUpdateFlush $ev) => $this->checkWrite(TableActions::nameOf(ActionType::UPDATE), $ev));
+			$crud->onBeforeUpdateAllFlush(fn (BeforeUpdateAllFlush $ev) => $this->checkWrite(TableActions::nameOf(ActionType::UPDATE_ALL), $ev));
 		});
 	}
 
@@ -174,5 +311,163 @@ abstract class BaseHandler extends TableCRUDListener
 	protected function crud(): CRUDEventProducer
 	{
 		return TableCRUD::events($this->table->getName());
+	}
+
+	/**
+	 * Narrows an action's query to the rows the grants open: every row when one of them has no row
+	 * scope, the rows any of their scopes opens otherwise, and no row when none opens one to this
+	 * reader.
+	 *
+	 * @param list<AllowRuleBuilder> $grants
+	 */
+	private function scopeRows(ORMTableQuery $query, array $grants, AccessReader $reader): void
+	{
+		$groups = [];
+
+		foreach ($grants as $grant) {
+			$rows = $grant->getRows();
+
+			if (null === $rows) {
+				return;
+			}
+
+			$compiled = RowScope::compile($this->table, $rows, $reader);
+
+			if (null !== $compiled && [] !== $compiled) {
+				$groups[] = $compiled;
+			} elseif ([] === $compiled) {
+				return;
+			}
+		}
+
+		if ([] === $groups) {
+			// No row for this reader: a key is never null.
+			$key = $this->table->getPrimaryKeyConstraint()?->getColumns()[0] ?? throw new RuntimeException(\sprintf(
+				'The table "%s" has row scopes and no primary key to say "no row" with.',
+				$this->table->getName()
+			));
+
+			$filters = [$key, 'is_null'];
+		} else {
+			$filters = self::anyOf($groups);
+		}
+
+		// A scope is the server's own: it may read a private or a sensitive column, which a
+		// request's filters may not.
+		$query->allowPrivateColumnInFilters()
+			->allowSensitiveColumnInFilters();
+
+		try {
+			$query->where($filters);
+		} finally {
+			$query->allowPrivateColumnInFilters(false)
+				->allowSensitiveColumnInFilters(false);
+		}
+	}
+
+	/**
+	 * Groups combined with OR, as gobl's flat filters write it.
+	 *
+	 * @param non-empty-list<array> $groups
+	 */
+	private static function anyOf(array $groups): array
+	{
+		$out = [];
+
+		foreach ($groups as $i => $group) {
+			if ($i > 0) {
+				$out[] = 'or';
+			}
+
+			$out[] = $group;
+		}
+
+		return $out;
+	}
+
+	/**
+	 * The query an action narrows, for the actions that read or change rows already there.
+	 */
+	private static function queryOf(CRUDAction $event): ?ORMTableQuery
+	{
+		return $event instanceof BeforeRead
+			|| $event instanceof BeforeReadAll
+			|| $event instanceof BeforeUpdate
+			|| $event instanceof BeforeUpdateAll
+			|| $event instanceof BeforeDelete
+			|| $event instanceof BeforeDeleteAll
+			? $event->getFilters()
+			: null;
+	}
+
+	/**
+	 * Refuses a write holding a column the grant denies, or a checked foreign key naming a row the
+	 * reader may not read.
+	 *
+	 * @param array<string, mixed> $form by column name, full or short, as the write carries it
+	 *
+	 * @throws ForbiddenException
+	 */
+	private function assertWritable(AllowRuleBuilder $grant, array $form): void
+	{
+		foreach ($grant->getDeny() as $name) {
+			$column = $this->table->getColumnOrFail($name);
+
+			if (\array_key_exists($column->getFullName(), $form) || \array_key_exists($column->getName(), $form)) {
+				throw new ForbiddenException('OZ_ACCESS_COLUMN_WRITE_DENIED', ['column' => $column->getName()]);
+			}
+		}
+
+		foreach ($grant->getCheck() as $name) {
+			$column = $this->table->getColumnOrFail($name);
+			$value  = $form[$column->getFullName()] ?? $form[$column->getName()] ?? null;
+
+			if (null === $value) {
+				continue;
+			}
+
+			if (!$this->namesReadableRow($column->getFullName(), $value)) {
+				throw new ForbiddenException('OZ_ACCESS_REFERENCE_NOT_READABLE', ['column' => $column->getName()]);
+			}
+		}
+	}
+
+	/**
+	 * Whether the row a foreign key column's value names is one the reader may read, by the
+	 * referenced table's own read rules, its row scope included.
+	 */
+	private function namesReadableRow(string $full_name, mixed $value): bool
+	{
+		foreach ($this->table->getForeignKeyConstraints() as $fk) {
+			$mapping = $fk->getColumnsMapping();
+
+			if (!isset($mapping[$full_name])) {
+				continue;
+			}
+
+			$options = ORMOptions::makePaginated(1)->setFilters([$mapping[$full_name], 'eq', $value]);
+
+			try {
+				return null !== ORM::ctrl($fk->getReferenceTable())->getItem($options);
+			} catch (Throwable) {
+				return false;
+			}
+		}
+
+		throw new RuntimeException(\sprintf(
+			'The column "%s" of the table "%s" is checked as a foreign key, and is in none.',
+			$full_name,
+			$this->table->getName()
+		));
+	}
+
+	/**
+	 * @throws InvalidArgumentException when the name is no table action's
+	 */
+	private static function assertAction(string $action): void
+	{
+		if (!TableActions::isName($action)) {
+			throw new InvalidArgumentException('Invalid action: ' . $action);
+		}
 	}
 }

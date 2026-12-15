@@ -80,7 +80,9 @@ final class CronCmd extends Command
 				));
 				$cli->writeLn(\sprintf(
 					'Last tick: %s',
-					null === $last ? 'never' : \gmdate('Y-m-d H:i:s', $last['at']) . ' UTC, by ' . $last['runner']
+					null !== $report['state_error']
+						? 'unknown, its state cannot be read: ' . $report['state_error']
+						: (null === $last ? 'never' : \gmdate('Y-m-d H:i:s', $last['at']) . ' UTC, by ' . $last['runner'])
 				));
 
 				foreach ($report['tasks'] as $task) {
@@ -134,6 +136,7 @@ final class CronCmd extends Command
 	 *     scheduled: bool,
 	 *     last_tick: null|array{at: int, runner: string},
 	 *     last_scheduler_tick: null|int,
+	 *     state_error: null|string,
 	 *     tasks: list<array{
 	 *         name: string,
 	 *         description: string,
@@ -174,11 +177,26 @@ final class CronCmd extends Command
 			];
 		}
 
+		// The ticks are read from cron's state store, which a database not migrated yet does not
+		// have: what is known without it is still said, and the store's error with it, as
+		// `oz jobs status` says a queue store's.
+		$last_tick      = null;
+		$last_scheduler = null;
+		$state_error    = null;
+
+		try {
+			$last_tick      = CronRunner::lastTick();
+			$last_scheduler = CronRunner::lastSchedulerTick();
+		} catch (Throwable $t) {
+			$state_error = $t->getMessage();
+		}
+
 		return [
 			'mode'                => CronRunner::mode(),
 			'scheduled'           => CronRunner::isScheduled(),
-			'last_tick'           => CronRunner::lastTick(),
-			'last_scheduler_tick' => CronRunner::lastSchedulerTick(),
+			'last_tick'           => $last_tick,
+			'last_scheduler_tick' => $last_scheduler,
+			'state_error'         => $state_error,
 			'tasks'               => $tasks,
 		];
 	}

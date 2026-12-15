@@ -2,6 +2,26 @@
 
 ### Breaking changes
 
+- **A table action holds several grants, combined with OR**, and each says what it opens:
+  `BaseHandler::grant($action)` adds one (`allow()` still replaces every grant with one), and a grant
+  (`AllowRuleBuilder`) gains `anyone()`, `signedIn()`, `types()`, `roles($roles, $strategy,
+  $strict)`, `rights()`, then `rows()` (a row scope: gobl filters whose values may be
+  `$reader.id`, `$reader.type` or `$reader.roles`, and `{via, rows}` groups following a relation of
+  any link type as a subquery; `RowScope`), `set()` (values forced on a create or an update),
+  `deny()` (columns it never lets be written) and `check()` (foreign keys whose written value must
+  name a row the reader may read, by that table's own read rules). The rows of a read, a read of
+  all, an update or a delete (one or all) and a relation read are kept to those the matching
+  grants' scopes open, so a row outside answers "not found"; an explicit right `{morph type}.{action}`
+  still bypasses all of it. Every condition a grant sets must now hold: before, the first one set
+  (roles, then the `when()` condition, then the user types) decided alone.
+- **A collection runs its table's read rules**, who and rows, when `RESTFulService` serves it: what
+  it answers is kept to the rows a read of all would. A collection serving otherwise implements
+  `ReadRulesOptOutInterface` with its reason; an empty reason is refused.
+- **`oz services generate` writes a service as two classes**: `Services/Base/<Class>.php`, abstract,
+  rewritten every time and naming its source, and `Services/<Class>.php`, extending it, written once
+  and never again. `--override` and its `.backup` file are gone (a service written before the split
+  is kept and reported as not extending its base), and `ServiceGenerator::generateClass()` takes a
+  `$source` in place of `$override` and answers the paths it wrote.
 - **A migration's schema is kept as per-table snapshots**: `oz migrations create` writes each
   table's array once to `app/migrations/schemas/<table>/<hash>.php` and the migration names its
   tables by hash (gobl's `MigrationSchema`), instead of the whole schema in every file. Migrations
@@ -1445,6 +1465,13 @@
 
 ### Fixed
 
+- **A copy's rows are written into PostgreSQL**: `oz project import` as rows (anonymised, or across
+  engines) stopped at its second insert with `25P02`. Each insert asked for the id it made
+  (`lastval()`), which PostgreSQL refuses before a sequence is used in the session; the refusal was
+  caught, and left the transaction aborted. The rows are now written without asking.
+- **`oz cron status` answers on a database not migrated yet**: its runner, its tasks, and the state
+  store's error under `state_error`, the ticks unknown, as `oz jobs status` says a store's error.
+  It used to fail whole, and `oz deploy status` reported cron as an error.
 - `oz project build` cleans up the build output of a deploy whose project is a directory inside the
   release (`oz deploy run --project`) too: `ProjectBuilder::pruneOrphans()` and `pruneUnkeyed()`
   took the project directory for the release and did nothing there. `ReleaseLayout::locate()` now

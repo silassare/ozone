@@ -218,6 +218,8 @@ return [
 	'OZ_RELATION_NOT_DEFINED'                                                  => 'Relation demandée inconnue.',
 	'OZ_RELATION_ARRAY_EXPECTED'                                               => 'Les données de la relation doivent être une liste.',
 	'OZ_RELATION_NOT_WRITABLE'                                                 => "Cette relation ne s'écrit pas à travers l'enregistrement auquel elle appartient.",
+	'OZ_ACCESS_COLUMN_WRITE_DENIED'                                            => "Vous ne pouvez pas écrire le champ {column}.",
+	'OZ_ACCESS_REFERENCE_NOT_READABLE'                                         => "L'enregistrement auquel {column} fait référence n'existe pas ou ne vous est pas accessible.",
 	'OZ_RELATION_IS_PAGINATED_ARRAY_OF_ARRAY_EXPECTED'                         => "Cette relation paginée attend une liste d'éléments.",
 	'OZ_RELATION_IS_PAGINATED_AND_SHOULD_BE_RETRIEVED_WITH_DEDICATED_ENDPOINT' => "Cette relation est paginée : récupérez-la via son propre point d'accès.",
 	'OZ_RELATION_PROCESSING_FAILED'                                            => "La relation n'a pas pu être traitée.",

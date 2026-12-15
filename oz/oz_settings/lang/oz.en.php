@@ -218,6 +218,8 @@ return [
 	'OZ_RELATION_NOT_DEFINED'                                                  => 'Unknown relation requested.',
 	'OZ_RELATION_ARRAY_EXPECTED'                                               => 'The relation data must be a list.',
 	'OZ_RELATION_NOT_WRITABLE'                                                 => 'This relation is not written through the record it belongs to.',
+	'OZ_ACCESS_COLUMN_WRITE_DENIED'                                            => 'You may not write the field {column}.',
+	'OZ_ACCESS_REFERENCE_NOT_READABLE'                                         => 'The record {column} refers to does not exist or is not yours to use.',
 	'OZ_RELATION_IS_PAGINATED_ARRAY_OF_ARRAY_EXPECTED'                         => 'This paginated relation expects a list of items.',
 	'OZ_RELATION_IS_PAGINATED_AND_SHOULD_BE_RETRIEVED_WITH_DEDICATED_ENDPOINT' => 'This relation is paginated: fetch it through its own endpoint.',
 	'OZ_RELATION_PROCESSING_FAILED'                                            => 'The relation could not be processed.',

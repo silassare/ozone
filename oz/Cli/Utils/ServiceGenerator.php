@@ -43,21 +43,26 @@ class ServiceGenerator
 	}
 
 	/**
-	 * Generate OZone service class for a given table.
+	 * Writes a table's service as two classes, as gobl writes the ORM's: a base declaring what the
+	 * service answers, rewritten every time and marked generated with its source, and the service
+	 * itself, extending it, written once and never again, so what a project adds to it stays.
 	 *
 	 * @param Table       $table             the table
-	 * @param string      $service_namespace the service class namespace
-	 * @param string      $service_class     the service class name to use
+	 * @param string      $service_namespace the service class namespace; the base is in its `Base`
+	 * @param string      $service_class     the service class name, the base's too
 	 * @param string      $base_path         the service url base path
 	 * @param string      $service_name      the stable name (RESTFulService::SERVICE_NAME)
-	 * @param string      $header            the header to add at the top of the generated class file
-	 * @param null|string $output_dir        the output directory of the class file; null for the default one
-	 * @param bool        $override          whether to override the service class if it already exists,
-	 *                                       if false and the class file already exists an exception will be thrown,
-	 *                                       if true and the class file already exists it will be renamed
-	 *                                       with a ".backup" suffix before generating the new class file
+	 * @param string      $header            the header to add at the top of both class files
+	 * @param null|string $output_dir        the directory of the service class, the base in its `Base`;
+	 *                                       the project's `Services` directory when null
+	 * @param null|string $source            what the service is generated from, which the base names;
+	 *                                       the table when null
 	 *
-	 * @return array{provider:string} the generated service info
+	 * @return array{provider: string, base: string, extension: string, extension_written: bool,
+	 *               extension_extends_base: bool} the service class, the paths written, whether the
+	 *                                             service class was written now, and whether it
+	 *                                             extends the base (one written before the split
+	 *                                             does not)
 	 */
 	public function generateClass(
 		Table $table,
@@ -67,25 +72,10 @@ class ServiceGenerator
 		string $service_name,
 		string $header = '',
 		?string $output_dir = null,
-		bool $override = false
+		?string $source = null
 	): array {
-		if (!$table->hasPrimaryKeyConstraint()) {
-			throw new RuntimeException(\sprintf('There is no primary key in the table "%s".', $table->getName()));
-		}
-
-		if (!$table->hasSinglePKColumn()) {
-			throw new \PHPUtils\Exceptions\RuntimeException(
-				\sprintf(
-					'Table "%s" has more than one column in primary key while expecting 1.'
-						. 'You can generate service only for tables with one column as primary key.',
-					$table->getName()
-				)
-			);
-		}
-
 		// What this parameter's own docblock promises: the project's `Services` directory when the
-		// caller names none, created if it is not there. It used to be the command that did this,
-		// which left the promise here unkept and a null on its way to the filter below.
+		// caller names none, created if it is not there.
 		$output_dir ??= app()->getSourcesDir()
 			->cd('Services', true)
 			->getRoot();
@@ -97,37 +87,93 @@ class ServiceGenerator
 			->isWritable()
 			->assert($output_dir);
 
-		$class_path = $fm->cd($output_dir)->resolve($service_class . '.php');
-		$base_path  = \trim($base_path, '/');
+		$dir       = $fm->cd($output_dir);
+		$base_path = \trim($base_path, '/');
+		$inject    = $this->describe($table, $service_namespace, $service_class, $base_path, $service_name, $header, $source);
+		$base_file = $dir->cd('Base', true)->resolve($service_class . '.php');
+		$ext_file  = $dir->resolve($service_class . '.php');
 
-		if ($override && \file_exists($class_path)) {
-			\rename($class_path, $class_path . '.backup');
+		\file_put_contents($base_file, Templates::compile('oz://~core~/gen/gobl/php/MyServiceBase.php.blate', $inject));
+
+		$written = !\file_exists($ext_file);
+
+		if ($written) {
+			\file_put_contents($ext_file, Templates::compile('oz://~core~/gen/gobl/php/MyService.php.blate', $inject));
 		}
 
-		// we check if the class file is empty/not exists etc...
-		$fm->filter()
-			->isEmpty()
-			->assert($class_path);
+		return [
+			'provider'               => $inject['service']['fqn'],
+			'base'                   => $base_file,
+			'extension'              => $ext_file,
+			'extension_written'      => $written,
+			'extension_extends_base' => \str_contains(
+				(string) \file_get_contents($ext_file),
+				'extends ' . $inject['service']['base_ref']
+			),
+		];
+	}
+
+	/**
+	 * The base class of a table's service as {@see self::generateClass()} writes it: what a check
+	 * compares the file on disk with.
+	 */
+	public function baseContent(
+		Table $table,
+		string $service_namespace,
+		string $service_class,
+		string $base_path,
+		string $service_name,
+		string $header = '',
+		?string $source = null
+	): string {
+		return Templates::compile(
+			'oz://~core~/gen/gobl/php/MyServiceBase.php.blate',
+			$this->describe($table, $service_namespace, $service_class, \trim($base_path, '/'), $service_name, $header, $source)
+		);
+	}
+
+	/**
+	 * What the templates are given.
+	 */
+	private function describe(
+		Table $table,
+		string $service_namespace,
+		string $service_class,
+		string $base_path,
+		string $service_name,
+		string $header,
+		?string $source
+	): array {
+		if (!$table->hasPrimaryKeyConstraint()) {
+			throw new RuntimeException(\sprintf('There is no primary key in the table "%s".', $table->getName()));
+		}
+
+		if (!$table->hasSinglePKColumn()) {
+			throw new RuntimeException(\sprintf(
+				'Table "%s" has more than one column in primary key while expecting 1.'
+					. ' You can generate service only for tables with one column as primary key.',
+				$table->getName()
+			));
+		}
 
 		$og = new CSGeneratorORM($this->db);
 
 		$og->ignorePrivateTables(false);
 		$og->ignorePrivateColumns(false);
 
-		$inject                         = $og->describeTable($table);
-		$inject['oz_header']            = $header;
-		$inject['service']['path']      = $base_path;
-		$inject['service']['name']      = $service_name;
-		$inject['service']['namespace'] = $service_namespace;
-		$inject['service']['class']     = $service_class;
-		$qualified_class                = $service_namespace . '\\' . $inject['service']['class'];
-
-		$content = Templates::compile('oz://~core~/gen/gobl/php/MyService.php.blate', $inject);
-
-		\file_put_contents($class_path, $content);
-
-		return [
-			'provider' => $qualified_class,
+		$inject              = $og->describeTable($table);
+		$inject['oz_header'] = $header;
+		$inject['service']   = [
+			'path'           => $base_path,
+			'name'           => $service_name,
+			'namespace'      => $service_namespace,
+			'class'          => $service_class,
+			'fqn'            => $service_namespace . '\\' . $service_class,
+			'base_namespace' => $service_namespace . '\\Base',
+			'base_ref'       => 'Base\\' . $service_class,
+			'source'         => $source ?? \sprintf('the table "%s"', $table->getName()),
 		];
+
+		return $inject;
 	}
 }

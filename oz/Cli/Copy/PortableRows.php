@@ -358,12 +358,15 @@ final class PortableRows
 			$values[] = '(' . \implode(', ', $marks) . ')';
 		}
 
-		$db->insert(\sprintf(
+		// Executed, never through `insert()`: no id is wanted, and asking PostgreSQL for one when the
+		// rows carry their own (`lastval()` before any sequence was used in the session) fails, which
+		// aborts the transaction the rows are written in even where the failure is caught.
+		$db->execute(\sprintf(
 			'INSERT INTO %s (%s) VALUES %s',
 			$gen->quoteIdentifier($table->getFullName()),
 			\implode(', ', $columns),
 			\implode(', ', $values)
-		), $params, $types);
+		), $params, $types)->closeCursor();
 
 		return \count($rows);
 	}

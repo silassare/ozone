@@ -672,7 +672,10 @@ final class DeployRunTest extends TestCase
 		self::assertSame('st1', $data['current']);
 		self::assertSame('repository', $data['record']['source']);
 		self::assertArrayHasKey('maintenance', $data['maintenance']);
-		self::assertArrayHasKey('mode', $data['cron']);
+		// The migrations are skipped: cron still says how it runs, and why its ticks are unknown.
+		self::assertArrayHasKey('mode', $data['cron'], \json_encode($data['cron']) ?: '');
+		self::assertNull($data['cron']['last_tick']);
+		self::assertIsString($data['cron']['state_error']);
 		self::assertArrayHasKey('stores', $data['jobs']);
 	}
 

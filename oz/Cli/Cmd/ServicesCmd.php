@@ -75,11 +75,8 @@ final class ServicesCmd extends Command
 			))
 			->def('');
 
-		$generate->option('override', 'o', [], 4)
-			->description('To force override if a service with the same class name exists.')
-			->bool()
-			->def(false);
-
+		// Offset 4 was --override, gone since the base is rewritten and the service never is: the
+		// later offsets keep their place, so a command written for them still means the same.
 		$generate->option('out-dir', 'd', [], 5)
 			->description('The service class output directory.')
 			->path()
@@ -119,7 +116,6 @@ final class ServicesCmd extends Command
 		$base_path     = (string) $args->get('base-path');
 		$service_class = (string) $args->get('class');
 		$output_dir    = (string) $args->get('out-dir');
-		$override      = (bool) $args->get('override');
 		$service_name  = (string) $args->get('name');
 
 		$db = db();
@@ -149,20 +145,31 @@ final class ServicesCmd extends Command
 			$service_name,
 			'',
 			// Nothing said is nothing passed: the generator answers for its own default.
-			'' !== $output_dir ? $output_dir : null,
-			$override
+			'' !== $output_dir ? $output_dir : null
 		);
 
 		Settings::set('oz.routes.api', $info['provider'], true, null, false);
 
-		$this->getCli()
-			->success(\sprintf(
-				'service "%s" (%s) generated for "%s => %s".',
-				$service_class,
-				$service_name,
-				$base_path,
-				$table_name
+		$cli = $this->getCli();
+
+		$cli->success(\sprintf(
+			'service "%s" (%s) generated for "%s => %s": %s',
+			$service_class,
+			$service_name,
+			$base_path,
+			$table_name,
+			$info['base']
+		));
+
+		if ($info['extension_written']) {
+			$cli->info(\sprintf('service class written, yours to extend: %s', $info['extension']));
+		} elseif (!$info['extension_extends_base']) {
+			$cli->warn(\sprintf(
+				'%s was kept as it is and does not extend %s: make it extend the base, or the base is unused.',
+				$info['extension'],
+				$service_namespace . '\\Base\\' . $service_class
 			));
+		}
 	}
 
 	/**
