@@ -27,14 +27,17 @@ use Gobl\CRUD\Events\BeforeUpdate;
 use Gobl\CRUD\Events\BeforeUpdateAll;
 use Gobl\CRUD\Events\BeforeUpdateAllFlush;
 use Gobl\CRUD\Events\BeforeUpdateFlush;
+use Gobl\DBAL\Column;
 use Gobl\DBAL\Table;
 use Gobl\ORM\ORM;
 use Gobl\ORM\ORMEntity;
 use Gobl\ORM\ORMOptions;
 use Gobl\ORM\ORMTableQuery;
 use InvalidArgumentException;
+use OZONE\Core\App\Context;
 use OZONE\Core\Exceptions\ForbiddenException;
 use OZONE\Core\Exceptions\RuntimeException;
+use OZONE\Core\Forms\Form;
 use OZONE\Core\Lang\I18n;
 use OZONE\Core\Roles\Enums\Role;
 use Throwable;
@@ -63,8 +66,23 @@ use Throwable;
  */
 abstract class BaseHandler extends TableCRUDListener
 {
+	/** What an action opens to a reader: every row, some rows, or none. */
+	public const string REACH_ALL  = 'all';
+	public const string REACH_SOME = 'some';
+	public const string REACH_NONE = 'none';
+
+	/** The table actions that write values. */
+	public const array WRITES = ['create', 'update', 'update_all'];
+
 	/** What {@see self::$matched} holds for an action an explicit right allowed. */
 	private const string BYPASS = 'bypass';
+
+	/**
+	 * The handlers built, by table name: what a reader may do on a table is asked of them.
+	 *
+	 * @var array<string, list<self>>
+	 */
+	private static array $handlers = [];
 
 	/**
 	 * The grants of each action, by table action name ({@see TableActions}).
@@ -94,6 +112,205 @@ abstract class BaseHandler extends TableCRUDListener
 		}
 
 		$this->listen();
+
+		self::$handlers[$table->getName()][] = $this;
+	}
+
+	/**
+	 * The handlers of a table, in the order they were built.
+	 *
+	 * @return list<self>
+	 */
+	public static function of(string $table_name): array
+	{
+		return self::$handlers[$table_name] ?? [];
+	}
+
+	/**
+	 * The names of the tables a handler was built for.
+	 *
+	 * @return list<string>
+	 */
+	public static function tables(): array
+	{
+		return \array_keys(self::$handlers);
+	}
+
+	/**
+	 * What a table lets the reader of `$context` do, by every handler built for it (they all have
+	 * to allow, as each one's check runs): each table action as {@see self::REACH_ALL},
+	 * {@see self::REACH_SOME} (row-scoped) or {@see self::REACH_NONE}, and for each write it allows
+	 * the columns it may write and the values forced on it ({@see self::writeAccess()}).
+	 *
+	 * @return null|array{
+	 *     actions: array<string, string>,
+	 *     writes: array<string, array{writable: list<string>, forced: array<string, mixed>}>
+	 * } null when no handler was built for the table
+	 */
+	public static function capabilities(string $table_name, Context $context): ?array
+	{
+		$handlers = self::of($table_name);
+
+		if ([] === $handlers) {
+			return null;
+		}
+
+		$order   = [self::REACH_NONE => 0, self::REACH_SOME => 1, self::REACH_ALL => 2];
+		$actions = [];
+		$writes  = [];
+
+		foreach (TableActions::names() as $action) {
+			$reach = self::REACH_ALL;
+
+			foreach ($handlers as $handler) {
+				$one = $handler->reach($action, $context)['reach'];
+
+				if ($order[$one] < $order[$reach]) {
+					$reach = $one;
+				}
+			}
+
+			$actions[$action] = $reach;
+		}
+
+		foreach (self::WRITES as $action) {
+			$access = null;
+
+			foreach ($handlers as $handler) {
+				$one = $handler->writeAccess($action, $context);
+
+				if (null === $one) {
+					$access = null;
+
+					break;
+				}
+
+				$access = null === $access ? $one : [
+					'writable' => \array_values(\array_intersect($access['writable'], $one['writable'])),
+					'forced'   => $access['forced'] + $one['forced'],
+				];
+			}
+
+			if (null !== $access) {
+				$writes[$action] = $access;
+			}
+		}
+
+		return ['actions' => $actions, 'writes' => $writes];
+	}
+
+	/**
+	 * What an action opens to the reader of `$context`, by this handler.
+	 *
+	 * A right resolved for the action decides first (allowed: every row; refused: none); then the
+	 * grants that are for the reader: none, nothing; one without a row scope, every row; otherwise
+	 * some rows, or none when no scope opens a row to this reader. A create opens every row it
+	 * allows. `grant` is the first grant for the reader, the one a write holding none of its denied
+	 * columns is taken by, null when a right decided.
+	 *
+	 * A grant's own condition ({@see AllowRuleBuilder::when()}) is asked with an empty form and no
+	 * row: one that reads them answers for that empty write.
+	 *
+	 * @param string $action a table action's name ({@see TableActions::names()})
+	 *
+	 * @return array{reach: string, grant: null|AllowRuleBuilder}
+	 */
+	public function reach(string $action, Context $context): array
+	{
+		self::assertAction($action);
+
+		if ($context->hasAuthenticatedUser()) {
+			$right = auth($context)->getAccessRights()->decide(\sprintf('%s.%s', $this->table->getMorphType(), $action));
+
+			if (null !== $right) {
+				return ['reach' => $right ? self::REACH_ALL : self::REACH_NONE, 'grant' => null];
+			}
+		}
+
+		$event   = $this->probe($action);
+		$matched = [];
+
+		foreach ($this->allow_rules[$action] ?? [] as $grant) {
+			if ($grant->allowed($context, $event)->isAllowed()) {
+				$matched[] = $grant;
+			}
+		}
+
+		if ([] === $matched) {
+			return ['reach' => self::REACH_NONE, 'grant' => null];
+		}
+
+		if (null === self::queryOf($event)) {
+			return ['reach' => self::REACH_ALL, 'grant' => $matched[0]];
+		}
+
+		$reader = AccessReader::of($context);
+		$reach  = self::REACH_NONE;
+
+		foreach ($matched as $grant) {
+			$rows = $grant->getRows();
+
+			if (null === $rows) {
+				return ['reach' => self::REACH_ALL, 'grant' => $matched[0]];
+			}
+
+			$compiled = RowScope::compile($this->table, $rows, $reader);
+
+			if ([] === $compiled) {
+				return ['reach' => self::REACH_ALL, 'grant' => $matched[0]];
+			}
+
+			if (null !== $compiled) {
+				$reach = self::REACH_SOME;
+			}
+		}
+
+		return ['reach' => $reach, 'grant' => $matched[0]];
+	}
+
+	/**
+	 * What a write lets the reader of `$context` give: the columns a client may give
+	 * ({@see Form::tableFieldColumns()}) less those the deciding grant denies or forces, and the
+	 * values it forces (a reader's word replaced by its value); every column and nothing forced
+	 * when a right allows the action. Null when the action is not allowed.
+	 *
+	 * @param string $action `create`, `update` or `update_all`
+	 *
+	 * @return null|array{writable: list<string>, forced: array<string, mixed>} column names
+	 */
+	public function writeAccess(string $action, Context $context): ?array
+	{
+		['reach' => $reach, 'grant' => $grant] = $this->reach($action, $context);
+
+		if (self::REACH_NONE === $reach) {
+			return null;
+		}
+
+		$columns = \array_map(static fn (Column $c): string => $c->getName(), Form::tableFieldColumns($this->table));
+
+		if (null === $grant) {
+			return ['writable' => $columns, 'forced' => []];
+		}
+
+		$reader = AccessReader::of($context);
+		$forced = [];
+
+		foreach ($grant->getSet() as $name => $value) {
+			$forced[$this->table->getColumnOrFail($name)->getName()] = AccessReader::isToken($value)
+				? $reader->valueOf($value)
+				: $value;
+		}
+
+		$out = \array_fill_keys(\array_keys($forced), true);
+
+		foreach ($grant->getDeny() as $name) {
+			$out[$this->table->getColumnOrFail($name)->getName()] = true;
+		}
+
+		return [
+			'writable' => \array_values(\array_filter($columns, static fn (string $c): bool => !isset($out[$c]))),
+			'forced'   => $forced,
+		];
 	}
 
 	/**
@@ -472,6 +689,26 @@ abstract class BaseHandler extends TableCRUDListener
 			$full_name,
 			$this->table->getName()
 		));
+	}
+
+	/**
+	 * An event of an action with an empty form and no row, for a grant's conditions to be asked
+	 * outside a request's own action.
+	 */
+	private function probe(string $action): CRUDAction
+	{
+		$query = fn (): ORMTableQuery => ORM::query($this->table);
+
+		return match ($action) {
+			'create'      => new BeforeCreate($this->table, []),
+			'create_bulk' => new BeforeCreateBulk($this->table, []),
+			'read'        => new BeforeRead($this->table, $query()),
+			'read_all'    => new BeforeReadAll($this->table, $query()),
+			'update'      => new BeforeUpdate($this->table, $query(), []),
+			'update_all'  => new BeforeUpdateAll($this->table, $query(), []),
+			'delete'      => new BeforeDelete($this->table, $query()),
+			default       => new BeforeDeleteAll($this->table, $query()),
+		};
 	}
 
 	/**

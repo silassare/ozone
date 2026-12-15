@@ -2,6 +2,12 @@
 
 ### Breaking changes
 
+- **A person's own access rights are resolved before their roles'**, at every level of the key
+  (`AccessRights::of()`, and so `can()` and `decide()`): the person's `projects.*` refused refuses
+  `projects.read` a role gives, and their `projects.read` given beats a role's `projects.*` refused;
+  only an action the person's rights say nothing of falls to the roles. Before, both were one map
+  and the more specific key won whoever held it. A super admin's every action (`*`) is in the roles'
+  layer, so what the person is refused still applies.
 - **A denied access right refuses a table action, whatever its grants say**: `BaseHandler` asks the
   reader's rights for `{morph type}.{action}` in three states (`AccessRightsInterface::decide()`:
   allowed, denied, or set at no level), the most specific level set deciding (`projects.read` over
@@ -563,6 +569,18 @@
 - `oz_files` has a new column, `file_scan_state` (`FS\Enums\FileScanState`, default `unscanned`): projects must create and run a migration (`oz migrations create`, `oz migrations run`).
 
 ### Added
+
+- **What a reader may do on each table, from `/access-rights/me`**: a `tables` key gives, per
+  table a handler was built for, each REST action a table's rules answer as `all`, `some`
+  (row-scoped) or `none`, and for `create_one`, `update_one` and `update_all` the columns the reader
+  may write and the values forced on it, computed by `BaseHandler` (`reach()`, `writeAccess()`,
+  `capabilities()`) from the reader's grants and resolved rights (`RESTFulService::capabilitiesOf()`
+  maps them to REST actions).
+- **`create_one` and `update_one` declare their forms** (a form discovery answers them), for the
+  reader asking: `Form::fromTable()` kept to the columns the reader may write, the update's
+  requiring nothing (`fromTable($table, $columns, $partial)`; `Form::tableFieldColumns()` is the
+  one list of the columns a client may give). A service whose `configureRoute()` declares a form
+  keeps its own.
 
 - **Acting as a user** (`ActingAs::grant()`, `ActingAsAuth`, scheme `Acting_As`): an authentication
   as a user granted from a signed-in session, for a preview of what that user sees. Unscoped (the
@@ -1473,6 +1491,11 @@
 - `REST\Enums\RESTFulAction`, the action table driving `RESTFulService` routes and docs (`REST\RESTFulApiDoc`); `RESTFulService::beforeAction()` / `afterAction()` hooks and `configureRoute()` for per-action guards, forms or middlewares; `RESTFulService::routeName()` accepts a `RESTFulAction`.
 
 ### Fixed
+
+- **`/access-rights/deny` and `/access-rights/update` record a user's denial whatever they can do
+  now**, and accept a wildcard over registered actions (`posts.*`) as the roles route does. Before,
+  a right the user did not hold was never recorded as denied, so a right their role gave them went
+  on applying, and a wildcard was refused as not registered.
 
 - **A copy's rows are written into PostgreSQL**: `oz project import` as rows (anonymised, or across
   engines) stopped at its second insert with `25P02`. Each insert asked for the id it made

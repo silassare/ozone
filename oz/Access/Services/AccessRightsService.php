@@ -21,12 +21,14 @@ use OZONE\Core\Access\RoleRights;
 use OZONE\Core\App\Service;
 use OZONE\Core\Auth\AuthUsers;
 use OZONE\Core\Auth\Interfaces\AccountServiceInterface;
+use OZONE\Core\CRUD\BaseHandler;
 use OZONE\Core\Exceptions\BadRequestException;
 use OZONE\Core\Exceptions\ForbiddenException;
 use OZONE\Core\Exceptions\UnauthenticatedException;
 use OZONE\Core\Forms\Form;
 use OZONE\Core\Http\Response;
 use OZONE\Core\REST\ApiDoc;
+use OZONE\Core\REST\RESTFulService;
 use OZONE\Core\Roles\Enums\RoleStrategy;
 use OZONE\Core\Roles\Roles;
 use OZONE\Core\Roles\RolesUtils;
@@ -60,8 +62,21 @@ class AccessRightsService extends Service implements AccountServiceInterface
 		// we only gets user access right with through this auth method as this auth method could be scoped
 		$userAccessRights = auth($ri->getContext())->getAccessRights();
 
+		$context = $ri->getContext();
+		$tables  = [];
+
+		// What each table with a handler lets this reader do, as the rules and rights decide it.
+		foreach (BaseHandler::tables() as $table_name) {
+			$capabilities = RESTFulService::capabilitiesOf($table_name, $context);
+
+			if (null !== $capabilities) {
+				$tables[$table_name] = $capabilities;
+			}
+		}
+
 		$this->json()->setData([
-			'list' => AtomicActionsRegistry::read($userAccessRights),
+			'list'   => AtomicActionsRegistry::read($userAccessRights),
+			'tables' => $tables,
 		]);
 
 		return $this->respond();
@@ -254,13 +269,18 @@ class AccessRightsService extends Service implements AccountServiceInterface
 		$save                      = false;
 
 		foreach ($actions as $action) {
-			if (!AtomicActionsRegistry::isRegistered($action)) {
+			// A wildcard over registered actions too (`posts.*`), as a role is refused one.
+			if (!self::isGrantable($action)) {
 				throw new BadRequestException('Access right not registered.', [
 					'action' => $action,
 				]);
 			}
 
-			if ($target_user_access_rights->can($action)) {
+			// Recorded whatever the user can do now: a denial set at no level yet is still the
+			// user's, and decides over the table's grants.
+			$current = $target_user_access_rights->toArray()[$action] ?? null;
+
+			if (null === $current || (bool) $current) {
 				$target_user_access_rights->deny($action);
 				$save = true;
 			}

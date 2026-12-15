@@ -39,6 +39,12 @@ class AccessRights implements AccessRightsInterface
 	protected ?string $last_checked = null;
 
 	/**
+	 * What decides an action these rights say nothing of, at any level of its key: a user's roles'
+	 * rights under the user's own ({@see self::of()}).
+	 */
+	protected ?self $fallback = null;
+
+	/**
 	 * AccessRights constructor.
 	 */
 	public function __construct(
@@ -101,43 +107,11 @@ class AccessRights implements AccessRightsInterface
 
 		foreach ($actions as $action) {
 			$this->last_checked = $action;
-			$is_wildcard        = \str_contains($action, '*');
-			// when it's not a wildcard check if the granular action is defined
-			if (!$is_wildcard && isset($this->options[$action])) {
-				$allowed = (bool) $this->options[$action];
-			} else {
-				// when it's a wildcard or the granular action is not defined: `*` alone stands for every
-				// action, then each more specific wildcard decides over it
-				$allowed = (bool) ($this->options['*'] ?? false);
-				$parts   = \explode('.', $action);
 
-				// remove the last part
-				\array_pop($parts);
-
-				// for foo.bar.baz.tar,
-				// will check for foo.*, foo.bar.*, foo.bar.baz.*
-				// the last defined will be the result
-				$parent = '';
-				foreach ($parts as $part) {
-					$parent .= $part . '.';
-					$allowed = (bool) ($this->options[$parent . '*'] ?? $allowed);
-				}
-
-				// Ensure no specific denial exists for a child action
-				// when allow: users.* and deny: users.delete
-				// can: users.* ? no because users.delete is denied
-				if ($is_wildcard) {
-					foreach ($this->options as $k => $v) {
-						if (!(\str_starts_with($k, $parent) && !$v)) {
-							continue;
-						}
-
-						$allowed = false;
-
-						break;
-					}
-				}
-			}
+			// The own rights decide when they say anything of the action; the fallback otherwise.
+			$allowed = null === $this->fallback || $this->ownSays($action)
+				? $this->ownAllows($action)
+				: $this->fallback->can($action);
 
 			if (!$allowed) {
 				return false;
@@ -170,20 +144,7 @@ class AccessRights implements AccessRightsInterface
 			$capped = $capped || null === $said;
 		}
 
-		$own = $this->options[$action] ?? null;
-
-		if (null === $own) {
-			$parts = \explode('.', $action);
-
-			\array_pop($parts);
-
-			// The longest wildcard first: foo.bar.*, then foo.*, then *.
-			for (; null === $own && [] !== $parts; \array_pop($parts)) {
-				$own = $this->options[\implode('.', $parts) . '.*'] ?? null;
-			}
-
-			$own ??= $this->options['*'] ?? null;
-		}
+		$own = $this->ownDecides($action) ?? $this->fallback?->decide($action);
 
 		if (null === $own) {
 			return null;
@@ -221,23 +182,27 @@ class AccessRights implements AccessRightsInterface
 	}
 
 	/**
-	 * An auth user's rights, as every check reads them: their roles' rights joined
-	 * ({@see RoleRights::of()}), then their own over them, so a right given or refused to the person
-	 * wins over their roles. A super admin starts from every action (`*`). A scoped authentication
-	 * (a key, a token) still caps them, as {@see self::__construct()} pushes its rights.
+	 * An auth user's rights, as every check reads them, in two layers: the person's own rights,
+	 * resolved first at every level of the key (the action, then its wildcards down to `*`), and,
+	 * only for an action they say nothing of at any level, their roles' rights joined
+	 * ({@see RoleRights::of()}), resolved the same way. The person is more specific than their
+	 * roles: their `projects.*` refused refuses `projects.read` a role gives, and their
+	 * `projects.read` given beats a role's `projects.*` refused.
+	 *
+	 * A super admin's every action (`*`) is the roles' layer's, a role of theirs: what the person is
+	 * refused still applies. A scoped authentication (a key, a token) still caps them, as
+	 * {@see self::__construct()} pushes its rights.
 	 */
 	public static function of(AuthUserInterface $user): self
 	{
 		// The role as the user holds it: a scoped authentication is capped by its own rights, below.
 		$super = Roles::hasRole($user, RolesUtils::superAdmin(), true, RoleCheckMode::READ);
-		$map   = $super ? ['*' => 1] : [];
-		$map = \array_replace(
-			$map,
-			RoleRights::of($user),
-			$user->getAuthUserDataStore()->getAuthUserAccessRights()->toArray()
-		);
+		$roles = \array_replace($super ? ['*' => 1] : [], RoleRights::of($user));
+		$own   = new self($user->getAuthUserDataStore()->getAuthUserAccessRights()->toArray(), false);
 
-		return new self($map, false);
+		$own->fallback = new self($roles, false);
+
+		return $own;
 	}
 
 	#[Override]
@@ -260,6 +225,102 @@ class AccessRights implements AccessRightsInterface
 	public function toArray(): array
 	{
 		return $this->options;
+	}
+
+	/**
+	 * What the own rights say of an action at its most specific level set, null when none is.
+	 */
+	protected function ownDecides(string $action): ?bool
+	{
+		$own = $this->options[$action] ?? null;
+
+		if (null === $own) {
+			$parts = \explode('.', $action);
+
+			\array_pop($parts);
+
+			// The longest wildcard first: foo.bar.*, then foo.*, then *.
+			for (; null === $own && [] !== $parts; \array_pop($parts)) {
+				$own = $this->options[\implode('.', $parts) . '.*'] ?? null;
+			}
+
+			$own ??= $this->options['*'] ?? null;
+		}
+
+		return null === $own ? null : (bool) $own;
+	}
+
+	/**
+	 * Whether the own rights say anything of an action: at a level of its key, or, for a wildcard,
+	 * of an action below it.
+	 */
+	protected function ownSays(string $action): bool
+	{
+		if (null !== $this->ownDecides($action)) {
+			return true;
+		}
+
+		if (!\str_ends_with($action, '*')) {
+			return false;
+		}
+
+		$prefix = \substr($action, 0, -1);
+
+		foreach (\array_keys($this->options) as $key) {
+			if (\str_starts_with((string) $key, $prefix)) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Whether the own rights alone allow an action: specific rules like `users.medias.upload` over
+	 * wildcard rules like `users.medias.*`, and `users.medias.*` over `users.*`.
+	 */
+	protected function ownAllows(string $action): bool
+	{
+		$is_wildcard = \str_contains($action, '*');
+
+		// when it's not a wildcard check if the granular action is defined
+		if (!$is_wildcard && isset($this->options[$action])) {
+			return (bool) $this->options[$action];
+		}
+
+		// when it's a wildcard or the granular action is not defined: `*` alone stands for every
+		// action, then each more specific wildcard decides over it
+		$allowed = (bool) ($this->options['*'] ?? false);
+		$parts   = \explode('.', $action);
+
+		// remove the last part
+		\array_pop($parts);
+
+		// for foo.bar.baz.tar,
+		// will check for foo.*, foo.bar.*, foo.bar.baz.*
+		// the last defined will be the result
+		$parent = '';
+		foreach ($parts as $part) {
+			$parent .= $part . '.';
+			$allowed = (bool) ($this->options[$parent . '*'] ?? $allowed);
+		}
+
+		// Ensure no specific denial exists for a child action
+		// when allow: users.* and deny: users.delete
+		// can: users.* ? no because users.delete is denied
+		if ($is_wildcard) {
+			foreach ($this->options as $k => $v) {
+				if (!(\str_starts_with($k, $parent) && !$v)) {
+					continue;
+				}
+
+				$allowed = false;
+
+				break;
+			}
+		}
+
+		return $allowed;
 	}
 
 	protected function allowedInScopes(array $actions): bool

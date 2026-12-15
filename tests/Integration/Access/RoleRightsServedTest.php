@@ -174,6 +174,58 @@ final class RoleRightsServedTest extends TestCase
 		self::assertSame(403, $status);
 	}
 
+	/**
+	 * A user's own denial is recorded whatever they can do now, a wildcard included, and wins over
+	 * what their role gives them, even a more specific right: the person is more specific than
+	 * their roles.
+	 */
+	public function testAUserIsDeniedAWildcardTheyWereNeverGiven(): void
+	{
+		[, $matrix] = self::request('GET', '/access-rights/roles', [], 'super');
+
+		$all      = null;
+		$read_all = null;
+
+		foreach ($matrix['data']['actions'] ?? [] as $action) {
+			$name = (string) ($action['action'] ?? '');
+
+			if (\str_starts_with($name, 'note') && \str_ends_with($name, '.read_all')) {
+				$read_all = $name;
+				$all      = \substr($name, 0, -\strlen('read_all')) . '*';
+			}
+		}
+
+		self::assertNotNull($all, \json_encode($matrix));
+		self::assertNotNull($read_all);
+
+		[$status] = self::request('GET', '/notes', [], 'editor');
+
+		self::assertSame(403, $status);
+
+		[$status] = self::request('POST', '/access-rights/roles', ['role' => 'editor', 'allow_actions' => [$read_all]], 'super');
+
+		self::assertSame(200, $status);
+
+		[$status, $json] = self::request('GET', '/notes', [], 'editor');
+
+		self::assertSame(200, $status, \json_encode($json));
+
+		// Nothing of the notes was ever given or refused to the person: only to their role, and the
+		// role's right is the more specific key.
+		[$status, $json] = self::request('POST', '/access-rights/deny', [
+			'auth_user_type'             => 'user',
+			'auth_user_identifier_type'  => 'email',
+			'auth_user_identifier_value' => 'editor@example.com',
+			'actions'                    => [$all],
+		], 'admin');
+
+		self::assertSame(200, $status, \json_encode($json));
+
+		[$status] = self::request('GET', '/notes', [], 'editor');
+
+		self::assertSame(403, $status);
+	}
+
 	public function testAnActionNoTableHasIsRefused(): void
 	{
 		[$status] = self::request('POST', '/access-rights/roles', ['role' => 'editor', 'allow_actions' => ['nothing.at_all']], 'super');

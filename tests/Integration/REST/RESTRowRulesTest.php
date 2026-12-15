@@ -332,6 +332,67 @@ final class RESTRowRulesTest extends TestCase
 	}
 
 	/**
+	 * What a reader may do on each table, as the grants and rights decide it, from
+	 * `/access-rights/me`: all, some (row-scoped) or no rows per action, and the writable and forced
+	 * columns per write.
+	 */
+	#[DataProvider('provideDbConfig')]
+	public function testTheReaderIsToldWhatTheyMayDo(DbTestConfig $config): void
+	{
+		[$status, $json] = self::send($config, 'GET', '/access-rights/me', [], 'alice');
+
+		self::assertSame(200, $status, \json_encode($json));
+
+		$boards = $json['data']['tables']['boards'] ?? null;
+		$cards  = $json['data']['tables']['cards'] ?? null;
+
+		self::assertIsArray($boards, \json_encode($json));
+		self::assertIsArray($cards, \json_encode($json));
+		self::assertSame('some', $boards['actions']['get_all']);
+		self::assertSame('some', $boards['actions']['delete_one']);
+		self::assertSame('all', $boards['actions']['create_one']);
+		self::assertSame('none', $boards['actions']['update_all']);
+		self::assertArrayNotHasKey('get_relation', $boards['actions']);
+
+		// The owner is forced on create, to the reader, and never written on an update.
+		self::assertSame(['owner_id' => self::owner($config, 'alice')], \array_map('strval', $boards['writes']['create_one']['forced']));
+		self::assertNotContains('owner_id', $boards['writes']['create_one']['writable']);
+		self::assertContains('title', $boards['writes']['update_one']['writable']);
+		self::assertNotContains('owner_id', $boards['writes']['update_one']['writable']);
+		self::assertArrayNotHasKey('update_all', $boards['writes']);
+
+		self::assertSame('some', $cards['actions']['get_all']);
+		self::assertSame('none', $cards['actions']['delete_one']);
+
+		[, $admin] = self::send($config, 'GET', '/access-rights/me', [], 'admin');
+
+		self::assertSame('all', $admin['data']['tables']['boards']['actions']['get_all'] ?? null, \json_encode($admin));
+		self::assertContains('owner_id', $admin['data']['tables']['boards']['writes']['update_one']['writable'] ?? []);
+	}
+
+	/**
+	 * A write route declares its form for the reader asking: the columns their grant forces or
+	 * denies left out.
+	 */
+	#[DataProvider('provideDbConfig')]
+	public function testAWriteRouteDeclaresTheReadersForm(DbTestConfig $config): void
+	{
+		$alices = self::$boards[$config->rdbms]['alice'];
+
+		foreach ([['POST', '/boards'], ['PATCH', "/boards/{$alices}"]] as [$method, $path]) {
+			[$status, $json] = self::send($config, $method, $path, [], 'alice', ['X-OZONE-Form-Discovery: ?1']);
+
+			self::assertSame(200, $status, \json_encode($json));
+			self::assertIsArray($json['form'] ?? null, \json_encode($json));
+
+			$form = (string) \json_encode($json['form']);
+
+			self::assertStringContainsString('title', $form);
+			self::assertStringNotContainsString('owner_id', $form);
+		}
+	}
+
+	/**
 	 * Nobody signed in, no grant is theirs.
 	 */
 	#[DataProvider('provideDbConfig')]
@@ -395,12 +456,19 @@ final class RESTRowRulesTest extends TestCase
 	 * A request, as a signed-in user when one is named, its body as JSON.
 	 *
 	 * @param array<string, mixed> $body
+	 * @param list<string>         $extra_headers
 	 *
 	 * @return array{0: int, 1: array<string, mixed>}
 	 */
-	private static function send(DbTestConfig $config, string $method, string $path, array $body = [], ?string $as = null): array
-	{
-		$headers = null === $as ? [] : self::$sessions[$config->rdbms][$as];
+	private static function send(
+		DbTestConfig $config,
+		string $method,
+		string $path,
+		array $body = [],
+		?string $as = null,
+		array $extra_headers = []
+	): array {
+		$headers = [...(null === $as ? [] : self::$sessions[$config->rdbms][$as]), ...$extra_headers];
 
 		[$status, $json] = self::raw(
 			$config,

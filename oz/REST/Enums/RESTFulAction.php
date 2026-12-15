@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace OZONE\Core\REST\Enums;
 
+use Gobl\CRUD\Enums\ActionType;
 use OZONE\Core\REST\RESTFulService;
 
 /**
@@ -37,6 +38,25 @@ enum RESTFulAction: string
 	/** The path parameter naming the relation whose candidates are asked for. */
 	public const string CANDIDATES_RELATION_PARAM = 'candidates_relation';
 	public const string RELATION_PARAM = 'relation';
+
+	/**
+	 * The table action whose rules decide this one, null for the actions a table's rules do not
+	 * answer alone (a relation's rows, a relation's candidates: the target table's rules decide).
+	 */
+	public function tableAction(): ?ActionType
+	{
+		return match ($this) {
+			self::CREATE_ONE  => ActionType::CREATE,
+			self::CREATE_BULK => ActionType::CREATE_BULK,
+			self::GET_ALL     => ActionType::READ_ALL,
+			self::GET_ONE     => ActionType::READ,
+			self::UPDATE_ONE  => ActionType::UPDATE,
+			self::UPDATE_ALL  => ActionType::UPDATE_ALL,
+			self::DELETE_ONE  => ActionType::DELETE,
+			self::DELETE_ALL  => ActionType::DELETE_ALL,
+			self::GET_RELATION, self::GET_CANDIDATES => null,
+		};
+	}
 
 	/**
 	 * The HTTP method of the action's route.

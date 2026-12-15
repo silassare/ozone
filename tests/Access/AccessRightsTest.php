@@ -400,4 +400,56 @@ final class AccessRightsTest extends TestCase
 		self::assertFalse($a->decide('projects.delete'));
 		self::assertNull($a->decide('projects.update'));
 	}
+
+	/**
+	 * The person is more specific than their roles: their own rights decide at every level of the
+	 * key, and only what they say nothing of falls to the roles.
+	 */
+	public function testThePersonIsMoreSpecificThanTheirRoles(): void
+	{
+		$denied = self::layered(['projects.*' => 0], ['projects.read' => 1, 'tasks.read' => 1]);
+
+		self::assertFalse($denied->can('projects.read'));
+		self::assertFalse($denied->decide('projects.read'));
+		self::assertTrue($denied->can('tasks.read'));
+		self::assertTrue($denied->decide('tasks.read'));
+		self::assertNull($denied->decide('files.read'));
+
+		$given = self::layered(['projects.read' => 1], ['projects.*' => 0]);
+
+		self::assertTrue($given->can('projects.read'));
+		self::assertTrue($given->decide('projects.read'));
+		self::assertFalse($given->can('projects.update'));
+		self::assertFalse($given->decide('projects.update'));
+	}
+
+	/**
+	 * A super admin's every action is their roles' layer's: what the person is refused still applies.
+	 */
+	public function testWhatASuperAdminIsRefusedStillApplies(): void
+	{
+		$super = self::layered(['projects.delete' => 0], ['*' => 1]);
+
+		self::assertTrue($super->can('projects.read'));
+		self::assertFalse($super->can('projects.delete'));
+		self::assertFalse($super->decide('projects.delete'));
+	}
+
+	/**
+	 * @param array<string, int> $own
+	 * @param array<string, int> $roles
+	 */
+	private static function layered(array $own, array $roles): AccessRights
+	{
+		$rights = new class($own, false) extends AccessRights {
+			public function over(AccessRights $roles): static
+			{
+				$this->fallback = $roles;
+
+				return $this;
+			}
+		};
+
+		return $rights->over(new AccessRights($roles, false));
+	}
 }

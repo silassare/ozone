@@ -32,6 +32,7 @@ use InvalidArgumentException;
 use Override;
 use PHPUtils\Interfaces\RichExceptionInterface;
 use OZONE\Core\Access\AtomicAction;
+use OZONE\Core\CRUD\BaseHandler;
 use OZONE\Core\CRUD\Interfaces\ReadRulesOptOutInterface;
 use OZONE\Core\CRUD\TableActions;
 use OZONE\Core\Access\AtomicActionsRegistry;
@@ -42,6 +43,7 @@ use OZONE\Core\Exceptions\BaseException;
 use OZONE\Core\Exceptions\InvalidFormException;
 use OZONE\Core\Exceptions\NotFoundException;
 use OZONE\Core\Exceptions\RuntimeException;
+use OZONE\Core\Forms\Form;
 use OZONE\Core\Http\Response;
 use OZONE\Core\Lang\I18n;
 use OZONE\Core\REST\Enums\RESTFulAction;
@@ -493,6 +495,85 @@ abstract class RESTFulService extends Service
 	}
 
 	/**
+	 * What a table's REST actions let the reader of `$context` do, as its handlers' rules and the
+	 * reader's rights decide ({@see BaseHandler::capabilities()}): each action a table's rules answer
+	 * as `all`, `some` (row-scoped) or `none`, and for `create_one`, `update_one` and `update_all`,
+	 * when allowed, the columns it may write and the values forced on it.
+	 *
+	 * @return null|array{
+	 *     actions: array<string, string>,
+	 *     writes: array<string, array{writable: list<string>, forced: array<string, mixed>}>
+	 * } null when no handler was built for the table
+	 */
+	public static function capabilitiesOf(string $table_name, Context $context): ?array
+	{
+		$capabilities = BaseHandler::capabilities($table_name, $context);
+
+		if (null === $capabilities) {
+			return null;
+		}
+
+		$actions = [];
+		$writes  = [];
+
+		foreach (RESTFulAction::cases() as $action) {
+			$table_action = $action->tableAction();
+
+			if (null === $table_action) {
+				continue;
+			}
+
+			$name = TableActions::nameOf($table_action);
+
+			$actions[$action->value] = $capabilities['actions'][$name];
+
+			if (isset($capabilities['writes'][$name])) {
+				$writes[$action->value] = $capabilities['writes'][$name];
+			}
+		}
+
+		return ['actions' => $actions, 'writes' => $writes];
+	}
+
+	/**
+	 * The form a write route of a table declares for the reader of a request: a field per column
+	 * the reader may write ({@see BaseHandler::writeAccess()}), the columns their grants deny or
+	 * force left out, nothing required on an update. Every column a client may give when no handler
+	 * was built for the table; none when the reader may not write.
+	 *
+	 * @param RESTFulAction $action `create_one` or `update_one`
+	 */
+	public static function writeForm(Table $table, RESTFulAction $action, Context $context): ?Form
+	{
+		$table_action = $action->tableAction();
+		$partial      = RESTFulAction::CREATE_ONE !== $action;
+
+		if (null === $table_action || !\in_array($action, [RESTFulAction::CREATE_ONE, RESTFulAction::UPDATE_ONE], true)) {
+			throw new RuntimeException(\sprintf('The action "%s" declares no write form.', $action->value));
+		}
+
+		$handlers = BaseHandler::of($table->getName());
+
+		if ([] === $handlers) {
+			return Form::fromTable($table, null, $partial);
+		}
+
+		$writable = null;
+
+		foreach ($handlers as $handler) {
+			$access = $handler->writeAccess(TableActions::nameOf($table_action), $context);
+
+			if (null === $access) {
+				return null;
+			}
+
+			$writable = null === $writable ? $access['writable'] : \array_values(\array_intersect($writable, $access['writable']));
+		}
+
+		return Form::fromTable($table, $writable, $partial);
+	}
+
+	/**
 	 * Narrows what a collection answers to the rows its table's read rules let the reader read
 	 * (who may read, and the row scope), unless the collection opts out with a reason.
 	 *
@@ -901,6 +982,18 @@ abstract class RESTFulService extends Service
 		)->name(static::routeName($action));
 
 		static::configureRoute($action, $options);
+
+		// A write route declares its form, for the reader asking, unless the service declared one.
+		if (
+			\in_array($action, [RESTFulAction::CREATE_ONE, RESTFulAction::UPDATE_ONE], true)
+			&& null === $options->getFormDeclaration()
+		) {
+			$options->form(static fn (RouteInfo $ri): ?Form => self::writeForm(
+				db()->getTableOrFail(static::TABLE_NAME),
+				$action,
+				$ri->getContext()
+			));
+		}
 	}
 
 	/**

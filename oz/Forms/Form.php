@@ -587,11 +587,14 @@ class Form extends AbstractFieldContainer implements ArrayCapableInterface, Meta
 	}
 
 	/**
-	 * Generates a form for a given table: a field per column a client may give (not a private one,
-	 * nor one the database fills itself, auto-incremented or timestamped), required when the column
-	 * has neither a null nor a default.
+	 * Generates a form for a given table: a field per column a client may give
+	 * ({@see self::tableFieldColumns()}), required when the column has neither a null nor a default.
+	 *
+	 * @param null|list<string> $columns the names of the columns to keep a field for, every one a
+	 *                                   client may give when null
+	 * @param bool              $partial nothing required, as an update of some columns is
 	 */
-	public static function fromTable(string|Table $table): self
+	public static function fromTable(string|Table $table, ?array $columns = null, bool $partial = false): self
 	{
 		if (\is_string($table)) {
 			$name  = $table;
@@ -604,22 +607,17 @@ class Form extends AbstractFieldContainer implements ArrayCapableInterface, Meta
 			}
 		}
 
-		$columns = $table->getColumns(false);
-		$morphs  = self::morphsOf($table);
+		$keep   = null === $columns ? null : \array_fill_keys($columns, true);
+		$morphs = self::morphsOf($table);
 
 		$form = new self();
 
-		foreach ($columns as $column) {
-			$type = $column->getType();
-
-			if ($type->isAutoIncremented()) {
+		foreach (self::tableFieldColumns($table) as $column) {
+			if (null !== $keep && !isset($keep[$column->getName()])) {
 				continue;
 			}
 
-			if ($type instanceof TypeDate && $type->isAuto()) {
-				continue;
-			}
-
+			$type  = $column->getType();
 			$field = $form->field($column->getName())
 				// The translatable key of each text where the catalog has one, else the schema's.
 				->label(EntityTexts::columnText($table, $column, 'LABEL'))
@@ -628,7 +626,7 @@ class Form extends AbstractFieldContainer implements ArrayCapableInterface, Meta
 
 				->type($type)
 				// A column the database fills (a default) is never asked for.
-				->required(!$type->isNullable() && !$type->hasDefault())
+				->required(!$partial && !$type->isNullable() && !$type->hasDefault())
 				->relation(self::relationOf($table, $column))
 				->morph($morphs['keys'][$column->getName()] ?? null)
 				->morphOf($morphs['types'][$column->getName()] ?? null);
@@ -637,6 +635,29 @@ class Form extends AbstractFieldContainer implements ArrayCapableInterface, Meta
 		}
 
 		return $form;
+	}
+
+	/**
+	 * The columns of a table a client may give a value of: not a private one, nor one the database
+	 * fills itself (auto-incremented or timestamped).
+	 *
+	 * @return list<Column>
+	 */
+	public static function tableFieldColumns(Table $table): array
+	{
+		$out = [];
+
+		foreach ($table->getColumns(false) as $column) {
+			$type = $column->getType();
+
+			if ($type->isAutoIncremented() || ($type instanceof TypeDate && $type->isAuto())) {
+				continue;
+			}
+
+			$out[] = $column;
+		}
+
+		return $out;
 	}
 
 	/**
