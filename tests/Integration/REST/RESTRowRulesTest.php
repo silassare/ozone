@@ -142,7 +142,7 @@ final class RESTRowRulesTest extends TestCase
 
 		self::$servers[$rdbms] = $proj->startServer('api');
 
-		foreach (['alice' => null, 'bob' => null, 'admin' => 'admin'] as $name => $role) {
+		foreach (['alice' => null, 'bob' => null, 'admin' => 'admin', 'super' => 'super-admin', 'carol' => 'editor'] as $name => $role) {
 			$email = $name . '@example.com';
 
 			$proj->oz(
@@ -281,6 +281,54 @@ final class RESTRowRulesTest extends TestCase
 
 		self::assertSame(['bob board'], $titles('everything'));
 		self::assertContains('alice board', $titles('listing'));
+	}
+
+	/**
+	 * The more specific wins, both ways: with `{boards}.*` denied and `{boards}.read` allowed to her
+	 * role, a reader reads every board, the rows of her grant overridden, and creates none, though a
+	 * grant lets every signed-in reader create.
+	 */
+	#[DataProvider('provideDbConfig')]
+	public function testARightDecidesBeforeTheGrants(DbTestConfig $config): void
+	{
+		$bobs = self::$boards[$config->rdbms]['bob'];
+
+		// Before: the grants decide, her own rows only and creating allowed.
+		self::assertSame(404, self::send($config, 'GET', "/boards/{$bobs}", [], 'carol')[0]);
+
+		[$status, $matrix] = self::send($config, 'GET', '/access-rights/roles', [], 'super');
+
+		self::assertSame(200, $status, \json_encode($matrix));
+
+		$read = null;
+
+		foreach ($matrix['data']['actions'] ?? [] as $action) {
+			$name = (string) ($action['action'] ?? '');
+
+			if (\str_starts_with($name, 'board') && \str_ends_with($name, '.read')) {
+				$read = $name;
+			}
+		}
+
+		self::assertNotNull($read, \json_encode($matrix));
+
+		$all = \substr($read, 0, -\strlen('read')) . '*';
+
+		[$status, $json] = self::send($config, 'POST', '/access-rights/roles', [
+			'role'          => 'editor',
+			'allow_actions' => [$read],
+			'deny_actions'  => [$all],
+		], 'super');
+
+		self::assertSame(200, $status, \json_encode($json));
+
+		[$status, $json] = self::send($config, 'GET', "/boards/{$bobs}", [], 'carol');
+
+		self::assertSame(200, $status, \json_encode($json));
+
+		[$status, $json] = self::send($config, 'POST', '/boards', ['title' => 'refused'], 'carol');
+
+		self::assertSame(403, $status, \json_encode($json));
 	}
 
 	/**

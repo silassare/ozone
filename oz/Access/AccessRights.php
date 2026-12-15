@@ -148,6 +148,55 @@ class AccessRights implements AccessRightsInterface
 	}
 
 	/**
+	 * {@inheritDoc}
+	 *
+	 * The levels are those {@see self::can()} reads, the most specific set one deciding: the action
+	 * itself, then its wildcards from the longest (`users.medias.*`) to `*`. A scope (a scoped
+	 * authentication's rights) caps the answer: one denying the action denies it, and one saying
+	 * nothing of it leaves at most nothing said, never allowed.
+	 */
+	#[Override]
+	public function decide(string $action): ?bool
+	{
+		$capped = false;
+
+		foreach ($this->scopes as $scope) {
+			$said = $scope->decide($action);
+
+			if (false === $said) {
+				return false;
+			}
+
+			$capped = $capped || null === $said;
+		}
+
+		$own = $this->options[$action] ?? null;
+
+		if (null === $own) {
+			$parts = \explode('.', $action);
+
+			\array_pop($parts);
+
+			// The longest wildcard first: foo.bar.*, then foo.*, then *.
+			for (; null === $own && [] !== $parts; \array_pop($parts)) {
+				$own = $this->options[\implode('.', $parts) . '.*'] ?? null;
+			}
+
+			$own ??= $this->options['*'] ?? null;
+		}
+
+		if (null === $own) {
+			return null;
+		}
+
+		if (!$own) {
+			return false;
+		}
+
+		return $capped ? null : true;
+	}
+
+	/**
 	 * @throws UnauthorizedException
 	 */
 	#[Override]

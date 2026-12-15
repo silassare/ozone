@@ -2,6 +2,12 @@
 
 ### Breaking changes
 
+- **A denied access right refuses a table action, whatever its grants say**: `BaseHandler` asks the
+  reader's rights for `{morph type}.{action}` in three states (`AccessRightsInterface::decide()`:
+  allowed, denied, or set at no level), the most specific level set deciding (`projects.read` over
+  `projects.*` over `*`, a super admin's `*` included, a scoped authentication's rights capping
+  it). Allowed still bypasses the grants, rows included; denied now refuses, where it used to fall
+  to the grants; unset leaves the grants to decide. `AccessRightsInterface` gains `decide()`.
 - **A table action holds several grants, combined with OR**, and each says what it opens:
   `BaseHandler::grant($action)` adds one (`allow()` still replaces every grant with one), and a grant
   (`AllowRuleBuilder`) gains `anyone()`, `signedIn()`, `types()`, `roles($roles, $strategy,
@@ -21,7 +27,10 @@
   rewritten every time and naming its source, and `Services/<Class>.php`, extending it, written once
   and never again. `--override` and its `.backup` file are gone (a service written before the split
   is kept and reported as not extending its base), and `ServiceGenerator::generateClass()` takes a
-  `$source` in place of `$override` and answers the paths it wrote.
+  `$source` in place of `$override` and answers the paths it wrote. It and `baseContent()` take an
+  optional list of the actions the service answers (`RESTFulAction` or its value, an unknown one
+  refused): the base then declares `$available_actions` with those on and every other off; without
+  it the base declares nothing and every action is answered, as before.
 - **A migration's schema is kept as per-table snapshots**: `oz migrations create` writes each
   table's array once to `app/migrations/schemas/<table>/<hash>.php` and the migration names its
   tables by hash (gobl's `MigrationSchema`), instead of the whole schema in every file. Migrations

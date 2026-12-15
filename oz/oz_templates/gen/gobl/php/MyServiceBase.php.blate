@@ -71,6 +71,17 @@ abstract class {= my_svc_class} extends RESTFulService
 	public const string SERVICE_PATH = '/{= my_path}';
 	public const string TABLE_NAME   = '{= my_table}';
 	public const string KEY_COLUMN   = '{= my_id}';
+{@if service.actions}
+
+	/**
+	 * The actions this service answers, as declared where it is generated from.
+	 *
+	 * @var array<string, bool>
+	 */
+	protected static array $available_actions = [
+{@each action in service.actions}		'{= action.name}' => {= action.on},
+{/each}	];
+{/if}
 
 	/**
 	 * {= my_svc_class} constructor.

@@ -19,6 +19,7 @@ use Gobl\ORM\Generators\CSGeneratorORM;
 use OZONE\Core\Exceptions\RuntimeException;
 use OZONE\Core\FS\FS;
 use OZONE\Core\FS\Templates;
+use OZONE\Core\REST\Enums\RESTFulAction;
 
 /**
  * Class ServiceGenerator.
@@ -57,6 +58,8 @@ class ServiceGenerator
 	 *                                       the project's `Services` directory when null
 	 * @param null|string $source            what the service is generated from, which the base names;
 	 *                                       the table when null
+	 * @param null|list<RESTFulAction|string> $actions the actions the service answers, every other one
+	 *                                                 off; every action when null
 	 *
 	 * @return array{provider: string, base: string, extension: string, extension_written: bool,
 	 *               extension_extends_base: bool} the service class, the paths written, whether the
@@ -72,7 +75,8 @@ class ServiceGenerator
 		string $service_name,
 		string $header = '',
 		?string $output_dir = null,
-		?string $source = null
+		?string $source = null,
+		?array $actions = null
 	): array {
 		// What this parameter's own docblock promises: the project's `Services` directory when the
 		// caller names none, created if it is not there.
@@ -89,7 +93,7 @@ class ServiceGenerator
 
 		$dir       = $fm->cd($output_dir);
 		$base_path = \trim($base_path, '/');
-		$inject    = $this->describe($table, $service_namespace, $service_class, $base_path, $service_name, $header, $source);
+		$inject    = $this->describe($table, $service_namespace, $service_class, $base_path, $service_name, $header, $source, $actions);
 		$base_file = $dir->cd('Base', true)->resolve($service_class . '.php');
 		$ext_file  = $dir->resolve($service_class . '.php');
 
@@ -116,6 +120,8 @@ class ServiceGenerator
 	/**
 	 * The base class of a table's service as {@see self::generateClass()} writes it: what a check
 	 * compares the file on disk with.
+	 *
+	 * @param null|list<RESTFulAction|string> $actions
 	 */
 	public function baseContent(
 		Table $table,
@@ -124,11 +130,12 @@ class ServiceGenerator
 		string $base_path,
 		string $service_name,
 		string $header = '',
-		?string $source = null
+		?string $source = null,
+		?array $actions = null
 	): string {
 		return Templates::compile(
 			'oz://~core~/gen/gobl/php/MyServiceBase.php.blate',
-			$this->describe($table, $service_namespace, $service_class, \trim($base_path, '/'), $service_name, $header, $source)
+			$this->describe($table, $service_namespace, $service_class, \trim($base_path, '/'), $service_name, $header, $source, $actions)
 		);
 	}
 
@@ -142,7 +149,8 @@ class ServiceGenerator
 		string $base_path,
 		string $service_name,
 		string $header,
-		?string $source
+		?string $source,
+		?array $actions
 	): array {
 		if (!$table->hasPrimaryKeyConstraint()) {
 			throw new RuntimeException(\sprintf('There is no primary key in the table "%s".', $table->getName()));
@@ -172,8 +180,45 @@ class ServiceGenerator
 			'base_namespace' => $service_namespace . '\\Base',
 			'base_ref'       => 'Base\\' . $service_class,
 			'source'         => $source ?? \sprintf('the table "%s"', $table->getName()),
+			'actions'        => null === $actions ? [] : self::actionsSwitches($actions),
 		];
 
 		return $inject;
+	}
+
+	/**
+	 * Every action of a service, on when listed and off otherwise, in the enum's order.
+	 *
+	 * @param list<RESTFulAction|string> $actions
+	 *
+	 * @return list<array{name: string, on: string}>
+	 *
+	 * @throws RuntimeException when an entry names no action
+	 */
+	private static function actionsSwitches(array $actions): array
+	{
+		$on = [];
+
+		foreach ($actions as $action) {
+			$case = $action instanceof RESTFulAction ? $action : RESTFulAction::tryFrom($action);
+
+			if (null === $case) {
+				throw new RuntimeException(\sprintf(
+					'"%s" is no action of a service: %s.',
+					$action,
+					\implode(', ', \array_column(RESTFulAction::cases(), 'value'))
+				));
+			}
+
+			$on[$case->value] = true;
+		}
+
+		$out = [];
+
+		foreach (RESTFulAction::cases() as $case) {
+			$out[] = ['name' => $case->value, 'on' => isset($on[$case->value]) ? 'true' : 'false'];
+		}
+
+		return $out;
 	}
 }

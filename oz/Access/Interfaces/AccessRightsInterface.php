@@ -61,4 +61,10 @@ interface AccessRightsInterface extends ArrayCapableInterface
 	 * Asserts that all given action are allowed.
 	 */
 	public function assertCan(string ...$actions): void;
+
+	/**
+	 * What the rights say of one action, the most specific level set deciding: `true` allowed,
+	 * `false` denied, `null` set at no level (nothing said, for the caller to decide otherwise).
+	 */
+	public function decide(string $action): ?bool;
 }

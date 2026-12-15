@@ -366,4 +366,38 @@ final class AccessRightsTest extends TestCase
 		self::assertTrue($a->can('tasks.read'));
 		self::assertFalse($a->can('tasks.write'));
 	}
+
+	/**
+	 * Three answers, the most specific level set deciding, both ways.
+	 */
+	public function testDecideAnswersAllowedDeniedOrUnset(): void
+	{
+		$a = new AccessRights(['projects.*' => 0, 'projects.read' => 1], false);
+
+		self::assertTrue($a->decide('projects.read'));
+		self::assertFalse($a->decide('projects.update'));
+		self::assertNull($a->decide('tasks.read'));
+
+		$super = new AccessRights(['*' => 1, 'projects.delete' => 0, 'projects.files.*' => 0, 'projects.files.read' => 1], false);
+
+		self::assertTrue($super->decide('tasks.read'));
+		self::assertFalse($super->decide('projects.delete'));
+		self::assertFalse($super->decide('projects.files.upload'));
+		self::assertTrue($super->decide('projects.files.read'));
+	}
+
+	/**
+	 * A scope caps the answer: denied there is denied, unset there is never allowed.
+	 */
+	public function testDecideIsCappedByItsScopes(): void
+	{
+		$cap = new AccessRights(['projects.read' => 1, 'projects.delete' => 0], false);
+		$a   = new AccessRights(['projects.*' => 1], false);
+
+		$a->pushScope($cap);
+
+		self::assertTrue($a->decide('projects.read'));
+		self::assertFalse($a->decide('projects.delete'));
+		self::assertNull($a->decide('projects.update'));
+	}
 }

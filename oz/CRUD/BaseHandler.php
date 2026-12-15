@@ -53,7 +53,9 @@ use Throwable;
  *   hold and whose checked foreign keys name rows the reader may read takes it, with its forced
  *   values; none, it is refused.
  *
- * An explicit access right `{morph type}.{action}` bypasses all of it, rows included.
+ * An access right `{morph type}.{action}`, resolved at its most specific level set, decides first:
+ * allowed bypasses all of it, rows included; denied refuses the action whatever the grants say;
+ * set at no level, the grants decide.
  *
  * @template TEntity of ORMEntity
  *
@@ -172,8 +174,10 @@ abstract class BaseHandler extends TableCRUDListener
 		if ($context->hasAuthenticatedUser()) {
 			$full_action = \sprintf('%s.%s', $this->table->getMorphType(), $action);
 
-			// An explicit access right on the action allows it, every row and every value included.
-			if (auth($context)->getAccessRights()->can($full_action)) {
+			$right = auth($context)->getAccessRights()->decide($full_action);
+
+			// A right allowing the action allows it, every row and every value included.
+			if (true === $right) {
 				$this->last_allow_check_result = AllowCheckResult::allow(
 					I18n::m('HAS_REQUIRED_ACCESS_RIGHT', [
 						'_action' => $full_action,
@@ -182,6 +186,15 @@ abstract class BaseHandler extends TableCRUDListener
 				$this->matched[$action] = self::BYPASS;
 
 				return true;
+			}
+
+			// A right denying it refuses it, whatever the grants say: the more specific wins.
+			if (false === $right) {
+				$this->last_allow_check_result = AllowCheckResult::reject(
+					I18n::m('OZ_ERROR_NOT_ALLOWED', ['_action' => $full_action])
+				);
+
+				return false;
 			}
 		}
 
