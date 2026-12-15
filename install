@@ -8,7 +8,17 @@
 # present and tells you what to install if they are not. Preparing a server (web server, database,
 # firewall) is `oz server provision`, not this script's job.
 #
+# PHP and Node are installed the way `oz server provision` installs them: the section between the
+# provisioner's marker lines below is its plan, written by OZone itself (`make install-plan`), with
+# the same repositories, the same pinned key digests and the same version checks. PHP's command line
+# only: no PHP-FPM, no service.
+#
+# The latest release is the one the VERSION file of the main branch names. Until that release is
+# tagged, its version is an alias of the main branch: a default install, or one asking for that
+# version, takes main and says so. Any other version must be a release.
+#
 #   --with-php        also install PHP, its extensions, Composer and git (needs root)
+#   --with-node=<major>  also install Node at this major, e.g. 22 (needs root)
 #   --version=<tag>   install this release instead of the latest
 #   --system          install to /opt/ozone and /usr/local/bin (needs root)
 #   --uninstall       remove what this script installed
@@ -22,9 +32,8 @@ BRANCH="main"
 
 OZONE_HOME="${OZONE_HOME:-$HOME/.ozone/tool}"
 OZONE_BIN="${OZONE_BIN:-$HOME/.local/bin}"
-MIN_PHP="8.3"
-
 WITH_PHP=0
+NODE_MAJOR=""
 SYSTEM=0
 UNINSTALL=0
 VERSION=""
@@ -50,6 +59,7 @@ has() { command -v "$1" >/dev/null 2>&1; }
 for arg in "$@"; do
 	case "$arg" in
 		--with-php) WITH_PHP=1 ;;
+		--with-node=*) NODE_MAJOR="${arg#*=}" ;;
 		--system) SYSTEM=1 ;;
 		--uninstall) UNINSTALL=1 ;;
 		--version=*) VERSION="${arg#*=}" ;;
@@ -65,6 +75,11 @@ if [ "$SYSTEM" -eq 1 ]; then
 	OZONE_HOME="${OZONE_HOME_SYSTEM:-/opt/ozone/tool}"
 	OZONE_BIN="${OZONE_BIN_SYSTEM:-/usr/local/bin}"
 fi
+
+case "$NODE_MAJOR" in
+	'') ;;
+	*[!0-9]*|0*) die "--with-node takes a major version, such as 22: \"$NODE_MAJOR\" is not one." ;;
+esac
 
 need_root() {
 	if [ "$(id -u)" -ne 0 ]; then
@@ -131,12 +146,220 @@ pm_install() {
 	esac
 }
 
+# = The provisioner's plans
+#
+# Written by OZone (tools/install-plan.php) from its provisioner, and held to it by a test: MIN_PHP
+# and OZ_REQUIRED_EXTENSIONS from its composer.json, and per package manager the steps that refresh
+# the index, install PHP's command line, and install Node. Each step is `oz_step` then its commands,
+# one `oz_run` each, run by `sh` as the provisioner runs them.
+
+oz_step() {
+	info "$1: ${2//$OZ_NODE_MAJOR_MARK/$NODE_MAJOR}"
+}
+
+oz_run() {
+	local command
+	command="$(cat)"
+	# The Node plan is written for a mark standing for the major; the test of the section proves the
+	# mark stands for nothing else.
+	command="${command//$OZ_NODE_MAJOR_MARK/$NODE_MAJOR}"
+	sh -c "$command" || die "The step \"$1\" failed on: $command"
+}
+
+# >>> the plans of OZone's provisioner, written by `make install-plan`: do not edit by hand
+MIN_PHP='8.5'
+OZ_REQUIRED_EXTENSIONS='bcmath fileinfo gd json libxml mbstring openssl pdo posix simplexml'
+OZ_NODE_MAJOR_MARK=4242424
+OZ_PLAN_MANAGERS='apt apk dnf pacman'
+oz_php_binary_apt() { echo 'php8.5'; }
+oz_plan_refresh_apt() {
+	oz_step 'packages:refresh' 'Refresh the package index.'
+	oz_run 'packages:refresh' <<'OZ_STEP'
+apt-get update -qq
+OZ_STEP
+	:
+}
+oz_plan_php_apt() {
+	oz_step 'php:repository' 'A repository carrying php8.5-cli, when the distribution does not.'
+	oz_run 'php:repository' <<'OZ_STEP'
+if apt-cache policy php8.5-cli 2>/dev/null | grep -q 'Candidate: [0-9]'; then
+  echo "php8.5-cli is in the distribution index: no PHP repository added."
+else
+  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends 'ca-certificates' 'wget'
+  wget -qO /usr/share/keyrings/debsuryorg-archive-keyring.gpg.new https://packages.sury.org/php/apt.gpg || { echo "Cannot fetch https://packages.sury.org/php/apt.gpg." >&2; exit 1; }
+  echo "b486fd5488185c4c46467960fa69c53d5085fec492cf76b9eaf3db33561c9d7c  /usr/share/keyrings/debsuryorg-archive-keyring.gpg.new" | sha256sum -c - >/dev/null 2>&1 || {
+    rm -f /usr/share/keyrings/debsuryorg-archive-keyring.gpg.new;
+    echo "The key at https://packages.sury.org/php/apt.gpg is not the one OZone pins (b486fd5488185c4c46467960fa69c53d5085fec492cf76b9eaf3db33561c9d7c)." >&2;
+    exit 1; }
+  mv /usr/share/keyrings/debsuryorg-archive-keyring.gpg.new /usr/share/keyrings/debsuryorg-archive-keyring.gpg
+  . /etc/os-release
+  printf 'Types: deb\nURIs: https://packages.sury.org/php/\nSuites: %s\nComponents: main\nSigned-By: /usr/share/keyrings/debsuryorg-archive-keyring.gpg\n' "$VERSION_CODENAME" > /etc/apt/sources.list.d/php.sources
+  apt-get update -qq
+fi
+OZ_STEP
+	oz_step 'php' 'PHP'\''s command line and the extensions OZone requires.'
+	oz_run 'php' <<'OZ_STEP'
+DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends 'php8.5-bcmath' 'php8.5-cli' 'php8.5-gd' 'php8.5-mbstring' 'php8.5-xml'
+OZ_STEP
+	oz_step 'php:version' 'PHP 8.5 or newer, which OZone needs: the distribution'\''s is checked.'
+	oz_run 'php:version' <<'OZ_STEP'
+php8.5 -r 'exit(version_compare(PHP_VERSION, $argv[1], ">=") ? 0 : 1);' 8.5 || { echo "OZone needs PHP 8.5 or newer, this server has $(php8.5 -r 'echo PHP_VERSION;'): its distribution ships an older one and no repository carrying 8.5 was added. Use a distribution whose PHP is 8.5 or newer, or add a repository that has it." >&2; exit 1; }
+OZ_STEP
+	oz_step 'git' 'git, which Composer fetches packages with.'
+	oz_run 'git' <<'OZ_STEP'
+DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends 'git'
+OZ_STEP
+	:
+}
+oz_plan_node_apt() {
+	oz_step 'node:repository' 'NodeSource'\''s repository of Node 4242424, preferred over the distribution'\''s Node.'
+	oz_run 'node:repository' <<'OZ_STEP'
+DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends 'ca-certificates' 'wget'
+OZ_STEP
+	oz_run 'node:repository' <<'OZ_STEP'
+wget -qO /usr/share/keyrings/nodesource.asc.new https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key || { echo "Cannot fetch https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key." >&2; exit 1; }
+echo "b42e0321dabdc24e892115da705cf061167eac12a317f23d329862d0aa0a271d  /usr/share/keyrings/nodesource.asc.new" | sha256sum -c - >/dev/null 2>&1 || {
+  rm -f /usr/share/keyrings/nodesource.asc.new;
+  echo "The key at https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key is not the one OZone pins (b42e0321dabdc24e892115da705cf061167eac12a317f23d329862d0aa0a271d)." >&2;
+  exit 1; }
+mv /usr/share/keyrings/nodesource.asc.new /usr/share/keyrings/nodesource.asc
+OZ_STEP
+	oz_run 'node:repository' <<'OZ_STEP'
+printf 'Types: deb\nURIs: https://deb.nodesource.com/node_4242424.x\nSuites: nodistro\nComponents: main\nSigned-By: /usr/share/keyrings/nodesource.asc\n' > /etc/apt/sources.list.d/nodesource.sources
+OZ_STEP
+	oz_run 'node:repository' <<'OZ_STEP'
+printf 'Package: nodejs\nPin: origin deb.nodesource.com\nPin-Priority: 1001\n' > /etc/apt/preferences.d/nodesource
+OZ_STEP
+	oz_run 'node:repository' <<'OZ_STEP'
+apt-get update -qq
+OZ_STEP
+	oz_step 'node' 'Node 4242424, which the project'\''s programs run on.'
+	oz_run 'node' <<'OZ_STEP'
+DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends 'nodejs'
+OZ_STEP
+	oz_step 'node:version' 'Node 4242424, checked: the distribution'\''s may be another major.'
+	oz_run 'node:version' <<'OZ_STEP'
+test "$(node -p 'process.versions.node.split(".")[0]')" = 4242424 || { echo "Node 4242424 was asked for, this server has $(node --version 2>/dev/null || echo none): its distribution ships another major and no repository of 4242424 was added for it. Install Node 4242424 yourself, or ask for the major the distribution has." >&2; exit 1; }
+OZ_STEP
+	:
+}
+oz_php_binary_apk() { echo 'php85'; }
+oz_plan_refresh_apk() {
+	oz_step 'packages:refresh' 'Refresh the package index.'
+	oz_run 'packages:refresh' <<'OZ_STEP'
+apk update --quiet
+OZ_STEP
+	:
+}
+oz_plan_php_apk() {
+	oz_step 'php' 'PHP'\''s command line and the extensions OZone requires.'
+	oz_run 'php' <<'OZ_STEP'
+apk add --no-cache 'php85' 'php85-bcmath' 'php85-fileinfo' 'php85-gd' 'php85-json' 'php85-mbstring' 'php85-openssl' 'php85-pdo' 'php85-posix' 'php85-simplexml' 'php85-xml'
+OZ_STEP
+	oz_step 'php:version' 'PHP 8.5 or newer, which OZone needs: the distribution'\''s is checked.'
+	oz_run 'php:version' <<'OZ_STEP'
+php85 -r 'exit(version_compare(PHP_VERSION, $argv[1], ">=") ? 0 : 1);' 8.5 || { echo "OZone needs PHP 8.5 or newer, this server has $(php85 -r 'echo PHP_VERSION;'): its distribution ships an older one and no repository carrying 8.5 was added. Use a distribution whose PHP is 8.5 or newer, or add a repository that has it." >&2; exit 1; }
+OZ_STEP
+	oz_step 'git' 'git, which Composer fetches packages with.'
+	oz_run 'git' <<'OZ_STEP'
+apk add --no-cache 'git'
+OZ_STEP
+	:
+}
+oz_plan_node_apk() {
+	oz_step 'node' 'Node 4242424, which the project'\''s programs run on.'
+	oz_run 'node' <<'OZ_STEP'
+apk add --no-cache 'nodejs'
+OZ_STEP
+	oz_step 'node:version' 'Node 4242424, checked: the distribution'\''s may be another major.'
+	oz_run 'node:version' <<'OZ_STEP'
+test "$(node -p 'process.versions.node.split(".")[0]')" = 4242424 || { echo "Node 4242424 was asked for, this server has $(node --version 2>/dev/null || echo none): its distribution ships another major and no repository of 4242424 was added for it. Install Node 4242424 yourself, or ask for the major the distribution has." >&2; exit 1; }
+OZ_STEP
+	:
+}
+oz_php_binary_dnf() { echo 'php'; }
+oz_plan_refresh_dnf() {
+	:
+}
+oz_plan_php_dnf() {
+	oz_step 'php' 'PHP'\''s command line and the extensions OZone requires.'
+	oz_run 'php' <<'OZ_STEP'
+dnf install -y 'php-bcmath' 'php-cli' 'php-gd' 'php-mbstring' 'php-pdo' 'php-process' 'php-xml'
+OZ_STEP
+	oz_step 'php:version' 'PHP 8.5 or newer, which OZone needs: the distribution'\''s is checked.'
+	oz_run 'php:version' <<'OZ_STEP'
+php -r 'exit(version_compare(PHP_VERSION, $argv[1], ">=") ? 0 : 1);' 8.5 || { echo "OZone needs PHP 8.5 or newer, this server has $(php -r 'echo PHP_VERSION;'): its distribution ships an older one and no repository carrying 8.5 was added. Use a distribution whose PHP is 8.5 or newer, or add a repository that has it." >&2; exit 1; }
+OZ_STEP
+	oz_step 'git' 'git, which Composer fetches packages with.'
+	oz_run 'git' <<'OZ_STEP'
+dnf install -y 'git'
+OZ_STEP
+	:
+}
+oz_plan_node_dnf() {
+	oz_step 'node:repository' 'NodeSource'\''s repository of Node 4242424, preferred over the distribution'\''s Node.'
+	oz_run 'node:repository' <<'OZ_STEP'
+dnf install -y 'ca-certificates' 'wget'
+OZ_STEP
+	oz_run 'node:repository' <<'OZ_STEP'
+wget -qO /etc/pki/rpm-gpg/nodesource.key.new https://rpm.nodesource.com/gpgkey/ns-operations-public.key || { echo "Cannot fetch https://rpm.nodesource.com/gpgkey/ns-operations-public.key." >&2; exit 1; }
+echo "cfb2b38ceed5893e02d77a9fb3755f70eeea40e5740505fd02307f0814bc3519  /etc/pki/rpm-gpg/nodesource.key.new" | sha256sum -c - >/dev/null 2>&1 || {
+  rm -f /etc/pki/rpm-gpg/nodesource.key.new;
+  echo "The key at https://rpm.nodesource.com/gpgkey/ns-operations-public.key is not the one OZone pins (cfb2b38ceed5893e02d77a9fb3755f70eeea40e5740505fd02307f0814bc3519)." >&2;
+  exit 1; }
+mv /etc/pki/rpm-gpg/nodesource.key.new /etc/pki/rpm-gpg/nodesource.key
+OZ_STEP
+	oz_run 'node:repository' <<'OZ_STEP'
+printf '[nodesource-nodejs]\nname=Node.js 4242424 (NodeSource)\nbaseurl=https://rpm.nodesource.com/pub_4242424.x/nodistro/nodejs/$basearch\npriority=9\nenabled=1\ngpgcheck=1\ngpgkey=file:///etc/pki/rpm-gpg/nodesource.key\nmodule_hotfixes=1\n' > /etc/yum.repos.d/nodesource-nodejs.repo
+OZ_STEP
+	oz_step 'node' 'Node 4242424, which the project'\''s programs run on.'
+	oz_run 'node' <<'OZ_STEP'
+dnf install -y 'nodejs'
+OZ_STEP
+	oz_step 'node:version' 'Node 4242424, checked: the distribution'\''s may be another major.'
+	oz_run 'node:version' <<'OZ_STEP'
+test "$(node -p 'process.versions.node.split(".")[0]')" = 4242424 || { echo "Node 4242424 was asked for, this server has $(node --version 2>/dev/null || echo none): its distribution ships another major and no repository of 4242424 was added for it. Install Node 4242424 yourself, or ask for the major the distribution has." >&2; exit 1; }
+OZ_STEP
+	:
+}
+oz_php_binary_pacman() { echo 'php'; }
+oz_plan_refresh_pacman() {
+	:
+}
+oz_plan_php_pacman() {
+	oz_step 'php' 'PHP'\''s command line and the extensions OZone requires.'
+	oz_run 'php' <<'OZ_STEP'
+pacman -S --needed --noconfirm 'php' 'php-gd'
+OZ_STEP
+	oz_step 'php:version' 'PHP 8.5 or newer, which OZone needs: the distribution'\''s is checked.'
+	oz_run 'php:version' <<'OZ_STEP'
+php -r 'exit(version_compare(PHP_VERSION, $argv[1], ">=") ? 0 : 1);' 8.5 || { echo "OZone needs PHP 8.5 or newer, this server has $(php -r 'echo PHP_VERSION;'): its distribution ships an older one and no repository carrying 8.5 was added. Use a distribution whose PHP is 8.5 or newer, or add a repository that has it." >&2; exit 1; }
+OZ_STEP
+	oz_step 'git' 'git, which Composer fetches packages with.'
+	oz_run 'git' <<'OZ_STEP'
+pacman -S --needed --noconfirm 'git'
+OZ_STEP
+	:
+}
+oz_plan_node_pacman() {
+	oz_step 'node' 'Node 4242424, which the project'\''s programs run on.'
+	oz_run 'node' <<'OZ_STEP'
+pacman -S --needed --noconfirm 'nodejs'
+OZ_STEP
+	oz_step 'node:version' 'Node 4242424, checked: the distribution'\''s may be another major.'
+	oz_run 'node:version' <<'OZ_STEP'
+test "$(node -p 'process.versions.node.split(".")[0]')" = 4242424 || { echo "Node 4242424 was asked for, this server has $(node --version 2>/dev/null || echo none): its distribution ships another major and no repository of 4242424 was added for it. Install Node 4242424 yourself, or ask for the major the distribution has." >&2; exit 1; }
+OZ_STEP
+	:
+}
+# <<< the plans of OZone's provisioner
+
 # = Requirements
 #
 # The extension list is read from the installed OZone's composer.json when there is one, so it
-# cannot drift from what the framework declares. Before the first install we have no checkout, so
-# this fallback is used -- `oz doctor check` is authoritative afterwards.
-FALLBACK_EXTS="pdo openssl json gd libxml simplexml posix bcmath fileinfo mbstring"
+# cannot drift from what the framework declares. Before the first install there is no checkout:
+# the list written in the section above is OZone's at the time this script was written, and
+# `oz doctor check` is authoritative afterwards.
 
 required_extensions() {
 	local composer_json="$OZONE_HOME/composer.json"
@@ -149,9 +372,9 @@ required_extensions() {
 				if (str_starts_with($p, "ext-")) { $out[] = substr($p, 4); }
 			}
 			echo implode(" ", $out);
-		' "$composer_json" 2>/dev/null || echo "$FALLBACK_EXTS"
+		' "$composer_json" 2>/dev/null || echo "$OZ_REQUIRED_EXTENSIONS"
 	else
-		echo "$FALLBACK_EXTS"
+		echo "$OZ_REQUIRED_EXTENSIONS"
 	fi
 }
 
@@ -207,29 +430,56 @@ check_requirements() {
 	return 0
 }
 
+# The package managers the provisioner's plans are written for.
+plan_manager() {
+	case " $OZ_PLAN_MANAGERS " in
+		*" $PM "*) ;;
+		*) die "$1 installs with apt, apk, dnf or pacman, as \`oz server provision\` does; this machine has none of them ($PM). Install $2 yourself." ;;
+	esac
+}
+
 install_requirements() {
 	need_root "--with-php"
+	plan_manager "--with-php" "PHP $MIN_PHP or newer, Composer and git"
+	has curl || die "curl is required to install Composer."
 
-	[ "$PM" = "unknown" ] && die "No supported package manager found. Install PHP $MIN_PHP+, Composer and git yourself."
+	info "Installing PHP's command line and the tools OZone needs ($PM)..."
 
-	info "Installing PHP and the tools OZone needs ($PM)..."
+	"oz_plan_refresh_$PM"
+	"oz_plan_php_$PM"
 
-	local packages="php-cli git"
-	for ext in $FALLBACK_EXTS; do
-		packages="$packages $(php_ext_package "$ext")"
-	done
-
-	# shellcheck disable=SC2086
-	pm_install $(echo $packages | tr ' ' '\n' | sort -u | tr '\n' ' ')
+	local binary
+	binary="$("oz_php_binary_$PM")"
+	if ! has php; then
+		die "PHP was installed as $binary, which is not on the PATH as php. Link it (ln -s \"\$(command -v $binary)\" /usr/local/bin/php) and re-run."
+	fi
 
 	if ! has composer; then
-		info "Installing Composer..."
-		local tmp
+		info "Installing Composer, its installer checked against the signature Composer publishes..."
+		local tmp expected actual
 		tmp="$(mktemp -d)"
-		php -r "copy('https://getcomposer.org/installer', '$tmp/composer-setup.php');"
+		expected="$(curl -fsSL https://composer.github.io/installer.sig)" \
+			|| { rm -rf "$tmp"; die "Unable to fetch Composer's installer signature."; }
+		curl -fsSL -o "$tmp/composer-setup.php" https://getcomposer.org/installer \
+			|| { rm -rf "$tmp"; die "Unable to fetch Composer's installer."; }
+		actual="$(php -r 'echo hash_file("sha384", $argv[1]);' "$tmp/composer-setup.php")"
+		if [ -z "$expected" ] || [ "$expected" != "$actual" ]; then
+			rm -rf "$tmp"
+			die "Composer's installer does not match its published signature: nothing was run."
+		fi
 		php "$tmp/composer-setup.php" --quiet --install-dir=/usr/local/bin --filename=composer
 		rm -rf "$tmp"
 	fi
+}
+
+install_node() {
+	need_root "--with-node"
+	plan_manager "--with-node" "Node $NODE_MAJOR"
+
+	info "Installing Node $NODE_MAJOR ($PM)..."
+
+	"oz_plan_refresh_$PM"
+	"oz_plan_node_$PM"
 }
 
 # = Install
@@ -239,6 +489,24 @@ latest_version() {
 	v="$(curl -fsSL "$REPO_RAW/$BRANCH/VERSION" 2>/dev/null | tr -cd '0-9.')"
 	[ -n "$v" ] || die "Unable to read the latest OZone version from $REPO_RAW/$BRANCH/VERSION."
 	echo "$v"
+}
+
+# The git ref to install: the release's tag; the main branch for the version main names while it is
+# not tagged yet, which it stands for until it is released.
+resolve_ref() {
+	local latest wanted
+	latest="$(latest_version)"
+	wanted="${VERSION:-$latest}"
+	wanted="${wanted#v}"
+
+	if git ls-remote --exit-code --tags "$REPO_GIT" "refs/tags/v$wanted" >/dev/null 2>&1; then
+		echo "refs/tags/v$wanted"
+	elif [ "$wanted" = "$latest" ]; then
+		warn "OZone $wanted is not released yet: installing the $BRANCH branch, which stands for it until it is."
+		echo "refs/heads/$BRANCH"
+	else
+		die "No such OZone release: v$wanted"
+	fi
 }
 
 write_shim() {
@@ -282,20 +550,21 @@ do_install() {
 
 	check_requirements || die "Requirements are not met; nothing was installed."
 
-	local version="${VERSION:-$(latest_version)}"
-	local tag="v$version"
+	local ref name
+	ref="$(resolve_ref)"
+	name="${ref##*/}"
 
 	mkdir -p "$OZONE_HOME" "$OZONE_BIN"
 
 	if [ -d "$OZONE_HOME/.git" ]; then
-		info "Updating OZone in $OZONE_HOME to $tag..."
-		git -C "$OZONE_HOME" fetch --depth 1 --force origin "refs/tags/$tag:refs/tags/$tag" >/dev/null 2>&1 \
-			|| die "No such OZone release: $tag"
-		git -C "$OZONE_HOME" checkout -q "$tag" || die "Unable to check out $tag; is $OZONE_HOME modified?"
+		info "Updating OZone in $OZONE_HOME to $name..."
+		git -C "$OZONE_HOME" fetch -q --depth 1 --force origin "$ref" \
+			|| die "Unable to fetch OZone $name from $REPO_GIT."
+		git -C "$OZONE_HOME" checkout -q --detach FETCH_HEAD || die "Unable to check out $name; is $OZONE_HOME modified?"
 	else
-		info "Downloading OZone $tag..."
-		git clone -q --depth 1 --branch "$tag" "$REPO_GIT" "$OZONE_HOME" \
-			|| die "Unable to download OZone $tag from $REPO_GIT."
+		info "Downloading OZone $name..."
+		git clone -q --depth 1 --branch "$name" "$REPO_GIT" "$OZONE_HOME" \
+			|| die "Unable to download OZone $name from $REPO_GIT."
 	fi
 
 	info "Installing dependencies..."
@@ -305,7 +574,7 @@ do_install() {
 	cp "$OZONE_BIN/oz" "$OZONE_BIN/ozone"
 	chmod 0755 "$OZONE_BIN/ozone"
 
-	ok "OZone $version installed in $OZONE_HOME."
+	ok "OZone $name installed in $OZONE_HOME."
 	say ""
 
 	case ":$PATH:" in
@@ -329,5 +598,6 @@ if [ "$UNINSTALL" -eq 1 ]; then
 fi
 
 [ "$WITH_PHP" -eq 1 ] && install_requirements
+[ -n "$NODE_MAJOR" ] && install_node
 
 do_install

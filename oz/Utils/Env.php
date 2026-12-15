@@ -35,6 +35,16 @@ class Env
 	 */
 	public const string VAR_NAME_PATTERN = '~^[A-Za-z_][A-Za-z0-9_]*$~';
 
+	/**
+	 * The variable that lets the process environment override a project's env file, set to `1` or
+	 * `true` in the process environment or in the file itself.
+	 *
+	 * Off by default: a value exported in a developer's shell would otherwise replace the project's
+	 * own, with nothing saying so. A container configured by its environment opts in, and the file
+	 * is then what a variable the process does not set falls back to.
+	 */
+	public const string FROM_PROCESS = 'OZ_ENV_FROM_PROCESS';
+
 	protected ?EnvParser $env = null;
 	protected string $path;
 
@@ -64,7 +74,19 @@ class Env
 
 		$this->path = PathUtils::isRelative($path) ? app()->getProjectDir()->resolve($path) : $path;
 
-		[$this->values, $this->signature] = self::compiled($this->path);
+		[$this->values, $this->signature] = self::ofFile($this->path);
+	}
+
+	/**
+	 * Whether the process environment overrides the env file ({@see self::FROM_PROCESS}).
+	 *
+	 * @param array<string, null|bool|float|int|string> $file_values
+	 */
+	public static function processOverrides(array $file_values): bool
+	{
+		$on = static fn (mixed $value): bool => \in_array($value, [true, 1, '1', 'true'], true);
+
+		return $on(\getenv(self::FROM_PROCESS)) || $on($file_values[self::FROM_PROCESS] ?? null);
 	}
 
 	/**
@@ -192,9 +214,29 @@ class Env
 
 		$this->env = null;
 
-		[$this->values, $this->signature] = self::compiled($this->path);
+		[$this->values, $this->signature] = self::ofFile($this->path);
 
 		return $this;
+	}
+
+	/**
+	 * The values of an env file, and what identifies them: the process environment over them where
+	 * it is let override them ({@see self::processOverrides()}), the file alone otherwise.
+	 *
+	 * @return array{0: array<string, null|bool|float|int|string>, 1: string}
+	 */
+	private static function ofFile(string $path): array
+	{
+		[$values, $signature] = self::compiled($path);
+
+		if (!self::processOverrides($values)) {
+			return [$values, $signature];
+		}
+
+		$process = self::processValues();
+
+		// Keyed by both: a value changed in either is another environment, for every cache built from it.
+		return [\array_replace($values, $process), \hash('xxh128', $signature . \serialize($process))];
 	}
 
 	/**

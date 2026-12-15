@@ -2,6 +2,42 @@
 
 ### Breaking changes
 
+- **`oz deploy init` writes the GitHub workflow by default** (`--ci=github`); `--ci=none` leaves it
+  out as the default did before.
+- **A file `oz deploy init --target=bare` generates from inside a release names the project
+  through the deploy root's `current` link**, and the PHP-FPM pools confine it to the deploy root
+  (`open_basedir`), never to the release: PHP checks the real path, so a pool naming the release it
+  was generated in refused every file once `current` moved, a blank page on every URL. A project
+  outside any deploy root is named and confined where it is, as before
+  (`DeployInitializer::servedPath()`, `baseDir()`). The pool template's `__PROJECT_DIR__` token is
+  now `__BASE_DIR__`.
+- **Every release of `oz deploy run` is made readable by the web server**, not only a prebuilt one:
+  the `permissions` step runs for a checkout and an archive too (`chmod -R u+rwX,go+rX,go-w`, before
+  the release's own `.env` is written), and `prepare` lets others pass through the deploy root and
+  its `releases/` directory (`go+x`, never a listing; left alone where it is already so). Under the
+  umask 077 of a hardened server, a first deployment's files were unreadable to the web server, a
+  403 on each one.
+- **A failed rollback of `oz deploy run` is reported as failed, never as done**: the rollback stops
+  at its first failed step, the answer and the record carry `rollback_failed` (`{step, output}`),
+  `rolled_back` is false, the error says the rollback failed and at which step, and `--json-stream`
+  emits `rollback_failed`. Before, a failed step was passed over and the release reported rolled
+  back.
+- **The health check of `oz deploy run` waits for a late answer** before rolling back: it asks the
+  URL every 2 seconds, each request bounded to 10, for up to `--health-wait` seconds (60 by
+  default, `Releaser::HEALTH_WAIT`). Before, one failed request rolled back a release whose workers
+  were still starting.
+- **nginx sites `oz deploy init` generates compress with brotli too**, gzip kept (JSON included):
+  nginx refuses such a site without its brotli module, which `oz server provision` now installs on
+  apt and apk (`libnginx-mod-http-brotli-filter`, `nginx-mod-http-brotli`;
+  `PackageManager::nginxBrotliPackages()`). A server provisioned otherwise installs it, or the
+  sites are generated with `--no-brotli`.
+- **OZone's `install` script installs PHP through the provisioner** (`--with-php`): the series
+  `composer.json` requires (8.5, read from it; the script said 8.3), from the provisioner's pinned
+  repository on apt, PHP's command line and its extensions, the series checked; on apt, apk, dnf
+  and pacman only. Composer's installer is checked against the signature Composer publishes before
+  it runs. A default install takes the `main` branch while the version `VERSION` names is not
+  tagged, and says so.
+
 - **`oz deploy run` refuses a release name used before**, in its `prepare` step and before the
   checkout: a release directory of that name (the live one included, which a checkout would have
   rewritten in place), or a build directory under `.ozone/build/` left by a release of that name,
@@ -487,6 +523,38 @@
 - `oz_files` has a new column, `file_scan_state` (`FS\Enums\FileScanState`, default `unscanned`): projects must create and run a migration (`oz migrations create`, `oz migrations run`).
 
 ### Added
+
+- **`oz deploy init --slug`**: the name the units, pools, sites and files of a bare server are
+  named after, chosen rather than made from `OZ_PROJECT_NAME`, so renaming a project renames
+  nothing installed.
+- **The sites `oz deploy init` generates compress text**: gzip in nginx's (at the server level, the
+  distribution's `nginx.conf` compressing `text/html` alone), mod_deflate in Apache's where it and
+  mod_filter are loaded, `encode zstd gzip` in Caddy's; the types are
+  `DeployInitializer::COMPRESSED_TYPES`, from 1024 bytes up.
+- **`oz deploy install --host`**: installs on a server, as root, the files `oz deploy init
+  --target=bare` wrote in `deploy/`, each where its distribution reads it (apt and apk layouts),
+  writing only a file that differs and reloading only what changed: the web server after its check
+  passed (a refused configuration is put back), PHP-FPM, systemd units. `--dry-run` shows the diffs
+  and the reloads and writes nothing; `--json` answers `{files, changed, reloads, failed}`.
+- **A view as a PDF**: `Pdf::fromHtml()` (`OZONE\Core\FS\Pdf`) turns a document drawn as HTML into
+  a PDF, kept as a file (`OZFile`) of a storage, through the converter `oz.utils` names
+  (`OZ_HTML_TO_PDF`, `HtmlToPdfInterface`): dompdf by default (`DompdfHtmlToPdf`, in PHP, the
+  `dompdf/dompdf` package a `suggest`), or `ProgramHtmlToPdf`, which hands the HTML to a program of
+  `oz.programs` (`OZ_HTML_TO_PDF_PROGRAM`), such as a headless browser a project or a plugin declares.
+- **`schemas/column-types.schema.json`**: the JSON Schema of the options of OZone's column types
+  (email, phone, username, password, url, cc2, gender, file), beside gobl's schema of the rest, held
+  to the type classes by a test.
+- **`install --with-node=<major>`**: Node at a major, through the provisioner's NodeSource
+  repository (its key checked against a pinned digest, the package pinned to it) and its check of the
+  major. The script's PHP and Node steps are the provisioner's, written into it by
+  `make install-plan` (`InstallScriptPlan`, `Provisioner::machinePlan()`).
+- **The process environment over `.env`, when asked**: with `OZ_ENV_FROM_PROCESS=1` in the process
+  or in `.env` itself (`Env::FROM_PROCESS`), a variable the process sets replaces the file's, and the
+  file is what the others fall back to, for a container configured by its environment. Off by
+  default: the file alone, as before.
+- **`Migrations::load()`** reads the migrations of a directory, skipping its `schemas/`
+  (`Migrations::SCHEMAS_DIR`), the place of the per-table snapshots of the schemas the migrations
+  leave.
 
 - **`oz deploy run` backs the database up before the migrations**: a `backup` step, after
   `maintenance-on` and right before `migrations` (which now runs `--skip-backup`), writes

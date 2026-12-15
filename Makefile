@@ -32,7 +32,7 @@
 # driver OZone supports (gd, imagick, vips) and only the image has all three. RUNNER=docker puts the
 # host-side targets back in the container too.
 
-.PHONY: countries docker-build install shell host-check down test test-unit test-services test-runtimes test-provision test-nginx test-integration test-coverage ci benchmark check check-full cs orm lint fix clean
+.PHONY: countries install-plan docker-build install shell host-check down test test-unit test-services test-runtimes test-provision test-nginx test-integration test-coverage ci benchmark check check-full cs orm lint fix clean
 
 export RUNNER ?= host
 
@@ -170,6 +170,11 @@ countries:
 	$(RUN_NODEPS) sh -c 'mkdir -p .ozone/tools/libphonenumber \
 		&& composer --working-dir=.ozone/tools/libphonenumber require giggsey/libphonenumber-for-php --no-interaction --quiet \
 		&& php tools/countries.php .ozone/tools/libphonenumber/vendor/autoload.php'
+
+## Write again, in the install script, the provisioner's plans of PHP and Node (tools/install-plan.php):
+## after a change to them or to composer.json's PHP requirements
+install-plan:
+	$(RUN_FREE) php tools/install-plan.php
 
 check: cs lint
 

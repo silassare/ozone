@@ -200,8 +200,7 @@ final class ReleaserTest extends TestCase
 	}
 
 	/**
-	 * A prebuilt tree installs nothing, and is made readable as a checkout is before anything else
-	 * runs in it.
+	 * A prebuilt tree installs nothing, and is made readable before anything else runs in it.
 	 */
 	public function testAPrebuiltTreeInstallsNoDependencyAndIsMadeReadable(): void
 	{
@@ -219,7 +218,49 @@ final class ReleaserTest extends TestCase
 			self::commandsOf($releaser, Releaser::STEP_PERMISSIONS)
 		);
 		self::assertContains('dependencies', self::stepNames(new Releaser(self::ROOT, '', archive: '/tmp/a.tar.gz')));
-		self::assertNotContains(Releaser::STEP_PERMISSIONS, self::stepNames(new Releaser(self::ROOT, self::REPO)));
+	}
+
+	/**
+	 * Under the umask a hardened server gives its users, 077, a first release was unreadable to the
+	 * web server, from the deploy root down, and every file of it was a 403. Whatever the source, the
+	 * root and its releases directory let it pass, and the release's tree lets it read; nothing more
+	 * is opened than that, and the `.env` keeps its own mode.
+	 */
+	public function testAReleaseIsReadableByTheWebServerUnderAStrictUmask(): void
+	{
+		self::assertSame(
+			['prepare', 'checkout', Releaser::STEP_RECORD, Releaser::STEP_PERMISSIONS, 'link-shared'],
+			\array_slice(self::stepNames(new Releaser(self::ROOT, self::REPO)), 0, 5)
+		);
+
+		$umask = \umask(0o077);
+
+		try {
+			[$root, $tree] = self::fakeRoot();
+			$host          = new LocalHost();
+
+			\mkdir($tree . '/public', 0o700);
+			\file_put_contents($tree . '/public/app.css', 'a{}');
+
+			try {
+				self::fakeRelease($root, $tree, 'v1')->run($host);
+
+				$release = ReleaseLayout::releaseDir($root, 'v1');
+
+				foreach ([$root, ReleaseLayout::releasesDir($root)] as $dir) {
+					self::assertSame(0o011, \fileperms($dir) & 0o011, $dir . ' must let the web server pass');
+					self::assertSame(0, \fileperms($dir) & 0o044, $dir . ' must not be listed by others');
+				}
+
+				self::assertSame(0o055, \fileperms($release . '/public') & 0o077);
+				self::assertSame(0o044, \fileperms($release . '/public/app.css') & 0o077);
+				self::assertSame(0, \fileperms($root . '/.env') & 0o077, 'the shared .env keeps its mode');
+			} finally {
+				$host->run(\sprintf('rm -rf %1$s %2$s %2$s-*.tar.gz', \escapeshellarg($root), \escapeshellarg($tree)));
+			}
+		} finally {
+			\umask($umask);
+		}
 	}
 
 	/**
@@ -855,7 +896,7 @@ final class ReleaserTest extends TestCase
 			$host->run(\sprintf('tar -czf %s -C %s .', \escapeshellarg($tar), \escapeshellarg($tree)));
 
 			try {
-				new Releaser($root, '', '', 'v2', php: '/bin/sh', archive: $tar, prebuilt: true, before_live: 'exit 3')
+				new Releaser($root, '', '', 'v2', php: \PHP_BINARY, archive: $tar, prebuilt: true, before_live: 'exit 3')
 					->run($host);
 				self::fail('The command before live was to fail the release.');
 			} catch (RuntimeException $e) {
@@ -871,6 +912,86 @@ final class ReleaserTest extends TestCase
 			self::assertSame(Releaser::STEP_BEFORE_LIVE, ReleaseLayout::record($root, 'v2')['failed_step'] ?? null);
 		} finally {
 			$host->run(\sprintf('rm -rf %1$s %2$s %2$s-*.tar.gz', \escapeshellarg($root), \escapeshellarg($tree)));
+		}
+	}
+
+	/**
+	 * A rollback that fails stops at its first failed step and says so: before, every step was run
+	 * whatever the one before it did, and the release was reported rolled back regardless.
+	 */
+	public function testAFailedRollbackIsReportedAsFailedNeverAsDone(): void
+	{
+		[$root, $tree] = self::fakeRoot();
+		$host          = new LocalHost();
+		// No such unit anywhere: the restart fails after the swap, and again in the rollback.
+		$unit = 'oz-test-no-such-unit-' . \bin2hex(\random_bytes(3));
+
+		try {
+			self::fakeRelease($root, $tree, 'v1')->run($host);
+
+			try {
+				self::fakeRelease($root, $tree, 'v2', restart: [$unit])->run($host);
+				self::fail('The restart was to fail.');
+			} catch (RuntimeException $e) {
+				$data = $e->getData(true);
+
+				self::assertSame('restart', $data['_step']);
+				self::assertFalse($data['_rolled_back'], 'a rollback that failed is not one');
+				self::assertSame('restart', $data['_rollback_failed']['step'] ?? null);
+				self::assertStringContainsString('THE ROLLBACK TO v1 FAILED at its step "restart"', $e->getMessage());
+			}
+
+			// The step before the failed one did run: `current` is back on v1.
+			self::assertSame(ReleaseLayout::releaseDir($root, 'v1'), \readlink(ReleaseLayout::currentLink($root)));
+
+			$record = ReleaseLayout::record($root, 'v2');
+
+			self::assertNull($record['rolled_back_to'] ?? null);
+			self::assertSame('restart', $record['rollback_failed']['step'] ?? null);
+		} finally {
+			$host->run(\sprintf('rm -rf %1$s %2$s %2$s-*.tar.gz', \escapeshellarg($root), \escapeshellarg($tree)));
+		}
+	}
+
+	/**
+	 * The health check asks again until the release answers, within its wait: workers just
+	 * restarted answer late, and a good release was rolled back for one early refusal.
+	 */
+	public function testTheHealthCheckWaitsForALateAnswer(): void
+	{
+		[$root, $tree] = self::fakeRoot();
+		$host          = new LocalHost();
+		$up            = $root . '-up';
+
+		try {
+			self::fakeRelease($root, $tree, 'v1')->run($host);
+
+			// The release "answers" two seconds after the swap: curl reads a file once it exists.
+			\exec(\sprintf('(sleep 2; touch %s) > /dev/null 2>&1 &', \escapeshellarg($up)));
+
+			$ran = self::fakeRelease($root, $tree, 'v2', 'file://' . $up, health_wait: 20)->run($host);
+
+			self::assertContains(Releaser::STEP_HEALTH, $ran['steps']);
+			self::assertSame(ReleaseLayout::releaseDir($root, 'v2'), \readlink(ReleaseLayout::currentLink($root)));
+
+			// And it gives up once the wait is over.
+			$from = \microtime(true);
+
+			try {
+				self::fakeRelease($root, $tree, 'v3', 'file://' . $root . '-never', health_wait: 3)->run($host);
+				self::fail('The health check was to fail.');
+			} catch (RuntimeException $e) {
+				self::assertSame(Releaser::STEP_HEALTH, $e->getData(true)['_step']);
+			}
+
+			self::assertGreaterThanOrEqual(3.0, \microtime(true) - $from);
+			self::assertSame(ReleaseLayout::releaseDir($root, 'v2'), \readlink(ReleaseLayout::currentLink($root)));
+		} finally {
+			$host->run(\sprintf(
+				'rm -rf %1$s %1$s-up %2$s %2$s-*.tar.gz',
+				\escapeshellarg($root),
+				\escapeshellarg($tree)
+			));
 		}
 	}
 
@@ -910,9 +1031,10 @@ final class ReleaserTest extends TestCase
 
 	/**
 	 * A deploy root, the tree its releases are made of, and the file the tree's `oz` writes its calls
-	 * to. The `oz` is a shell script, run by `/bin/sh` given as the release's PHP: it makes a backup
-	 * as `oz db backup` does (the dump and its record), and fails the doctor while `fail-doctor` is
-	 * in the tree.
+	 * to. The `oz` is a PHP script run by this PHP, as the release's `oz` is run by the host's (which
+	 * also runs the release's own checks, such as the one refusing a release name used before): it
+	 * makes a backup as `oz db backup` does (the dump and its record), and fails the doctor while
+	 * `fail-doctor` is in the tree.
 	 *
 	 * @return array{string, string, string}
 	 */
@@ -926,16 +1048,23 @@ final class ReleaserTest extends TestCase
 		\mkdir($tree . '/vendor/bin', 0o775, true);
 		\touch($root . '/.env');
 		\file_put_contents($tree . '/vendor/bin/oz', \sprintf(
-			<<<'SH'
-				echo "$*" >> %1$s
-				case "$1 $2" in
-				"db backup") f="${3#--file=}"; printf dump > "$f" && printf '{}' > "$f.done" ;;
-				"doctor check") [ -e %2$s ] && exit 1 ;;
-				esac
-				exit 0
-				SH,
-			\escapeshellarg($calls),
-			\escapeshellarg($tree . '/fail-doctor')
+			<<<'PHP'
+				<?php
+				$args = \array_slice($argv, 1);
+				\file_put_contents(%1$s, \implode(' ', $args) . "\n", \FILE_APPEND);
+				$what = ($args[0] ?? '') . ' ' . ($args[1] ?? '');
+				if ('db backup' === $what) {
+					$file = \substr($args[2] ?? '', \strlen('--file='));
+					\file_put_contents($file, 'dump');
+					\file_put_contents($file . '.done', '{}');
+				}
+				if ('doctor check' === $what && \file_exists(%2$s)) {
+					exit(1);
+				}
+				exit(0);
+				PHP,
+			\var_export($calls, true),
+			\var_export($tree . '/fail-doctor', true)
 		));
 
 		return [$root, $tree, $calls];
@@ -947,6 +1076,8 @@ final class ReleaserTest extends TestCase
 		string $name,
 		?string $health = null,
 		int $keep = 5,
+		int $health_wait = 0,
+		array $restart = [],
 	): Releaser {
 		$tar = $tree . '-' . $name . '.tar.gz';
 
@@ -959,10 +1090,12 @@ final class ReleaserTest extends TestCase
 			$name,
 			keep: $keep,
 			health_url: $health,
-			php: '/bin/sh',
+			restart: $restart,
+			php: \PHP_BINARY,
 			archive: $tar,
 			prebuilt: true,
 			note: 'Fast',
+			health_wait: $health_wait,
 		);
 	}
 

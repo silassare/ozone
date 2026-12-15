@@ -57,13 +57,15 @@ final class Requirements
 	/**
 	 * The required extension names, without the `ext-` prefix.
 	 *
+	 * @param bool $project whether a loaded project's own are added to OZone's
+	 *
 	 * @return list<string> sorted, duplicates removed
 	 */
-	public static function extensions(): array
+	public static function extensions(bool $project = true): array
 	{
 		$names = [];
 
-		foreach (self::composerFiles() as $file) {
+		foreach ($project ? self::composerFiles() : [self::ozoneComposerFile()] as $file) {
 			foreach (\array_keys(self::require($file)) as $package) {
 				if (\str_starts_with($package, 'ext-')) {
 					$names[] = \substr($package, 4);

@@ -338,6 +338,27 @@ final class ProvisionerTest extends TestCase
 		self::assertNotContains('firewall', self::stepNames($plan));
 	}
 
+	/**
+	 * nginx's brotli module comes with nginx where the distribution packages it, in a step of its
+	 * own so an nginx already there gets it too: the sites `oz deploy init` writes compress with it.
+	 */
+	public function testNginxGetsItsBrotliModuleWhereTheDistributionHasIt(): void
+	{
+		self::assertSame(
+			["DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends 'libnginx-mod-http-brotli-filter'"],
+			self::stepCommands(new Provisioner(PackageManager::APT)->plan(), 'web:nginx-brotli')
+		);
+		self::assertStringContainsString(
+			'nginx-mod-http-brotli',
+			self::stepCommands(new Provisioner(PackageManager::APK)->plan(), 'web:nginx-brotli')[0]
+		);
+		self::assertNotContains('web:nginx-brotli', self::stepNames(new Provisioner(PackageManager::DNF)->plan()));
+		self::assertNotContains(
+			'web:nginx-brotli',
+			self::stepNames(new Provisioner(PackageManager::APT, web_server: 'caddy')->plan())
+		);
+	}
+
 	public function testNoWebServerMeansNoHttpPorts(): void
 	{
 		$plan     = new Provisioner(PackageManager::APT, web_server: 'none')->plan();

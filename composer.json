@@ -63,7 +63,8 @@
 		"ext-imagick": "An image driver: OZone uses the first of libvips, Imagick and GD the server has (oz.files OZ_IMAGE_DRIVER).",
 		"ext-ffi": "With intervention/image-driver-vips and libvips, the fastest image driver.",
 		"intervention/image-driver-vips": "The libvips image driver (with ext-ffi and libvips installed).",
-		"ext-exif": "Reads a photo's orientation, so it is served upright."
+		"ext-exif": "Reads a photo's orientation, so it is served upright.",
+		"dompdf/dompdf": "Makes a PDF of an HTML document in PHP (OZONE\\Core\\FS\\Pdf\\DompdfHtmlToPdf, the default of oz.utils OZ_HTML_TO_PDF)."
 	},
 	"bin": [
 		"bin/oz",

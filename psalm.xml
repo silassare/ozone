@@ -46,7 +46,8 @@
 
     <!--
         The worker-server APIs the bridges of oz/Runtime/Bridges/ use (FrankenPHP, spiral/roadrunner-http,
-        ext-swoole): optional integrations, declared under `suggest` and never installed here. The stubs
+        ext-swoole), and dompdf's for the PDF converter: optional integrations, declared under `suggest`
+        and never installed here. The stubs
         hold only what the bridges call; the real servers check the rest (tests/Runtime/Servers/).
     -->
     <stubs>
@@ -54,6 +55,7 @@
         <file name="stubs/roadrunner.phpstub"/>
         <file name="stubs/swoole.phpstub"/>
         <file name="stubs/memcached.phpstub"/>
+        <file name="stubs/dompdf.phpstub"/>
     </stubs>
 
     <!-- The levels every Oliup package analyses at. Nothing here is repeated below. -->

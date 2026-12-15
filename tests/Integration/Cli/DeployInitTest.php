@@ -266,11 +266,18 @@ final class DeployInitTest extends TestCase
 		self::assertDoesNotMatchRegularExpression('~__[A-Z][A-Z0-9_]*__~', $ini);
 	}
 
-	public function testCiWorkflowIsGeneratedOnlyWhenAsked(): void
+	/**
+	 * The GitHub workflow is written unless `--ci=none` refuses it.
+	 */
+	public function testCiWorkflowIsGeneratedUnlessRefused(): void
 	{
+		@\unlink(self::path('.github/workflows/ci.yml'));
+
+		self::$proj->oz('deploy', 'init', '--target=docker', '--ci=none', '--force')->mustRun();
+
 		self::assertFileDoesNotExist(self::path('.github/workflows/ci.yml'));
 
-		self::$proj->oz('deploy', 'init', '--target=docker', '--ci=github', '--branch=release')->mustRun();
+		self::$proj->oz('deploy', 'init', '--target=docker', '--branch=release', '--force')->mustRun();
 
 		$workflow = (string) \file_get_contents(self::path('.github/workflows/ci.yml'));
 

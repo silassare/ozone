@@ -1,0 +1,28 @@
+<?php
+
+// Psalm stub: the part of dompdf/dompdf (a `suggest`) that OZONE\Core\FS\Pdf\DompdfHtmlToPdf uses.
+// The converter is exercised against the real package by tests/FS/Pdf/PdfTest.php where it is installed.
+
+namespace Dompdf {
+	final class Options
+	{
+		public function setIsRemoteEnabled(bool $isRemoteEnabled): self {}
+
+		public function setIsPhpEnabled(bool $isPhpEnabled): self {}
+
+		public function setIsJavascriptEnabled(bool $isJavascriptEnabled): self {}
+	}
+
+	final class Dompdf
+	{
+		public function __construct(null|array|Options $options = null) {}
+
+		public function loadHtml(string $str, ?string $encoding = null): void {}
+
+		public function setPaper(array|string $size, string $orientation = 'portrait'): self {}
+
+		public function render(): void {}
+
+		public function output(array $options = []): ?string {}
+	}
+}

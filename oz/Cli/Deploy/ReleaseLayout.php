@@ -277,7 +277,8 @@ final class ReleaseLayout
 	 *     steps: null|list<array{name: string, duration: float}>,
 	 *     failed_step: null|string,
 	 *     rolled_back_at: null|int,
-	 *     rolled_back_to: null|string
+	 *     rolled_back_to: null|string,
+	 *     rollback_failed: null|array{step: string, output: string}
 	 * }
 	 */
 	public static function record(string $root, string $name, ?HostInterface $host = null): ?array
@@ -313,6 +314,11 @@ final class ReleaseLayout
 			'failed_step'    => $text($data['failed_step'] ?? null),
 			'rolled_back_at' => \is_int($data['rolled_back_at'] ?? null) ? $data['rolled_back_at'] : null,
 			'rolled_back_to' => $text($data['rolled_back_to'] ?? null),
+			// A rollback after a failure that did not complete: its step, and what it said.
+			'rollback_failed' => \is_array($failed = $data['rollback_failed'] ?? null)
+				&& \is_string($failed['step'] ?? null)
+				? ['step' => $failed['step'], 'output' => \is_string($failed['output'] ?? null) ? $failed['output'] : '']
+				: null,
 		];
 	}
 

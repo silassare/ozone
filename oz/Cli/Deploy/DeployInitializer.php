@@ -19,6 +19,7 @@ use OZONE\Core\App\InstanceLayout;
 use OZONE\Core\App\Settings;
 use OZONE\Core\Domains\CustomDomains;
 use OZONE\Core\Cli\Process;
+use OZONE\Core\Cli\Server\Enums\PackageManager;
 use OZONE\Core\Cli\Server\LocalHost;
 use OZONE\Core\Cli\Server\Provisioner;
 use OZONE\Core\Cli\Utils\Requirements;
@@ -28,6 +29,7 @@ use OZONE\Core\Programs\Enums\ProgramMode;
 use OZONE\Core\Programs\Program;
 use OZONE\Core\Queue\Queue;
 use OZONE\Core\Scopes\Interfaces\ScopeInterface;
+use OZONE\Core\Scopes\StateLayout;
 use Throwable;
 
 /**
@@ -68,6 +70,29 @@ final readonly class DeployInitializer
 	 */
 	public const string CRON_DAEMON = 'daemon';
 
+	/**
+	 * The media types a generated site compresses, besides `text/html`, which every web server
+	 * compresses once compression is on (nginx warns when it is listed again).
+	 *
+	 * Text of every kind. Not the images, nor fonts as woff2: they are compressed already, and
+	 * compressing them again costs time to make them a little larger.
+	 */
+	public const array COMPRESSED_TYPES = [
+		'text/plain',
+		'text/css',
+		'text/xml',
+		'text/javascript',
+		'application/javascript',
+		'application/json',
+		'application/manifest+json',
+		'application/xml',
+		'application/rss+xml',
+		'image/svg+xml',
+	];
+
+	/** Below this size, in bytes, a response is smaller left as it is. */
+	public const int COMPRESSED_MIN_BYTES = 1024;
+
 	/** How often the certificates of the custom domains are put in place (`oz domains certify`). */
 	public const string CERTIFY_EVERY = '*:0/5';
 
@@ -89,6 +114,11 @@ final readonly class DeployInitializer
 	 *                                     by default those `oz.programs` declares
 	 * @param string       $web_server for a bare server: the web server to write the sites for, one of
 	 *                                  {@see Provisioner::WEB_SERVERS} but `none`
+	 * @param null|string  $slug       for a bare server: the name its units, pools, sites and files are
+	 *                                  named after, a slug ({@see StateLayout::SLUG_PATTERN}); by default
+	 *                                  made from the project's name, which a rename then changes
+	 * @param bool         $brotli     for a bare server's nginx: whether its sites compress with brotli
+	 *                                  too, which needs the module `oz server provision` installs
 	 */
 	public function __construct(
 		private string $target = self::TARGET_DOCKER,
@@ -103,6 +133,8 @@ final readonly class DeployInitializer
 		private ?string $php = null,
 		private ?array $programs = null,
 		private string $web_server = 'nginx',
+		private ?string $slug = null,
+		private bool $brotli = true,
 	) {
 		if (!\in_array($this->target, [self::TARGET_DOCKER, self::TARGET_BARE], true)) {
 			throw new InvalidArgumentException(\sprintf('Unknown deploy target "%s".', $this->target));
@@ -118,6 +150,14 @@ final readonly class DeployInitializer
 
 		if ('none' === $this->web_server || !\in_array($this->web_server, Provisioner::WEB_SERVERS, true)) {
 			throw new InvalidArgumentException(\sprintf('Unknown web server "%s".', $this->web_server));
+		}
+
+		if (null !== $this->slug && !\preg_match(StateLayout::SLUG_PATTERN, $this->slug)) {
+			throw new InvalidArgumentException(\sprintf(
+				'"%s" is not a slug: lowercase letters, digits and dashes, starting and ending with a letter'
+					. ' or a digit.',
+				$this->slug
+			));
 		}
 	}
 
@@ -160,6 +200,67 @@ final readonly class DeployInitializer
 		}
 
 		return $names;
+	}
+
+	/**
+	 * How the generated files name a path of the project: through the deploy root's `current` link
+	 * when the project is in a release ({@see ReleaseLayout::locate()}), so they still name the live
+	 * release once `current` has moved; as it is otherwise.
+	 *
+	 * A file generated from inside a release and naming that release keeps serving it after every
+	 * later deploy, or serves nothing once it is pruned.
+	 *
+	 * @param string $path    a path of the project
+	 * @param string $project the project directory
+	 */
+	public static function servedPath(string $path, string $project): string
+	{
+		$at = self::releaseOf($project);
+
+		if (null === $at) {
+			return $path;
+		}
+
+		$release = ReleaseLayout::releaseDir($at['root'], $at['release']);
+		$current = ReleaseLayout::currentLink($at['root']);
+
+		foreach ([$path, \realpath($path)] as $one) {
+			if (\is_string($one) && ($one === $release || \str_starts_with($one, $release . DS))) {
+				return $current . \substr($one, \strlen($release));
+			}
+		}
+
+		return $path;
+	}
+
+	/**
+	 * What PHP-FPM confines the project's requests to (`open_basedir`): the deploy root when the
+	 * project is in a release, the project directory otherwise.
+	 *
+	 * Never the release, nor `current`: PHP checks the real path of what is opened, so a release
+	 * named here is refused every file once `current` points at the next one, and `current` itself
+	 * matches no real path at all. The deploy root holds the releases and the shared state they link
+	 * to, and nothing else.
+	 *
+	 * @param string $project the project directory
+	 */
+	public static function baseDir(string $project): string
+	{
+		$at = self::releaseOf($project);
+
+		return null === $at ? \rtrim($project, DS) : $at['root'];
+	}
+
+	/**
+	 * The deploy root and the release a project directory sits in, or null.
+	 *
+	 * @return null|array{root: string, release: string, project: string}
+	 */
+	private static function releaseOf(string $project): ?array
+	{
+		$real = \realpath($project);
+
+		return false === $real ? null : ReleaseLayout::locate($real);
 	}
 
 	/**
@@ -240,11 +341,16 @@ final readonly class DeployInitializer
 	private function planBare(DeployPlan $plan): void
 	{
 		$app          = app();
-		$project      = $app->getProjectDir()->getRoot();
+		$here         = $app->getProjectDir()->getRoot();
+		$project      = self::servedPath($here, $here);
 		$project_name = (string) Settings::get('oz.config', 'OZ_PROJECT_NAME', 'ozone');
-		$slug         = self::slug($project_name);
-		$logs         = $app->getLogsDir()->getRoot();
+		$slug         = $this->slug ?? self::slug($project_name);
+		$logs         = self::servedPath($app->getLogsDir()->getRoot(), $here);
 		$php_version  = \PHP_MAJOR_VERSION . '.' . \PHP_MINOR_VERSION;
+		$root_of      = static fn (string $scope_name): string => self::servedPath(
+			$app->getScope($scope_name)->getDocumentRootDir()->getRoot(),
+			$here
+		);
 
 		// The scopes by the host they are served on: one vhost per host, each scope at its path.
 		$sites = [];
@@ -253,7 +359,7 @@ final readonly class DeployInitializer
 			$sites[self::serverName($scope_name)][] = [
 				'scope'         => $scope_name,
 				'path'          => self::scopePath($scope_name),
-				'document_root' => $app->getScope($scope_name)->getDocumentRootDir()->getRoot(),
+				'document_root' => $root_of($scope_name),
 				'pool'          => $slug . '-' . $scope_name,
 			];
 		}
@@ -268,7 +374,7 @@ final readonly class DeployInitializer
 			$this->planCustomDomains($plan, $project_name, $slug, [
 				'scope'         => $custom,
 				'path'          => self::scopePath($custom),
-				'document_root' => $app->getScope($custom)->getDocumentRootDir()->getRoot(),
+				'document_root' => $root_of($custom),
 				'pool'          => $slug . '-' . $custom,
 			]);
 		}
@@ -288,7 +394,7 @@ final readonly class DeployInitializer
 					'web_user'      => $this->web_user,
 					'web_group'     => $this->web_user,
 					'logs_dir'      => $logs,
-					'project_dir'   => $project,
+					'base_dir'      => self::baseDir($here),
 					'max_body_size' => $this->max_body,
 				]),
 				false,
@@ -469,7 +575,7 @@ final readonly class DeployInitializer
 		if (!$alone) {
 			$plan->add(new DeployFile(
 				self::sitePath($this->web_server, $server_name),
-				self::sharedVhost($server_name, $project_name, $this->max_body, $served),
+				self::sharedVhost($server_name, $project_name, $this->max_body, $served, $this->brotli),
 				false,
 				\sprintf(
 					'nginx vhost for the scopes %s, each at its path',
@@ -503,7 +609,10 @@ final readonly class DeployInitializer
 					...$tokens,
 					'caddy_common' => self::caddyCommon($first['document_root'], $first['pool'], $this->max_body),
 				]),
-				default  => DeployTemplates::render('nginx.vhost.conf', $tokens),
+				default  => DeployTemplates::render('nginx.vhost.conf', [
+					...$tokens,
+					'compression' => self::nginxCompression($this->brotli),
+				]),
 			},
 			false,
 			'nginx' === $this->web_server ? \sprintf('nginx vhost for the "%s" scope', $first['scope']) : $reason
@@ -546,7 +655,8 @@ final readonly class DeployInitializer
 				]),
 				default  => DeployTemplates::render('nginx.custom-domains.conf', [
 					...$tokens,
-					'locations' => self::sharedLocations([$one]),
+					'locations'   => self::sharedLocations([$one]),
+					'compression' => self::nginxCompression($this->brotli),
 				]),
 			},
 			false,
@@ -596,10 +706,18 @@ final readonly class DeployInitializer
 	 */
 	private static function apacheCommon(string $pool): string
 	{
-		$acme = Provisioner::ACME_WEBROOT;
-		$sock = self::fpmSocket($pool);
+		$acme  = Provisioner::ACME_WEBROOT;
+		$sock  = self::fpmSocket($pool);
+		$types = \implode(' ', ['text/html', ...self::COMPRESSED_TYPES]);
 
 		return <<<APACHE
+				# Text compressed, where mod_deflate and mod_filter are loaded (Debian's Apache loads both).
+				<IfModule mod_deflate.c>
+					<IfModule mod_filter.c>
+						AddOutputFilterByType DEFLATE {$types}
+					</IfModule>
+				</IfModule>
+
 				# The answers to certbot's HTTP challenges, whatever web server reads them.
 				Alias /.well-known/acme-challenge/ {$acme}/.well-known/acme-challenge/
 				<Directory {$acme}>
@@ -630,12 +748,18 @@ final readonly class DeployInitializer
 		$acme  = Provisioner::ACME_WEBROOT;
 		$sock  = self::fpmSocket($pool);
 		$bytes = self::bytesOf($max_body);
+		$min   = self::COMPRESSED_MIN_BYTES;
 
 		return <<<CADDY
 				root * {$document_root}
 
 				request_body {
 					max_size {$bytes}
+				}
+
+				# Text compressed: Caddy's own list of the types worth it.
+				encode zstd gzip {
+					minimum_length {$min}
 				}
 
 				# The answers to certbot's HTTP challenges, whatever web server reads them.
@@ -657,6 +781,44 @@ final readonly class DeployInitializer
 					file_server
 				}
 			CADDY;
+	}
+
+	/**
+	 * What an nginx site of the project compresses, at its server level.
+	 *
+	 * In the site and not in `nginx.conf`, which is the distribution's: Debian's turns gzip on with
+	 * every `gzip_types` line commented out, so only `text/html` is compressed, and a script bundle
+	 * crosses the wire whole.
+	 *
+	 * Brotli besides gzip, for the clients that ask for it, when `$brotli`: its directives need the
+	 * module (`ngx_brotli`), which `oz server provision` installs with nginx where the distribution
+	 * packages it ({@see PackageManager::nginxBrotliPackages()}). An nginx without it refuses the site
+	 * as a whole, so a server prepared otherwise is generated for with `--no-brotli`.
+	 */
+	public static function nginxCompression(bool $brotli = true): string
+	{
+		$types = \implode(' ', self::COMPRESSED_TYPES);
+		$min   = self::COMPRESSED_MIN_BYTES;
+		$gzip  = <<<NGINX
+				# Text compressed, every kind of it: a distribution's nginx.conf compresses text/html alone.
+				gzip on;
+				gzip_vary on;
+				gzip_proxied any;
+				gzip_comp_level 6;
+				gzip_min_length {$min};
+				gzip_types {$types};
+			NGINX;
+
+		if (!$brotli) {
+			return $gzip;
+		}
+
+		return $gzip . "\n" . <<<NGINX
+				brotli on;
+				brotli_comp_level 5;
+				brotli_min_length {$min};
+				brotli_types {$types};
+			NGINX;
 	}
 
 	/**
@@ -764,15 +926,23 @@ final readonly class DeployInitializer
 	 * The nginx vhost of a host serving several scopes, or one below its root, each at its path.
 	 *
 	 * @param list<array{scope: string, path: string, document_root: string, pool: string}> $served
+	 * @param bool                                                                          $brotli whether
+	 *        it compresses with brotli too ({@see self::nginxCompression()})
 	 */
-	public static function sharedVhost(string $server_name, string $project, string $max_body, array $served): string
-	{
+	public static function sharedVhost(
+		string $server_name,
+		string $project,
+		string $max_body,
+		array $served,
+		bool $brotli = true
+	): string {
 		return DeployTemplates::render('nginx.vhost.shared.conf', [
 			'project'       => $project,
 			'server_name'   => $server_name,
 			'max_body_size' => $max_body,
 			'locations'     => self::sharedLocations($served),
 			'acme_webroot'  => Provisioner::ACME_WEBROOT,
+			'compression'   => self::nginxCompression($brotli),
 		]);
 	}
 

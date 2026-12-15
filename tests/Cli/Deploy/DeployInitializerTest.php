@@ -83,6 +83,8 @@ final class DeployInitializerTest extends TestCase
 			]],
 			'web server' => [[DeployInitializer::TARGET_BARE, 'web_server' => 'lighttpd']],
 			'no web server' => [[DeployInitializer::TARGET_BARE, 'web_server' => 'none']],
+			'slug'          => [[DeployInitializer::TARGET_BARE, 'slug' => 'My App']],
+			'slug dash'     => [[DeployInitializer::TARGET_BARE, 'slug' => '-app']],
 		];
 	}
 
@@ -473,6 +475,147 @@ final class DeployInitializerTest extends TestCase
 			['scope' => 'www', 'path' => '', 'document_root' => '/srv/www', 'pool' => 'p-www'],
 			['scope' => 'api', 'path' => '/api', 'document_root' => '/srv/api', 'pool' => 'p-api'],
 		]);
+	}
+
+	/**
+	 * The units, pools and sites are named after the slug given, so a rename of the project does
+	 * not rename what is installed on its servers.
+	 */
+	public function testTheNamesFollowTheSlugGiven(): void
+	{
+		$paths = \array_map(
+			static fn (DeployFile $file): string => $file->path,
+			new DeployInitializer(DeployInitializer::TARGET_BARE, slug: 'shop-7')->plan()->files()
+		);
+
+		$pools = \array_filter($paths, static fn (string $p): bool => \str_contains($p, 'php-fpm'));
+
+		self::assertNotEmpty($pools);
+
+		foreach ($pools as $pool) {
+			self::assertStringStartsWith('deploy' . \DIRECTORY_SEPARATOR . 'php-fpm' . \DIRECTORY_SEPARATOR . 'shop-7-', $pool);
+		}
+
+		self::assertContains('deploy' . \DIRECTORY_SEPARATOR . 'systemd' . \DIRECTORY_SEPARATOR . 'shop-7-worker@.service', $paths);
+		self::assertContains('deploy' . \DIRECTORY_SEPARATOR . 'logrotate' . \DIRECTORY_SEPARATOR . 'shop-7', $paths);
+	}
+
+	/**
+	 * Generated from inside a release, the files name the project through `current`, and PHP-FPM
+	 * confines it to the deploy root: a release named there is refused every file the moment
+	 * `current` points at the next one, which served a blank page on every URL.
+	 */
+	public function testFilesGeneratedInAReleaseNameItThroughCurrent(): void
+	{
+		$root    = \sys_get_temp_dir() . \DIRECTORY_SEPARATOR . 'oz_layout_' . \bin2hex(\random_bytes(6));
+		$project = $root . '/releases/v3/app';
+
+		\mkdir($project . '/public/www', 0o775, true);
+		\symlink($root . '/releases/v3', $root . '/current');
+
+		try {
+			self::assertSame(
+				$root . '/current/app/public/www',
+				DeployInitializer::servedPath($project . '/public/www', $project . '/')
+			);
+			// Reached through `current` already, it is the same path.
+			self::assertSame(
+				$root . '/current/app/public/www',
+				DeployInitializer::servedPath($root . '/current/app/public/www', $root . '/current/app/')
+			);
+			self::assertSame('/elsewhere/x', DeployInitializer::servedPath('/elsewhere/x', $project));
+			self::assertSame($root, DeployInitializer::baseDir($project . '/'));
+
+			// A project of its own is served, and confined, where it is.
+			$alone = $root . '/alone';
+
+			\mkdir($alone);
+
+			self::assertSame($alone . '/public', DeployInitializer::servedPath($alone . '/public', $alone));
+			self::assertSame($alone, DeployInitializer::baseDir($alone . '/'));
+		} finally {
+			\exec(\sprintf('rm -rf %s', \escapeshellarg($root)));
+		}
+	}
+
+	public function testThePoolConfinesTheProjectToItsBaseDirectory(): void
+	{
+		$plan = new DeployInitializer(DeployInitializer::TARGET_BARE)->plan();
+		$base = DeployInitializer::baseDir(app()->getProjectDir()->getRoot());
+		$seen = 0;
+
+		foreach ($plan->files() as $file) {
+			if (\str_contains($file->path, 'php-fpm')) {
+				self::assertStringContainsString(
+					"\nphp_admin_value[open_basedir] = {$base}:/tmp:/usr/share/php\n",
+					$file->content
+				);
+				++$seen;
+			}
+		}
+
+		self::assertGreaterThan(0, $seen);
+	}
+
+	/**
+	 * Every site compresses text beyond HTML: a distribution's nginx compresses HTML alone, and a
+	 * script bundle crossed the wire whole.
+	 */
+	public function testEverySiteCompressesText(): void
+	{
+		$this->takeCustomDomains();
+
+		foreach (['nginx', 'apache', 'caddy'] as $web_server) {
+			$sites = self::sites(new DeployInitializer(DeployInitializer::TARGET_BARE, web_server: $web_server)->plan(), $web_server);
+
+			self::assertGreaterThanOrEqual(2, \count($sites), $web_server . ': a scope site and the custom domains site');
+
+			foreach ($sites as $path => $content) {
+				match ($web_server) {
+					'nginx'  => self::assertMatchesRegularExpression(
+						'~\n\tgzip on;\n(?:.*\n)*?\tgzip_types [^;]*application/javascript[^;]*application/json[^;]*;~',
+						$content,
+						$path
+					),
+					'apache' => self::assertMatchesRegularExpression(
+						'~<IfModule mod_deflate\.c>\s*<IfModule mod_filter\.c>\s*AddOutputFilterByType DEFLATE text/html [^\n]*text/css~',
+						$content,
+						$path
+					),
+					default  => self::assertStringContainsString("encode zstd gzip {\n", $content, $path),
+				};
+			}
+		}
+
+		$shared = DeployInitializer::sharedVhost('shared.test', 'P', '8M', [
+			['scope' => 'www', 'path' => '', 'document_root' => '/srv/www', 'pool' => 'p-www'],
+			['scope' => 'api', 'path' => '/api', 'document_root' => '/srv/api', 'pool' => 'p-api'],
+		]);
+
+		self::assertStringContainsString("\n\tgzip on;\n", $shared);
+		self::assertDoesNotMatchRegularExpression('~gzip_types[^;]*text/html~', $shared, 'nginx warns on text/html listed again');
+		self::assertStringContainsString("\n\tbrotli on;\n", $shared);
+	}
+
+	/**
+	 * nginx's sites compress with brotli besides gzip, unless told the server has no module for it:
+	 * an nginx without the module refuses the whole site.
+	 */
+	public function testNginxCompressesWithBrotliUnlessLeftOut(): void
+	{
+		foreach (self::sites(new DeployInitializer(DeployInitializer::TARGET_BARE)->plan(), 'nginx') as $path => $content) {
+			self::assertMatchesRegularExpression('~\n\tbrotli on;\n(?:.*\n)*?\tbrotli_types [^;]*application/json~', $content, $path);
+			self::assertStringContainsString("\n\tgzip on;\n", $content, $path);
+		}
+
+		$sites = self::sites(new DeployInitializer(DeployInitializer::TARGET_BARE, brotli: false)->plan(), 'nginx');
+
+		self::assertNotEmpty($sites);
+
+		foreach ($sites as $path => $content) {
+			self::assertStringNotContainsString('brotli', $content, $path);
+			self::assertStringContainsString("\n\tgzip on;\n", $content, $path);
+		}
 	}
 
 	public function testCiIsOptional(): void

@@ -4,7 +4,7 @@
 FROM debian:13-slim
 
 RUN apt-get update \
-	&& apt-get install -y --no-install-recommends nginx php-fpm curl \
+	&& apt-get install -y --no-install-recommends nginx libnginx-mod-http-brotli-filter php-fpm curl \
 	&& rm -rf /var/lib/apt/lists/* \
 	&& rm -f /etc/nginx/sites-enabled/default \
 	&& ln -s /usr/sbin/php-fpm* /usr/local/sbin/php-fpm

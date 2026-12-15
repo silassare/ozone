@@ -17,6 +17,7 @@ use Gobl\DBAL\Interfaces\MigrationInterface;
 use Gobl\DBAL\MigrationMode;
 use Override;
 use OZONE\Core\App\Settings;
+use OZONE\Core\FS\FilesManager;
 use OZONE\Core\Migrations\Enums\MigrationsState;
 use OZONE\Core\Migrations\Migrations;
 use OZONE\Core\Stores\CacheRegistry;
@@ -136,6 +137,44 @@ final class MigrationsTest extends TestCase
 
 		self::assertSame(MigrationsState::NOT_INSTALLED, Migrations::getState());
 		self::assertTrue(new Migrations()->hasPendingMigrations());
+	}
+
+	/**
+	 * The per-table snapshots of the schemas live in the migrations directory, as PHP files that
+	 * return an array: the scan reads the migrations beside them and never requires one.
+	 */
+	public function testTheSchemaSnapshotsAreNotReadAsMigrations(): void
+	{
+		$dir = \sys_get_temp_dir() . '/oz-migrations-' . \bin2hex(\random_bytes(4));
+
+		\mkdir($dir . '/' . Migrations::SCHEMAS_DIR . '/users', 0o755, true);
+
+		$stub = '<?php return new class implements ' . MigrationInterface::class . ' {'
+			. ' public function getLabel(): string { return "v%1$d"; }'
+			. ' public function getVersion(): int { return %1$d; }'
+			. ' public function getTimestamp(): int { return 0; }'
+			. ' public function getSchema(): array { return []; }'
+			. ' public function getConfigs(): array { return []; }'
+			. ' public function up(): string { return ""; }'
+			. ' public function down(): string { return ""; }'
+			. ' public function beforeRun(' . MigrationMode::class . ' $mode, string $query): bool|string { return true; }'
+			. ' public function afterRun(' . MigrationMode::class . ' $mode): void {}'
+			. ' };';
+
+		\file_put_contents($dir . '/b.php', \sprintf($stub, 2));
+		\file_put_contents($dir . '/a.php', \sprintf($stub, 1));
+		\file_put_contents($dir . '/' . Migrations::SCHEMAS_DIR . '/users/0a1b2c.php', '<?php return [];');
+
+		try {
+			$versions = \array_map(
+				static fn (MigrationInterface $m) => $m->getVersion(),
+				Migrations::load(new FilesManager($dir))
+			);
+		} finally {
+			\exec('rm -rf ' . \escapeshellarg($dir));
+		}
+
+		self::assertSame([1, 2], $versions);
 	}
 
 	/**

@@ -25,6 +25,7 @@ use OZONE\Core\App\Settings;
 use OZONE\Core\Db\OZMigration;
 use OZONE\Core\Db\OZMigrationsQuery;
 use OZONE\Core\Exceptions\RuntimeException;
+use OZONE\Core\FS\FilesManager;
 use OZONE\Core\Migrations\Enums\MigrationsState;
 use OZONE\Core\Migrations\Events\MigrationAfterRun;
 use OZONE\Core\Migrations\Events\MigrationBeforeRun;
@@ -41,6 +42,12 @@ final class Migrations
 {
 	public const int DB_NOT_INSTALLED_VERSION = 0;
 	public const int FIRST_VERSION            = 1;
+
+	/**
+	 * The directory, in the migrations directory, of the per-table snapshots of the schemas the
+	 * migrations leave: PHP files that are no migration, so the scan of migration files skips it.
+	 */
+	public const string SCHEMAS_DIR = 'schemas';
 
 	/**
 	 * Migrations constructor.
@@ -260,56 +267,66 @@ final class Migrations
 	 */
 	public function migrations(): array
 	{
-		return self::cache()->remember('migrations', static function () {
-			$fm = app()->getMigrationsDir();
+		return self::cache()->remember('migrations', static fn () => self::load(app()->getMigrationsDir()));
+	}
 
-			$filter     = $fm->filter()
-				->isFile()
-				->isReadable()
-				->name('#\.php$#');
-			$migrations = [];
+	/**
+	 * The migrations of a directory, in version order: every PHP file in it, but those of its
+	 * {@see self::SCHEMAS_DIR}, must return one.
+	 *
+	 * @return list<MigrationInterface>
+	 *
+	 * @throws RuntimeException when a file is no migration, or two have the same version
+	 */
+	public static function load(FilesManager $fm): array
+	{
+		$filter     = $fm->filter()
+			->isFile()
+			->isReadable()
+			->notIn(self::SCHEMAS_DIR)
+			->name('#\.php$#');
+		$migrations = [];
 
-			$duplicates = [];
+		$duplicates = [];
 
-			foreach ($filter->find() as $file) {
-				$path      = $file->getPathname();
-				$migration = require $path;
+		foreach ($filter->find() as $file) {
+			$path      = $file->getPathname();
+			$migration = require $path;
 
-				if ($migration instanceof MigrationInterface) {
-					$version = $migration->getVersion();
+			if ($migration instanceof MigrationInterface) {
+				$version = $migration->getVersion();
 
-					if (isset($duplicates[$version])) {
-						throw new RuntimeException(
-							\sprintf(
-								'Duplicate migration version "%s" found in "%s" and "%s"',
-								$version,
-								$duplicates[$version],
-								$path
-							)
-						);
-					}
-
-					$duplicates[$migration->getVersion()] = $file;
-					$migrations[]                         = $migration;
-				} else {
+				if (isset($duplicates[$version])) {
 					throw new RuntimeException(
 						\sprintf(
-							'Invalid migration file "%s", it must return an instance of "%s" not "%s"',
-							$file,
-							MigrationInterface::class,
-							\get_debug_type($migration),
+							'Duplicate migration version "%s" found in "%s" and "%s"',
+							$version,
+							$duplicates[$version],
+							$path
 						)
 					);
 				}
+
+				$duplicates[$migration->getVersion()] = $file;
+				$migrations[]                         = $migration;
+			} else {
+				throw new RuntimeException(
+					\sprintf(
+						'Invalid migration file "%s", it must return an instance of "%s" not "%s"',
+						$file,
+						MigrationInterface::class,
+						\get_debug_type($migration),
+					)
+				);
 			}
+		}
 
-			\usort(
-				$migrations,
-				static fn (MigrationInterface $a, MigrationInterface $b) => $a->getVersion() <=> $b->getVersion()
-			);
+		\usort(
+			$migrations,
+			static fn (MigrationInterface $a, MigrationInterface $b) => $a->getVersion() <=> $b->getVersion()
+		);
 
-			return $migrations;
-		});
+		return $migrations;
 	}
 
 	/**

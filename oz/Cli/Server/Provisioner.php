@@ -409,46 +409,7 @@ final readonly class Provisioner
 	 */
 	private function planBare(ProvisionPlan $plan): void
 	{
-		$packages = [$this->manager->phpCliPackage(), $this->manager->phpFpmPackage()];
-
-		foreach (Requirements::extensions() as $extension) {
-			$package = $this->manager->phpExtensionPackage($extension);
-
-			// null: the distribution builds the extension into PHP, so there is nothing to install.
-			if (null !== $package) {
-				$packages[] = $package;
-			}
-		}
-
-		if (PackageManager::APT === $this->manager) {
-			$plan->add($this->phpRepositoryStep());
-		}
-
-		$plan->add(new ProvisionStep(
-			'php',
-			'PHP (its command line and FPM) and the extensions OZone requires.',
-			[$this->manager->installCommand(\array_values(\array_unique($packages)))],
-		));
-
-		// A distribution ships one PHP series (Debian 12 has 8.2): installed is not enough, it must
-		// be one OZone runs on, else the provision stops here rather than leave a server that cannot.
-		$min = Requirements::minPhpVersion();
-		$php = $this->manager->phpBinary();
-
-		$plan->add(new ProvisionStep(
-			'php:version',
-			\sprintf('PHP %s or newer, which OZone needs: the distribution\'s is checked.', $min),
-			[\sprintf(
-				'%1$s -r %2$s %3$s || { echo "OZone needs PHP %3$s or newer, this server has $(%1$s -r %4$s):'
-				. ' its distribution ships an older one and no repository carrying %3$s was added.'
-				. ' Use a distribution whose PHP is %3$s or newer, or add a repository that has it." >&2;'
-				. ' exit 1; }',
-				$php,
-				\escapeshellarg('exit(version_compare(PHP_VERSION, $argv[1], ">=") ? 0 : 1);'),
-				$min,
-				\escapeshellarg('echo PHP_VERSION;'),
-			)],
-		));
+		$this->planPhp($plan, true);
 
 		$services = [$this->manager->phpFpmService()];
 
@@ -468,6 +429,18 @@ final readonly class Provisioner
 				[$this->manager->installCommand([$package])],
 				static fn (HostInterface $host): bool => $host->hasBinary($binary),
 			));
+
+			// Its own step, so a server whose nginx was there before gets it too: the sites
+			// `oz deploy init` generates compress with it.
+			$brotli = 'nginx' === $this->web_server ? $this->manager->nginxBrotliPackages() : [];
+
+			if ([] !== $brotli) {
+				$plan->add(new ProvisionStep(
+					'web:nginx-brotli',
+					'nginx\'s brotli module, which the generated sites compress with besides gzip.',
+					[$this->manager->installCommand($brotli)],
+				));
+			}
 
 			$services[] = $package;
 		}
@@ -524,6 +497,62 @@ final readonly class Provisioner
 		}
 
 		$this->planTls($plan);
+	}
+
+	/**
+	 * PHP at the series OZone requires, its extensions, and PHP-FPM when asked; the series checked,
+	 * since a distribution's own may be older.
+	 *
+	 * @param bool $project whether a loaded project's own extensions are installed too
+	 */
+	private function planPhp(ProvisionPlan $plan, bool $fpm, bool $project = true): void
+	{
+		$packages = [$this->manager->phpCliPackage()];
+
+		if ($fpm) {
+			$packages[] = $this->manager->phpFpmPackage();
+		}
+
+		foreach (Requirements::extensions($project) as $extension) {
+			$package = $this->manager->phpExtensionPackage($extension);
+
+			// null: the distribution builds the extension into PHP, so there is nothing to install.
+			if (null !== $package) {
+				$packages[] = $package;
+			}
+		}
+
+		if (PackageManager::APT === $this->manager) {
+			$plan->add($this->phpRepositoryStep());
+		}
+
+		$plan->add(new ProvisionStep(
+			'php',
+			$fpm
+				? 'PHP (its command line and FPM) and the extensions OZone requires.'
+				: 'PHP\'s command line and the extensions OZone requires.',
+			[$this->manager->installCommand(\array_values(\array_unique($packages)))],
+		));
+
+		// A distribution ships one PHP series (Debian 12 has 8.2): installed is not enough, it must
+		// be one OZone runs on, else the provision stops here rather than leave a server that cannot.
+		$min = Requirements::minPhpVersion();
+		$php = $this->manager->phpBinary();
+
+		$plan->add(new ProvisionStep(
+			'php:version',
+			\sprintf('PHP %s or newer, which OZone needs: the distribution\'s is checked.', $min),
+			[\sprintf(
+				'%1$s -r %2$s %3$s || { echo "OZone needs PHP %3$s or newer, this server has $(%1$s -r %4$s):'
+				. ' its distribution ships an older one and no repository carrying %3$s was added.'
+				. ' Use a distribution whose PHP is %3$s or newer, or add a repository that has it." >&2;'
+				. ' exit 1; }',
+				$php,
+				\escapeshellarg('exit(version_compare(PHP_VERSION, $argv[1], ">=") ? 0 : 1);'),
+				$min,
+				\escapeshellarg('echo PHP_VERSION;'),
+			)],
+		));
 	}
 
 	/**
@@ -670,6 +699,44 @@ final readonly class Provisioner
 				$major,
 			)],
 		));
+	}
+
+	/**
+	 * The plan of what OZone's own installer installs on a machine, as root: PHP's command line, its
+	 * extensions and git, and Node at a major when asked. No PHP-FPM, no service, nothing a server
+	 * runs: those are {@see self::plan()}'s. The steps are this class's own, so the installer and a
+	 * provision install PHP and Node the same way, through the same pinned repositories.
+	 *
+	 * @param bool $php whether to install PHP's command line, its extensions and git
+	 */
+	public function machinePlan(bool $php): ProvisionPlan
+	{
+		$plan = new ProvisionPlan();
+
+		if (null !== ($refresh = $this->manager->refreshCommand())) {
+			$plan->add(new ProvisionStep(
+				'packages:refresh',
+				'Refresh the package index.',
+				[$refresh],
+			));
+		}
+
+		if ($php) {
+			// OZone's own extensions: no project is installed with it.
+			$this->planPhp($plan, false, false);
+
+			$plan->add(new ProvisionStep(
+				'git',
+				'git, which Composer fetches packages with.',
+				[$this->manager->installCommand(['git'])],
+			));
+		}
+
+		if (null !== $this->node) {
+			$this->planNode($plan, $this->node);
+		}
+
+		return $plan;
 	}
 
 	/**

@@ -21,12 +21,15 @@ use OZONE\Core\App\InstanceLayout;
 use OZONE\Core\Cli\Cli;
 use OZONE\Core\Cli\Command;
 use OZONE\Core\Cli\Deploy\DeployInitializer;
+use OZONE\Core\Cli\Deploy\DeployInstaller;
 use OZONE\Core\Cli\Deploy\DistArchive;
 use OZONE\Core\Cli\Deploy\ReleaseLayout;
 use OZONE\Core\Cli\Deploy\Releaser;
 use OZONE\Core\Cli\Process;
+use OZONE\Core\Cli\Server\Enums\PackageManager;
 use OZONE\Core\Cli\Server\Interfaces\HostInterface;
 use OZONE\Core\Cli\Server\ProvisionStep;
+use OZONE\Core\Cli\Server\SshHost;
 use OZONE\Core\Cli\Utils\Utils;
 use OZONE\Core\Exceptions\RuntimeException;
 use PHPUtils\Env\EnvParser;
@@ -76,6 +79,8 @@ final class DeployCmd extends Command
 			(string) $args->get('cron'),
 			(string) $args->get('php'),
 			web_server: (string) $args->get('web-server'),
+			slug: '' === (string) $args->get('slug') ? null : (string) $args->get('slug'),
+			brotli: !$args->get('no-brotli'),
 		);
 
 		$plan = $initializer->plan();
@@ -197,6 +202,7 @@ final class DeployCmd extends Command
 				env_group: (string) $args->get('env-group'),
 				note: (string) $args->get('note'),
 				before_live: (string) $args->get('before-live'),
+				health_wait: (int) $args->get('health-wait'),
 			);
 
 			$this->deploy($host, $root, $releaser, $uploads, $dry_run);
@@ -323,6 +329,8 @@ final class DeployCmd extends Command
 				'live'           => ReleaseLayout::currentRelease($root, $host),
 				'failed_step'    => \is_string($data['_step'] ?? null) ? $data['_step'] : null,
 				'rolled_back_to' => \is_string($data['_rolled_back'] ?? null) ? $data['_rolled_back'] : null,
+				// `{step, output}` where the rollback that followed the failure did not complete.
+				'rollback_failed' => \is_array($data['_rollback_failed'] ?? null) ? $data['_rollback_failed'] : null,
 				'restored'       => \is_string($data['_restored'] ?? null) ? $data['_restored'] : null,
 				'restore_failed' => true === ($data['_restore_failed'] ?? false),
 				'maintenance_on' => true === ($data['_maintenance'] ?? false),
@@ -396,6 +404,12 @@ final class DeployCmd extends Command
 			]),
 			'rolling-back' => Cli::writeJsonEvent('rolling_back', ['step' => $step->name, 'to' => $info['to'] ?? null]),
 			'rolled-back'  => Cli::writeJsonEvent('rolled_back', ['step' => $step->name, 'to' => $info['to'] ?? null]),
+			'rollback-failed' => Cli::writeJsonEvent('rollback_failed', [
+				'step'     => $step->name,
+				'to'       => $info['to'] ?? null,
+				'at_step'  => $info['step'] ?? null,
+				'output'   => $info['output'] ?? '',
+			]),
 			default        => null,
 		};
 	}
@@ -564,6 +578,75 @@ final class DeployCmd extends Command
 		if (Cli::inJsonMode()) {
 			$cli->writeJson([...$report, 'live' => $to]);
 		}
+	}
+
+	/**
+	 * Installs on a server what `oz deploy init --target=bare` wrote into the project's `deploy/`.
+	 */
+	public function install(KliArgs $args): void
+	{
+		Utils::assertProjectLoaded();
+
+		$cli     = $this->getCli();
+		$dry_run = (bool) $args->get('dry-run');
+		$host    = self::hostFromArgs($args);
+		// Into /etc: a user other than root installs through sudo, where it asks no password.
+		$host    = $host instanceof SshHost ? $host->asRoot() ?? $host : $host;
+		$source  = app()->getProjectDir()->resolve('deploy');
+
+		if (!\is_dir($source)) {
+			$cli->error(\sprintf('Nothing to install: %s does not exist. Run `oz deploy init --target=bare` first.', $source));
+
+			return;
+		}
+
+		if (!$dry_run && !$host->isRoot()) {
+			$cli->error(\sprintf(
+				'Installing writes to /etc: run it as root on %s, or as a user who may sudo without a password.',
+				$host->describe()
+			));
+
+			return;
+		}
+
+		$answer = new DeployInstaller(PackageManager::detect($host), $source)->install($host, $dry_run);
+		$failed = $answer['failed'];
+		$report = ['host' => $host->describe(), 'dry_run' => $dry_run, ...$answer];
+
+		if (Cli::inJsonMode()) {
+			null === $failed
+				? $cli->writeJson($report)
+				: $cli->writeJson($report, false, 1, \sprintf('"%s" failed: %s', $failed['command'], $failed['output']));
+		}
+
+		foreach ($answer['files'] as $file) {
+			$cli->writeLn(\sprintf('%-11s %s -> %s', $file['state'], $file['source'], $file['target']));
+
+			if ($dry_run && null !== $file['diff']) {
+				$cli->writeLn($file['diff']);
+			}
+		}
+
+		foreach ($answer['reloads'] as $reload) {
+			$cli->writeLn(\sprintf('%s %s', $dry_run ? 'would run' : ($reload['ok'] ? 'ran' : 'FAILED'), $reload['command']));
+		}
+
+		if (null !== $failed) {
+			$cli->error(\sprintf(
+				'"%s" failed%s: %s',
+				$failed['command'],
+				\in_array($failed['kind'], [DeployInstaller::KIND_NGINX, DeployInstaller::KIND_APACHE, DeployInstaller::KIND_CADDY], true)
+					? ', and its files were put back as they were'
+					: '',
+				$failed['output']
+			));
+
+			return;
+		}
+
+		$cli->info(0 === $answer['changed']
+			? 'Nothing changed.'
+			: \sprintf('%d file(s) %s.', $answer['changed'], $dry_run ? 'would change (--dry-run)' : 'installed'));
 	}
 
 	/**
@@ -845,9 +928,9 @@ final class DeployCmd extends Command
 			->string()
 			->def(DeployInitializer::TARGET_DOCKER);
 		$init->option('ci', 'c', [], 2)
-			->description('Also write a CI workflow: github, or none.')
+			->description('The CI workflow to write: github (the default), or none.')
 			->string()
-			->def(DeployInitializer::CI_NONE);
+			->def(DeployInitializer::CI_GITHUB);
 		$init->option('scopes', 's', [], 3)
 			->description('Comma-separated scopes to generate for; every scope of the project by default.')
 			->string()
@@ -902,8 +985,32 @@ final class DeployCmd extends Command
 			)
 			->string()
 			->def('nginx');
+		$init->option('no-brotli')
+			->description(
+				'For --target=bare with nginx: compress with gzip alone, for a server whose nginx has no'
+					. ' brotli module (`oz server provision` installs it where the distribution has it).'
+			)
+			->bool()
+			->def(false);
+		$init->option('slug')
+			->description(
+				'For --target=bare: the name the units, pools, sites and files are named after, a slug;'
+					. ' made from OZ_PROJECT_NAME by default, so renaming the project renames them.'
+			)
+			->string()
+			->def('');
 
 		$init->handler($this->init(...));
+
+		$install = $this->action('install', 'Install on a server the files `oz deploy init --target=bare` wrote.');
+
+		$install->option('dry-run')
+			->description('Show what would change, as diffs, and what would be reloaded; change nothing.')
+			->bool()
+			->def(false);
+		self::withJsonSupport($install);
+		self::withHostOptions($install);
+		$install->handler($this->install(...));
 
 		// action: deploy run
 		$run = $this->action('run', 'Deploy a release, atomically.');
@@ -939,6 +1046,13 @@ final class DeployCmd extends Command
 			->description('A URL that must answer after the swap; the release is rolled back otherwise.')
 			->string()
 			->def('');
+		$run->option('health-wait')
+			->description(\sprintf(
+				'Seconds --health-url is asked again before the release is rolled back (%d by default).',
+				Releaser::HEALTH_WAIT
+			))
+			->number()
+			->def(Releaser::HEALTH_WAIT);
 		$run->option('restart', '', [], 8)
 			->description('Comma-separated systemd units to restart after the swap (workers, php-fpm).')
 			->string()

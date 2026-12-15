@@ -1,0 +1,266 @@
+{
+	"$schema": "http://json-schema.org/draft-07/schema#",
+	"$id": "https://raw.githubusercontent.com/silassare/ozone/main/schemas/column-types.schema.json",
+	"title": "OZone column types",
+	"description": "The options of the column types OZone registers with gobl (oz.db.columns.types). Each definition describes a column whose 'type' is that name, and only the options of that type: the options every column takes are gobl's, in gobl's schema. tests/Columns/ColumnTypesSchemaTest.php holds this file to the type classes.",
+	"oneOf": [
+		{
+			"$ref": "#/definitions/columnEmail"
+		},
+		{
+			"$ref": "#/definitions/columnPhone"
+		},
+		{
+			"$ref": "#/definitions/columnUsername"
+		},
+		{
+			"$ref": "#/definitions/columnPassword"
+		},
+		{
+			"$ref": "#/definitions/columnUrl"
+		},
+		{
+			"$ref": "#/definitions/columnCc2"
+		},
+		{
+			"$ref": "#/definitions/columnGender"
+		},
+		{
+			"$ref": "#/definitions/columnFile"
+		}
+	],
+	"definitions": {
+		"columnEmail": {
+			"type": "object",
+			"required": [
+				"type"
+			],
+			"additionalProperties": true,
+			"description": "An email address, at most 255 characters. Besides the options listed here, a column of this type takes gobl's column options (nullable, default, private, sensitive, meta...), described by gobl's own schema.",
+			"properties": {
+				"type": {
+					"const": "email",
+					"type": "string",
+					"description": "Column type: email."
+				},
+				"registered": {
+					"type": "boolean",
+					"description": "true: the address must belong to a user of 'registered_as'; false: it must belong to none (a sign-up). Absent: not looked up."
+				},
+				"registered_as": {
+					"type": "string",
+					"minLength": 1,
+					"description": "The auth user type the value is looked up in (an entry of oz.auth.users.repositories); the default one when absent."
+				}
+			}
+		},
+		"columnPhone": {
+			"type": "object",
+			"required": [
+				"type"
+			],
+			"additionalProperties": true,
+			"description": "A phone number in international form. Besides the options listed here, a column of this type takes gobl's column options (nullable, default, private, sensitive, meta...), described by gobl's own schema.",
+			"properties": {
+				"type": {
+					"const": "phone",
+					"type": "string",
+					"description": "Column type: phone."
+				},
+				"registered": {
+					"type": "boolean",
+					"description": "true: the number must belong to a user of 'registered_as'; false: it must belong to none. Absent: not looked up."
+				},
+				"registered_as": {
+					"type": "string",
+					"minLength": 1,
+					"description": "The auth user type the value is looked up in (an entry of oz.auth.users.repositories); the default one when absent."
+				}
+			}
+		},
+		"columnUsername": {
+			"type": "object",
+			"required": [
+				"type"
+			],
+			"additionalProperties": true,
+			"description": "A user name. Besides the options listed here, a column of this type takes gobl's column options (nullable, default, private, sensitive, meta...), described by gobl's own schema.",
+			"properties": {
+				"type": {
+					"const": "username",
+					"type": "string",
+					"description": "Column type: username."
+				},
+				"registered": {
+					"type": "boolean",
+					"description": "true: the name must belong to a user; false: it must belong to none. Absent: not looked up."
+				}
+			}
+		},
+		"columnPassword": {
+			"type": "object",
+			"required": [
+				"type"
+			],
+			"additionalProperties": true,
+			"description": "A password, kept as its hash. Besides the options listed here, a column of this type takes gobl's column options (nullable, default, private, sensitive, meta...), described by gobl's own schema.",
+			"properties": {
+				"type": {
+					"const": "password",
+					"type": "string",
+					"description": "Column type: password."
+				},
+				"min": {
+					"type": "integer",
+					"minimum": 0,
+					"description": "Minimum length, in characters."
+				},
+				"max": {
+					"type": "integer",
+					"minimum": 0,
+					"description": "Maximum length, in characters."
+				},
+				"secure": {
+					"type": "boolean",
+					"description": "Whether the password must pass the strength check."
+				}
+			}
+		},
+		"columnUrl": {
+			"type": "object",
+			"required": [
+				"type"
+			],
+			"additionalProperties": true,
+			"description": "A URL. Besides the options listed here, a column of this type takes gobl's column options (nullable, default, private, sensitive, meta...), described by gobl's own schema.",
+			"properties": {
+				"type": {
+					"const": "url",
+					"type": "string",
+					"description": "Column type: url."
+				},
+				"allow_absolute_path": {
+					"type": "boolean",
+					"description": "Whether a path starting with '/' (no scheme, no host) is accepted."
+				},
+				"allowed_hosts": {
+					"type": "array",
+					"items": {
+						"type": "string",
+						"minLength": 1
+					},
+					"uniqueItems": true,
+					"description": "The hosts a URL may name; any host when absent."
+				}
+			}
+		},
+		"columnCc2": {
+			"type": "object",
+			"required": [
+				"type"
+			],
+			"additionalProperties": true,
+			"description": "A country, by its ISO 3166-1 alpha-2 code. Besides the options listed here, a column of this type takes gobl's column options (nullable, default, private, sensitive, meta...), described by gobl's own schema.",
+			"properties": {
+				"type": {
+					"const": "cc2",
+					"type": "string",
+					"description": "Column type: cc2."
+				},
+				"authorized": {
+					"type": "boolean",
+					"description": "Only the countries the project authorizes."
+				},
+				"check": {
+					"type": "boolean",
+					"description": "Only the countries in the database."
+				}
+			}
+		},
+		"columnGender": {
+			"type": "object",
+			"required": [
+				"type"
+			],
+			"additionalProperties": true,
+			"description": "A gender, one of the words OZone knows. Besides the options listed here, a column of this type takes gobl's column options (nullable, default, private, sensitive, meta...), described by gobl's own schema.",
+			"properties": {
+				"type": {
+					"const": "gender",
+					"type": "string",
+					"description": "Column type: gender."
+				}
+			}
+		},
+		"columnFile": {
+			"type": "object",
+			"required": [
+				"type"
+			],
+			"additionalProperties": true,
+			"description": "A file uploaded, kept in a storage; the column holds its id (or ids when 'multiple'). Besides the options listed here, a column of this type takes gobl's column options (nullable, default, private, sensitive, meta...), described by gobl's own schema.",
+			"properties": {
+				"type": {
+					"const": "file",
+					"type": "string",
+					"description": "Column type: file."
+				},
+				"multiple": {
+					"type": "boolean",
+					"description": "Whether several files are taken."
+				},
+				"temp": {
+					"type": "boolean",
+					"description": "Whether the upload is temporary, removed after 'temp_lifetime'."
+				},
+				"temp_lifetime": {
+					"type": "integer",
+					"minimum": 1,
+					"description": "Seconds a temporary upload is kept."
+				},
+				"storage": {
+					"type": "string",
+					"minLength": 1,
+					"description": "The storage the file is kept in (oz.files.storages)."
+				},
+				"mime_types": {
+					"type": "array",
+					"items": {
+						"type": "string",
+						"minLength": 1
+					},
+					"description": "The media types accepted; any when absent."
+				},
+				"file_label": {
+					"type": "string",
+					"description": "The label of the file, as it is shown."
+				},
+				"file_min_size": {
+					"type": "integer",
+					"minimum": 1,
+					"description": "Minimum size of one file, in bytes."
+				},
+				"file_max_size": {
+					"type": "integer",
+					"minimum": 1,
+					"description": "Maximum size of one file, in bytes."
+				},
+				"file_min_count": {
+					"type": "integer",
+					"minimum": 1,
+					"description": "Minimum number of files."
+				},
+				"file_max_count": {
+					"type": "integer",
+					"minimum": 1,
+					"description": "Maximum number of files."
+				},
+				"file_upload_total_size": {
+					"type": "integer",
+					"minimum": 1,
+					"description": "Maximum size of all the files of one upload, in bytes."
+				}
+			}
+		}
+	}
+}

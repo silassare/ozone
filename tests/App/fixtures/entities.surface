@@ -1,0 +1,1073 @@
+oz_auths OZONE\Core\Db\OZAuth
+  const TABLE_NAME = 'oz_auths'
+  const TABLE_NAMESPACE = 'OZONE\\Core\\Db'
+  const COL_ID = 'auth_id'
+  const COL_REF = 'auth_ref'
+  const COL_LABEL = 'auth_label'
+  const COL_REFRESH_KEY = 'auth_refresh_key'
+  const COL_PROVIDER = 'auth_provider'
+  const COL_PAYLOAD = 'auth_payload'
+  const COL_CODE_HASH = 'auth_code_hash'
+  const COL_TOKEN_HASH = 'auth_token_hash'
+  const COL_STATE = 'auth_state'
+  const COL_TRY_MAX = 'auth_try_max'
+  const COL_TRY_COUNT = 'auth_try_count'
+  const COL_LIFETIME = 'auth_lifetime'
+  const COL_EXPIRE_AT = 'auth_expire_at'
+  const COL_PERMISSIONS = 'auth_permissions'
+  const COL_OWNER_ID = 'auth_owner_id'
+  const COL_OWNER_TYPE = 'auth_owner_type'
+  const COL_IS_VALID = 'auth_is_valid'
+  const COL_CREATED_AT = 'auth_created_at'
+  const COL_UPDATED_AT = 'auth_updated_at'
+  const COL_DELETED = 'auth_deleted'
+  const COL_DELETED_AT = 'auth_deleted_at'
+  prop id: ?string <- string|int|null
+  prop ref: string <- string
+  prop label: string <- string
+  prop refresh_key: string <- string
+  prop provider: string <- string
+  prop payload: PHPUtils\Store\Map <- PHPUtils\Store\Map|Gobl\DBAL\Types\Utils\JsonPatch|array
+  prop code_hash: string <- string
+  prop token_hash: string <- string
+  prop state: OZONE\Core\Auth\Enums\AuthorizationState <- OZONE\Core\Auth\Enums\AuthorizationState|string
+  prop try_max: int <- int
+  prop try_count: int <- int
+  prop lifetime: int <- int
+  prop expire_at: string <- string|int
+  prop permissions: PHPUtils\Store\Map <- PHPUtils\Store\Map|Gobl\DBAL\Types\Utils\JsonPatch|array
+  prop owner_id: ?string <- ?string
+  prop owner_type: ?string <- ?string
+  prop is_valid: bool <- bool
+  prop created_at: string <- string|int
+  prop updated_at: string <- string|int
+  prop deleted: bool <- bool
+  prop deleted_at: ?string <- string|int|null
+  __construct(bool $is_new = true, bool $strict = true)
+  static new(bool $is_new = true, bool $strict = true): static
+  static crud(): OZONE\Core\Db\OZAuthsCrud
+  static ctrl(): OZONE\Core\Db\OZAuthsController
+  static qb(): OZONE\Core\Db\OZAuthsQuery
+  static results(Gobl\DBAL\Queries\QBSelect $query): OZONE\Core\Db\OZAuthsResults
+  static table(): Gobl\DBAL\Table
+  getID(): ?string
+  setID(string|int|null $id): static
+  getRef(): string
+  setRef(string $ref): static
+  getLabel(): string
+  setLabel(string $label): static
+  getRefreshKey(): string
+  setRefreshKey(string $refresh_key): static
+  getProvider(): string
+  setProvider(string $provider): static
+  getPayload(): PHPUtils\Store\Map
+  setPayload(PHPUtils\Store\Map|Gobl\DBAL\Types\Utils\JsonPatch|array $payload): static
+  patchPayload(): Gobl\DBAL\Types\Utils\JsonPatch
+  setPayloadKey(string $path, JsonSerializable|array|string|int|float|bool|null $value): static
+  removePayloadKey(string $path): static
+  getCodeHash(): string
+  setCodeHash(string $code_hash): static
+  getTokenHash(): string
+  setTokenHash(string $token_hash): static
+  getState(): OZONE\Core\Auth\Enums\AuthorizationState
+  setState(OZONE\Core\Auth\Enums\AuthorizationState|string $state): static
+  getTryMax(): int
+  setTryMax(int $try_max): static
+  getTryCount(): int
+  setTryCount(int $try_count): static
+  getLifetime(): int
+  setLifetime(int $lifetime): static
+  getExpireAT(): string
+  setExpireAT(string|int $expire_at): static
+  getPermissions(): PHPUtils\Store\Map
+  setPermissions(PHPUtils\Store\Map|Gobl\DBAL\Types\Utils\JsonPatch|array $permissions): static
+  patchPermissions(): Gobl\DBAL\Types\Utils\JsonPatch
+  setPermissionsKey(string $path, JsonSerializable|array|string|int|float|bool|null $value): static
+  removePermissionsKey(string $path): static
+  getOwnerID(): ?string
+  setOwnerID(?string $owner_id): static
+  getOwnerType(): ?string
+  setOwnerType(?string $owner_type): static
+  isValid(): bool
+  setISValid(bool $is_valid): static
+  getCreatedAT(): string
+  setCreatedAT(string|int $created_at): static
+  getUpdatedAT(): string
+  setUpdatedAT(string|int $updated_at): static
+  isDeleted(): bool
+  setDeleted(bool $deleted): static
+  getDeletedAT(): ?string
+  setDeletedAT(string|int|null $deleted_at): static
+oz_countries OZONE\Core\Db\OZCountry
+  const TABLE_NAME = 'oz_countries'
+  const TABLE_NAMESPACE = 'OZONE\\Core\\Db'
+  const COL_CC2 = 'country_cc2'
+  const COL_CALLING_CODE = 'country_calling_code'
+  const COL_NAME = 'country_name'
+  const COL_NAME_REAL = 'country_name_real'
+  const COL_DATA = 'country_data'
+  const COL_IS_VALID = 'country_is_valid'
+  const COL_CREATED_AT = 'country_created_at'
+  const COL_UPDATED_AT = 'country_updated_at'
+  const COL_DELETED = 'country_deleted'
+  const COL_DELETED_AT = 'country_deleted_at'
+  prop cc2: string <- string
+  prop calling_code: string <- string
+  prop name: string <- string
+  prop name_real: string <- string
+  prop data: PHPUtils\Store\Map <- PHPUtils\Store\Map|Gobl\DBAL\Types\Utils\JsonPatch|array
+  prop is_valid: bool <- bool
+  prop created_at: string <- string|int
+  prop updated_at: string <- string|int
+  prop deleted: bool <- bool
+  prop deleted_at: ?string <- string|int|null
+  __construct(bool $is_new = true, bool $strict = true)
+  static new(bool $is_new = true, bool $strict = true): static
+  static crud(): OZONE\Core\Db\OZCountriesCrud
+  static ctrl(): OZONE\Core\Db\OZCountriesController
+  static qb(): OZONE\Core\Db\OZCountriesQuery
+  static results(Gobl\DBAL\Queries\QBSelect $query): OZONE\Core\Db\OZCountriesResults
+  static table(): Gobl\DBAL\Table
+  getCc2(): string
+  setCc2(string $cc2): static
+  getCallingCode(): string
+  setCallingCode(string $calling_code): static
+  getName(): string
+  setName(string $name): static
+  getNameReal(): string
+  setNameReal(string $name_real): static
+  getData(): PHPUtils\Store\Map
+  setData(PHPUtils\Store\Map|Gobl\DBAL\Types\Utils\JsonPatch|array $data): static
+  patchData(): Gobl\DBAL\Types\Utils\JsonPatch
+  setDataKey(string $path, JsonSerializable|array|string|int|float|bool|null $value): static
+  removeDataKey(string $path): static
+  isValid(): bool
+  setISValid(bool $is_valid): static
+  getCreatedAT(): string
+  setCreatedAT(string|int $created_at): static
+  getUpdatedAT(): string
+  setUpdatedAT(string|int $updated_at): static
+  isDeleted(): bool
+  setDeleted(bool $deleted): static
+  getDeletedAT(): ?string
+  setDeletedAT(string|int|null $deleted_at): static
+oz_db_stores OZONE\Core\Db\OZDbStore
+  const TABLE_NAME = 'oz_db_stores'
+  const TABLE_NAMESPACE = 'OZONE\\Core\\Db'
+  const COL_ID = 'store_id'
+  const COL_GROUP = 'store_group'
+  const COL_KEY = 'store_key'
+  const COL_VALUE = 'store_value'
+  const COL_EXPIRE_AT = 'store_expire_at'
+  const COL_LABEL = 'store_label'
+  const COL_VERSION = 'store_version'
+  const COL_DATA = 'store_data'
+  const COL_CREATED_AT = 'store_created_at'
+  const COL_UPDATED_AT = 'store_updated_at'
+  const COL_DELETED = 'store_deleted'
+  const COL_DELETED_AT = 'store_deleted_at'
+  prop id: ?string <- string|int|null
+  prop group: string <- string
+  prop key: string <- string
+  prop value: ?string <- ?string
+  prop expire_at: ?string <- string|int|null
+  prop label: string <- string
+  prop version: string <- string|int
+  prop data: PHPUtils\Store\Map <- PHPUtils\Store\Map|Gobl\DBAL\Types\Utils\JsonPatch|array
+  prop created_at: string <- string|int
+  prop updated_at: string <- string|int
+  prop deleted: bool <- bool
+  prop deleted_at: ?string <- string|int|null
+  __construct(bool $is_new = true, bool $strict = true)
+  static new(bool $is_new = true, bool $strict = true): static
+  static crud(): OZONE\Core\Db\OZDbStoresCrud
+  static ctrl(): OZONE\Core\Db\OZDbStoresController
+  static qb(): OZONE\Core\Db\OZDbStoresQuery
+  static results(Gobl\DBAL\Queries\QBSelect $query): OZONE\Core\Db\OZDbStoresResults
+  static table(): Gobl\DBAL\Table
+  getID(): ?string
+  setID(string|int|null $id): static
+  getGroup(): string
+  setGroup(string $group): static
+  getKey(): string
+  setKey(string $key): static
+  getValue(): ?string
+  setValue(?string $value): static
+  getExpireAT(): ?string
+  setExpireAT(string|int|null $expire_at): static
+  getLabel(): string
+  setLabel(string $label): static
+  getVersion(): string
+  setVersion(string|int $version): static
+  getData(): PHPUtils\Store\Map
+  setData(PHPUtils\Store\Map|Gobl\DBAL\Types\Utils\JsonPatch|array $data): static
+  patchData(): Gobl\DBAL\Types\Utils\JsonPatch
+  setDataKey(string $path, JsonSerializable|array|string|int|float|bool|null $value): static
+  removeDataKey(string $path): static
+  getCreatedAT(): string
+  setCreatedAT(string|int $created_at): static
+  getUpdatedAT(): string
+  setUpdatedAT(string|int $updated_at): static
+  isDeleted(): bool
+  setDeleted(bool $deleted): static
+  getDeletedAT(): ?string
+  setDeletedAT(string|int|null $deleted_at): static
+oz_domains OZONE\Core\Db\OZDomain
+  const TABLE_NAME = 'oz_domains'
+  const TABLE_NAMESPACE = 'OZONE\\Core\\Db'
+  const COL_ID = 'domain_id'
+  const COL_HOST = 'domain_host'
+  const COL_SCOPE = 'domain_scope'
+  const COL_PATTERN = 'domain_pattern'
+  const COL_PARAMS = 'domain_params'
+  const COL_ATTACHED_AS = 'domain_attached_as'
+  const COL_ATTACHED_BY_ID = 'domain_attached_by_id'
+  const COL_ATTACHED_BY_TYPE = 'domain_attached_by_type'
+  const COL_ATTACHED_BY_NAME = 'domain_attached_by_name'
+  const COL_REACH = 'domain_reach'
+  const COL_REACH_WHY = 'domain_reach_why'
+  const COL_REACH_CHECKED_AT = 'domain_reach_checked_at'
+  const COL_REACH_NEXT_AT = 'domain_reach_next_at'
+  const COL_CERT_HOLDER = 'domain_cert_holder'
+  const COL_CERT_PROXY = 'domain_cert_proxy'
+  const COL_CERT_STATE = 'domain_cert_state'
+  const COL_CERT_WHY = 'domain_cert_why'
+  const COL_CERT_VALID_TO = 'domain_cert_valid_to'
+  const COL_CERT_GIVEN_BY = 'domain_cert_given_by'
+  const COL_CERT_CHAIN = 'domain_cert_chain'
+  const COL_CERT_KEY = 'domain_cert_key'
+  const COL_CERT_REMIND_DAYS = 'domain_cert_remind_days'
+  const COL_CERT_REMIND_WHO = 'domain_cert_remind_who'
+  const COL_CERT_REMINDED_AT = 'domain_cert_reminded_at'
+  const COL_CREATED_AT = 'domain_created_at'
+  const COL_UPDATED_AT = 'domain_updated_at'
+  prop id: ?string <- string|int|null
+  prop host: string <- string
+  prop scope: string <- string
+  prop pattern: string <- string
+  prop params: PHPUtils\Store\Map <- PHPUtils\Store\Map|Gobl\DBAL\Types\Utils\JsonPatch|array
+  prop attached_as: OZONE\Core\Domains\Enums\DomainActor <- OZONE\Core\Domains\Enums\DomainActor|string
+  prop attached_by_id: ?string <- ?string
+  prop attached_by_type: ?string <- ?string
+  prop attached_by_name: ?string <- ?string
+  prop reach: OZONE\Core\Domains\Enums\DomainReach <- OZONE\Core\Domains\Enums\DomainReach|string
+  prop reach_why: ?string <- ?string
+  prop reach_checked_at: ?string <- string|int|null
+  prop reach_next_at: string <- string|int
+  prop cert_holder: OZONE\Core\Domains\Enums\CertificateHolder <- OZONE\Core\Domains\Enums\CertificateHolder|string
+  prop cert_proxy: ?string <- ?string
+  prop cert_state: OZONE\Core\Domains\Enums\CertificateState <- OZONE\Core\Domains\Enums\CertificateState|string
+  prop cert_why: ?string <- ?string
+  prop cert_valid_to: ?string <- string|int|null
+  prop cert_given_by: ?OZONE\Core\Domains\Enums\DomainActor <- OZONE\Core\Domains\Enums\DomainActor|string|null
+  prop cert_chain: ?string <- ?string
+  prop cert_key: ?string <- ?string
+  prop cert_remind_days: int <- int
+  prop cert_remind_who: OZONE\Core\Domains\Enums\ReminderRecipients <- OZONE\Core\Domains\Enums\ReminderRecipients|string
+  prop cert_reminded_at: ?string <- string|int|null
+  prop created_at: string <- string|int
+  prop updated_at: string <- string|int
+  __construct(bool $is_new = true, bool $strict = true)
+  static new(bool $is_new = true, bool $strict = true): static
+  static crud(): OZONE\Core\Db\OZDomainsCrud
+  static ctrl(): OZONE\Core\Db\OZDomainsController
+  static qb(): OZONE\Core\Db\OZDomainsQuery
+  static results(Gobl\DBAL\Queries\QBSelect $query): OZONE\Core\Db\OZDomainsResults
+  static table(): Gobl\DBAL\Table
+  getID(): ?string
+  setID(string|int|null $id): static
+  getHost(): string
+  setHost(string $host): static
+  getScope(): string
+  setScope(string $scope): static
+  getPattern(): string
+  setPattern(string $pattern): static
+  getParams(): PHPUtils\Store\Map
+  setParams(PHPUtils\Store\Map|Gobl\DBAL\Types\Utils\JsonPatch|array $params): static
+  patchParams(): Gobl\DBAL\Types\Utils\JsonPatch
+  setParamsKey(string $path, JsonSerializable|array|string|int|float|bool|null $value): static
+  removeParamsKey(string $path): static
+  getAttachedAS(): OZONE\Core\Domains\Enums\DomainActor
+  setAttachedAS(OZONE\Core\Domains\Enums\DomainActor|string $attached_as): static
+  getAttachedByID(): ?string
+  setAttachedByID(?string $attached_by_id): static
+  getAttachedByType(): ?string
+  setAttachedByType(?string $attached_by_type): static
+  getAttachedByName(): ?string
+  setAttachedByName(?string $attached_by_name): static
+  getReach(): OZONE\Core\Domains\Enums\DomainReach
+  setReach(OZONE\Core\Domains\Enums\DomainReach|string $reach): static
+  getReachWhy(): ?string
+  setReachWhy(?string $reach_why): static
+  getReachCheckedAT(): ?string
+  setReachCheckedAT(string|int|null $reach_checked_at): static
+  getReachNextAT(): string
+  setReachNextAT(string|int $reach_next_at): static
+  getCertHolder(): OZONE\Core\Domains\Enums\CertificateHolder
+  setCertHolder(OZONE\Core\Domains\Enums\CertificateHolder|string $cert_holder): static
+  getCertProxy(): ?string
+  setCertProxy(?string $cert_proxy): static
+  getCertState(): OZONE\Core\Domains\Enums\CertificateState
+  setCertState(OZONE\Core\Domains\Enums\CertificateState|string $cert_state): static
+  getCertWhy(): ?string
+  setCertWhy(?string $cert_why): static
+  getCertValidTO(): ?string
+  setCertValidTO(string|int|null $cert_valid_to): static
+  getCertGivenBY(): ?OZONE\Core\Domains\Enums\DomainActor
+  setCertGivenBY(OZONE\Core\Domains\Enums\DomainActor|string|null $cert_given_by): static
+  getCertChain(): ?string
+  setCertChain(?string $cert_chain): static
+  getCertKey(): ?string
+  setCertKey(?string $cert_key): static
+  getCertRemindDays(): int
+  setCertRemindDays(int $cert_remind_days): static
+  getCertRemindWho(): OZONE\Core\Domains\Enums\ReminderRecipients
+  setCertRemindWho(OZONE\Core\Domains\Enums\ReminderRecipients|string $cert_remind_who): static
+  getCertRemindedAT(): ?string
+  setCertRemindedAT(string|int|null $cert_reminded_at): static
+  getCreatedAT(): string
+  setCreatedAT(string|int $created_at): static
+  getUpdatedAT(): string
+  setUpdatedAT(string|int $updated_at): static
+oz_files OZONE\Core\Db\OZFile
+  const TABLE_NAME = 'oz_files'
+  const TABLE_NAMESPACE = 'OZONE\\Core\\Db'
+  const COL_ID = 'file_id'
+  const COL_KEY = 'file_key'
+  const COL_REF = 'file_ref'
+  const COL_STORAGE = 'file_storage'
+  const COL_SIZE = 'file_size'
+  const COL_KIND = 'file_kind'
+  const COL_MIME = 'file_mime'
+  const COL_EXTENSION = 'file_extension'
+  const COL_NAME = 'file_name'
+  const COL_REAL_NAME = 'file_real_name'
+  const COL_UPLOADER_ID = 'file_uploader_id'
+  const COL_UPLOADER_TYPE = 'file_uploader_type'
+  const COL_FOR_ID = 'file_for_id'
+  const COL_FOR_TYPE = 'file_for_type'
+  const COL_FOR_LABEL = 'file_for_label'
+  const COL_DATA = 'file_data'
+  const COL_IS_VALID = 'file_is_valid'
+  const COL_SCAN_STATE = 'file_scan_state'
+  const COL_CREATED_AT = 'file_created_at'
+  const COL_UPDATED_AT = 'file_updated_at'
+  const COL_DELETED = 'file_deleted'
+  const COL_DELETED_AT = 'file_deleted_at'
+  const COL_CLONE_ID = 'file_clone_id'
+  const COL_SOURCE_ID = 'file_source_id'
+  prop id: ?string <- string|int|null
+  prop key: string <- string
+  prop ref: string <- string
+  prop storage: string <- string
+  prop size: int <- int
+  prop kind: OZONE\Core\FS\Enums\FileKind <- OZONE\Core\FS\Enums\FileKind|string
+  prop mime: string <- string
+  prop extension: string <- string
+  prop name: string <- string
+  prop real_name: string <- string
+  prop uploader_id: ?string <- ?string
+  prop uploader_type: ?string <- ?string
+  prop for_id: ?string <- ?string
+  prop for_type: ?string <- ?string
+  prop for_label: string <- string
+  prop data: PHPUtils\Store\Map <- PHPUtils\Store\Map|Gobl\DBAL\Types\Utils\JsonPatch|array
+  prop is_valid: bool <- bool
+  prop scan_state: OZONE\Core\FS\Enums\FileScanState <- OZONE\Core\FS\Enums\FileScanState|string
+  prop created_at: string <- string|int
+  prop updated_at: string <- string|int
+  prop deleted: bool <- bool
+  prop deleted_at: ?string <- string|int|null
+  prop clone_id: ?string <- string|int|null
+  prop source_id: ?string <- string|int|null
+  __construct(bool $is_new = true, bool $strict = true)
+  static new(bool $is_new = true, bool $strict = true): static
+  static crud(): OZONE\Core\Db\OZFilesCrud
+  static ctrl(): OZONE\Core\Db\OZFilesController
+  static qb(): OZONE\Core\Db\OZFilesQuery
+  static results(Gobl\DBAL\Queries\QBSelect $query): OZONE\Core\Db\OZFilesResults
+  static table(): Gobl\DBAL\Table
+  getID(): ?string
+  setID(string|int|null $id): static
+  getKey(): string
+  setKey(string $key): static
+  getRef(): string
+  setRef(string $ref): static
+  getStorage(): string
+  setStorage(string $storage): static
+  getSize(): int
+  setSize(int $size): static
+  getKind(): OZONE\Core\FS\Enums\FileKind
+  setKind(OZONE\Core\FS\Enums\FileKind|string $kind): static
+  getMime(): string
+  setMime(string $mime): static
+  getExtension(): string
+  setExtension(string $extension): static
+  getName(): string
+  setName(string $name): static
+  getRealName(): string
+  setRealName(string $real_name): static
+  getUploaderID(): ?string
+  setUploaderID(?string $uploader_id): static
+  getUploaderType(): ?string
+  setUploaderType(?string $uploader_type): static
+  getForID(): ?string
+  setForID(?string $for_id): static
+  getForType(): ?string
+  setForType(?string $for_type): static
+  getForLabel(): string
+  setForLabel(string $for_label): static
+  getData(): PHPUtils\Store\Map
+  setData(PHPUtils\Store\Map|Gobl\DBAL\Types\Utils\JsonPatch|array $data): static
+  patchData(): Gobl\DBAL\Types\Utils\JsonPatch
+  setDataKey(string $path, JsonSerializable|array|string|int|float|bool|null $value): static
+  removeDataKey(string $path): static
+  isValid(): bool
+  setISValid(bool $is_valid): static
+  getScanState(): OZONE\Core\FS\Enums\FileScanState
+  setScanState(OZONE\Core\FS\Enums\FileScanState|string $scan_state): static
+  getCreatedAT(): string
+  setCreatedAT(string|int $created_at): static
+  getUpdatedAT(): string
+  setUpdatedAT(string|int $updated_at): static
+  isDeleted(): bool
+  setDeleted(bool $deleted): static
+  getDeletedAT(): ?string
+  setDeletedAT(string|int|null $deleted_at): static
+  getCloneID(): ?string
+  setCloneID(string|int|null $clone_id): static
+  getSourceID(): ?string
+  setSourceID(string|int|null $source_id): static
+  getClones(?Gobl\ORM\Interfaces\ORMOptionsInterface $options = NULL): OZONE\Core\Db\OZFilesResults
+  addClonesEntry(OZONE\Core\Db\OZFile $entry, bool $auto_save = true): static
+  getClonedFrom(): ?OZONE\Core\Db\OZFile
+  setClonedFrom(OZONE\Core\Db\OZFile $cloned_from, bool $auto_save = true): static
+  getSource(): ?OZONE\Core\Db\OZFile
+  setSource(OZONE\Core\Db\OZFile $source, bool $auto_save = true): static
+oz_job_batches OZONE\Core\Db\OZJobBatch
+  const TABLE_NAME = 'oz_job_batches'
+  const TABLE_NAMESPACE = 'OZONE\\Core\\Db'
+  const COL_ID = 'batch_id'
+  const COL_NAME = 'batch_name'
+  const COL_FINISHED_AT = 'batch_finished_at'
+  const COL_CREATED_AT = 'batch_created_at'
+  const COL_UPDATED_AT = 'batch_updated_at'
+  prop id: ?string <- string|int|null
+  prop name: ?string <- ?string
+  prop finished_at: ?string <- string|int|null
+  prop created_at: string <- string|int
+  prop updated_at: string <- string|int
+  __construct(bool $is_new = true, bool $strict = true)
+  static new(bool $is_new = true, bool $strict = true): static
+  static crud(): OZONE\Core\Db\OZJobBatchesCrud
+  static ctrl(): OZONE\Core\Db\OZJobBatchesController
+  static qb(): OZONE\Core\Db\OZJobBatchesQuery
+  static results(Gobl\DBAL\Queries\QBSelect $query): OZONE\Core\Db\OZJobBatchesResults
+  static table(): Gobl\DBAL\Table
+  getID(): ?string
+  setID(string|int|null $id): static
+  getName(): ?string
+  setName(?string $name): static
+  getFinishedAT(): ?string
+  setFinishedAT(string|int|null $finished_at): static
+  getCreatedAT(): string
+  setCreatedAT(string|int $created_at): static
+  getUpdatedAT(): string
+  setUpdatedAT(string|int $updated_at): static
+oz_jobs OZONE\Core\Db\OZJob
+  const TABLE_NAME = 'oz_jobs'
+  const TABLE_NAMESPACE = 'OZONE\\Core\\Db'
+  const COL_ID = 'job_id'
+  const COL_REF = 'job_ref'
+  const COL_STATE = 'job_state'
+  const COL_QUEUE = 'job_queue'
+  const COL_NAME = 'job_name'
+  const COL_WORKER = 'job_worker'
+  const COL_PRIORITY = 'job_priority'
+  const COL_TRY_COUNT = 'job_try_count'
+  const COL_RETRY_MAX = 'job_retry_max'
+  const COL_RETRY_DELAY = 'job_retry_delay'
+  const COL_PAYLOAD = 'job_payload'
+  const COL_RESULT = 'job_result'
+  const COL_LOCKED = 'job_locked'
+  const COL_STARTED_AT = 'job_started_at'
+  const COL_ENDED_AT = 'job_ended_at'
+  const COL_RUN_AFTER = 'job_run_after'
+  const COL_CHAIN = 'job_chain'
+  const COL_CREATED_AT = 'job_created_at'
+  const COL_UPDATED_AT = 'job_updated_at'
+  const COL_BATCH_ID = 'job_batch_id'
+  prop id: ?string <- string|int|null
+  prop ref: string <- string
+  prop state: OZONE\Core\Queue\JobState <- OZONE\Core\Queue\JobState|string
+  prop queue: string <- string
+  prop name: string <- string
+  prop worker: string <- string
+  prop priority: int <- int
+  prop try_count: int <- int
+  prop retry_max: int <- int
+  prop retry_delay: int <- int
+  prop payload: PHPUtils\Store\Map <- PHPUtils\Store\Map|Gobl\DBAL\Types\Utils\JsonPatch|array
+  prop result: OZONE\Core\Utils\JSONResult <- OZONE\Core\Utils\JSONResult
+  prop locked: bool <- bool
+  prop started_at: ?string <- string|int|float|null
+  prop ended_at: ?string <- string|int|float|null
+  prop run_after: ?int <- ?int
+  prop chain: PHPUtils\Store\Map <- PHPUtils\Store\Map|Gobl\DBAL\Types\Utils\JsonPatch|array
+  prop created_at: string <- string|int
+  prop updated_at: string <- string|int
+  prop batch_id: ?string <- string|int|null
+  __construct(bool $is_new = true, bool $strict = true)
+  static new(bool $is_new = true, bool $strict = true): static
+  static crud(): OZONE\Core\Db\OZJobsCrud
+  static ctrl(): OZONE\Core\Db\OZJobsController
+  static qb(): OZONE\Core\Db\OZJobsQuery
+  static results(Gobl\DBAL\Queries\QBSelect $query): OZONE\Core\Db\OZJobsResults
+  static table(): Gobl\DBAL\Table
+  getID(): ?string
+  setID(string|int|null $id): static
+  getRef(): string
+  setRef(string $ref): static
+  getState(): OZONE\Core\Queue\JobState
+  setState(OZONE\Core\Queue\JobState|string $state): static
+  getQueue(): string
+  setQueue(string $queue): static
+  getName(): string
+  setName(string $name): static
+  getWorker(): string
+  setWorker(string $worker): static
+  getPriority(): int
+  setPriority(int $priority): static
+  getTryCount(): int
+  setTryCount(int $try_count): static
+  getRetryMax(): int
+  setRetryMax(int $retry_max): static
+  getRetryDelay(): int
+  setRetryDelay(int $retry_delay): static
+  getPayload(): PHPUtils\Store\Map
+  setPayload(PHPUtils\Store\Map|Gobl\DBAL\Types\Utils\JsonPatch|array $payload): static
+  patchPayload(): Gobl\DBAL\Types\Utils\JsonPatch
+  setPayloadKey(string $path, JsonSerializable|array|string|int|float|bool|null $value): static
+  removePayloadKey(string $path): static
+  getResult(): OZONE\Core\Utils\JSONResult
+  setResult(OZONE\Core\Utils\JSONResult $result): static
+  isLocked(): bool
+  setLocked(bool $locked): static
+  getStartedAT(): ?string
+  setStartedAT(string|int|float|null $started_at): static
+  getEndedAT(): ?string
+  setEndedAT(string|int|float|null $ended_at): static
+  getRunAfter(): ?int
+  setRunAfter(?int $run_after): static
+  getChain(): PHPUtils\Store\Map
+  setChain(PHPUtils\Store\Map|Gobl\DBAL\Types\Utils\JsonPatch|array $chain): static
+  patchChain(): Gobl\DBAL\Types\Utils\JsonPatch
+  setChainKey(string $path, JsonSerializable|array|string|int|float|bool|null $value): static
+  removeChainKey(string $path): static
+  getCreatedAT(): string
+  setCreatedAT(string|int $created_at): static
+  getUpdatedAT(): string
+  setUpdatedAT(string|int $updated_at): static
+  getBatchID(): ?string
+  setBatchID(string|int|null $batch_id): static
+oz_messages OZONE\Core\Db\OZMessage
+  const TABLE_NAME = 'oz_messages'
+  const TABLE_NAMESPACE = 'OZONE\\Core\\Db'
+  const COL_ID = 'msg_id'
+  const COL_CHANNEL = 'msg_channel'
+  const COL_STATUS = 'msg_status'
+  const COL_TEMPLATE = 'msg_template'
+  const COL_DESTINATION = 'msg_destination'
+  const COL_LOCALE = 'msg_locale'
+  const COL_ONCE_KEY = 'msg_once_key'
+  const COL_JOB_REF = 'msg_job_ref'
+  const COL_ATTEMPTS = 'msg_attempts'
+  const COL_LAST_ERROR = 'msg_last_error'
+  const COL_SENT_AT = 'msg_sent_at'
+  const COL_CREATED_AT = 'msg_created_at'
+  const COL_UPDATED_AT = 'msg_updated_at'
+  prop id: ?string <- string|int|null
+  prop channel: string <- string
+  prop status: OZONE\Core\Messaging\Enums\MessageStatus <- OZONE\Core\Messaging\Enums\MessageStatus|string
+  prop template: string <- string
+  prop destination: string <- string
+  prop locale: ?string <- ?string
+  prop once_key: ?string <- ?string
+  prop job_ref: ?string <- ?string
+  prop attempts: int <- int
+  prop last_error: ?string <- ?string
+  prop sent_at: ?string <- string|int|null
+  prop created_at: string <- string|int
+  prop updated_at: string <- string|int
+  __construct(bool $is_new = true, bool $strict = true)
+  static new(bool $is_new = true, bool $strict = true): static
+  static crud(): OZONE\Core\Db\OZMessagesCrud
+  static ctrl(): OZONE\Core\Db\OZMessagesController
+  static qb(): OZONE\Core\Db\OZMessagesQuery
+  static results(Gobl\DBAL\Queries\QBSelect $query): OZONE\Core\Db\OZMessagesResults
+  static table(): Gobl\DBAL\Table
+  getID(): ?string
+  setID(string|int|null $id): static
+  getChannel(): string
+  setChannel(string $channel): static
+  getStatus(): OZONE\Core\Messaging\Enums\MessageStatus
+  setStatus(OZONE\Core\Messaging\Enums\MessageStatus|string $status): static
+  getTemplate(): string
+  setTemplate(string $template): static
+  getDestination(): string
+  setDestination(string $destination): static
+  getLocale(): ?string
+  setLocale(?string $locale): static
+  getOnceKey(): ?string
+  setOnceKey(?string $once_key): static
+  getJobRef(): ?string
+  setJobRef(?string $job_ref): static
+  getAttempts(): int
+  setAttempts(int $attempts): static
+  getLastError(): ?string
+  setLastError(?string $last_error): static
+  getSentAT(): ?string
+  setSentAT(string|int|null $sent_at): static
+  getCreatedAT(): string
+  setCreatedAT(string|int $created_at): static
+  getUpdatedAT(): string
+  setUpdatedAT(string|int $updated_at): static
+oz_migrations OZONE\Core\Db\OZMigration
+  const TABLE_NAME = 'oz_migrations'
+  const TABLE_NAMESPACE = 'OZONE\\Core\\Db'
+  const COL_ID = 'migration_id'
+  const COL_VERSION = 'migration_version'
+  const COL_MODE = 'migration_mode'
+  const COL_CREATED_AT = 'migration_created_at'
+  const COL_UPDATED_AT = 'migration_updated_at'
+  prop id: ?string <- string|int|null
+  prop version: int <- int
+  prop mode: Gobl\DBAL\MigrationMode <- Gobl\DBAL\MigrationMode|string
+  prop created_at: string <- string|int
+  prop updated_at: string <- string|int
+  __construct(bool $is_new = true, bool $strict = true)
+  static new(bool $is_new = true, bool $strict = true): static
+  static crud(): OZONE\Core\Db\OZMigrationsCrud
+  static ctrl(): OZONE\Core\Db\OZMigrationsController
+  static qb(): OZONE\Core\Db\OZMigrationsQuery
+  static results(Gobl\DBAL\Queries\QBSelect $query): OZONE\Core\Db\OZMigrationsResults
+  static table(): Gobl\DBAL\Table
+  getID(): ?string
+  setID(string|int|null $id): static
+  getVersion(): int
+  setVersion(int $version): static
+  getMode(): Gobl\DBAL\MigrationMode
+  setMode(Gobl\DBAL\MigrationMode|string $mode): static
+  getCreatedAT(): string
+  setCreatedAT(string|int $created_at): static
+  getUpdatedAT(): string
+  setUpdatedAT(string|int $updated_at): static
+oz_passkeys OZONE\Core\Db\OZPasskey
+  const TABLE_NAME = 'oz_passkeys'
+  const TABLE_NAMESPACE = 'OZONE\\Core\\Db'
+  const COL_ID = 'passkey_id'
+  const COL_OWNER_ID = 'passkey_owner_id'
+  const COL_OWNER_TYPE = 'passkey_owner_type'
+  const COL_CREDENTIAL_ID = 'passkey_credential_id'
+  const COL_CREDENTIAL_HASH = 'passkey_credential_hash'
+  const COL_NAME = 'passkey_name'
+  const COL_USER_AGENT = 'passkey_user_agent'
+  const COL_PUBLIC_KEY = 'passkey_public_key'
+  const COL_SIGN_COUNT = 'passkey_sign_count'
+  const COL_LAST_USED_AT = 'passkey_last_used_at'
+  const COL_IS_VALID = 'passkey_is_valid'
+  const COL_CREATED_AT = 'passkey_created_at'
+  const COL_UPDATED_AT = 'passkey_updated_at'
+  prop id: ?string <- string|int|null
+  prop owner_id: string <- string
+  prop owner_type: string <- string
+  prop credential_id: string <- string
+  prop credential_hash: string <- string
+  prop name: ?string <- ?string
+  prop user_agent: ?string <- ?string
+  prop public_key: PHPUtils\Store\Map <- PHPUtils\Store\Map|Gobl\DBAL\Types\Utils\JsonPatch|array
+  prop sign_count: string <- string|int
+  prop last_used_at: ?string <- string|int|null
+  prop is_valid: bool <- bool
+  prop created_at: string <- string|int
+  prop updated_at: string <- string|int
+  __construct(bool $is_new = true, bool $strict = true)
+  static new(bool $is_new = true, bool $strict = true): static
+  static crud(): OZONE\Core\Db\OZPasskeysCrud
+  static ctrl(): OZONE\Core\Db\OZPasskeysController
+  static qb(): OZONE\Core\Db\OZPasskeysQuery
+  static results(Gobl\DBAL\Queries\QBSelect $query): OZONE\Core\Db\OZPasskeysResults
+  static table(): Gobl\DBAL\Table
+  getID(): ?string
+  setID(string|int|null $id): static
+  getOwnerID(): string
+  setOwnerID(string $owner_id): static
+  getOwnerType(): string
+  setOwnerType(string $owner_type): static
+  getCredentialID(): string
+  setCredentialID(string $credential_id): static
+  getCredentialHash(): string
+  setCredentialHash(string $credential_hash): static
+  getName(): ?string
+  setName(?string $name): static
+  getUserAgent(): ?string
+  setUserAgent(?string $user_agent): static
+  getPublicKey(): PHPUtils\Store\Map
+  setPublicKey(PHPUtils\Store\Map|Gobl\DBAL\Types\Utils\JsonPatch|array $public_key): static
+  patchPublicKey(): Gobl\DBAL\Types\Utils\JsonPatch
+  setPublicKeyKey(string $path, JsonSerializable|array|string|int|float|bool|null $value): static
+  removePublicKeyKey(string $path): static
+  getSignCount(): string
+  setSignCount(string|int $sign_count): static
+  getLastUsedAT(): ?string
+  setLastUsedAT(string|int|null $last_used_at): static
+  isValid(): bool
+  setISValid(bool $is_valid): static
+  getCreatedAT(): string
+  setCreatedAT(string|int $created_at): static
+  getUpdatedAT(): string
+  setUpdatedAT(string|int $updated_at): static
+oz_revisions OZONE\Core\Db\OZRevision
+  const TABLE_NAME = 'oz_revisions'
+  const TABLE_NAMESPACE = 'OZONE\\Core\\Db'
+  const COL_ID = 'revision_id'
+  const COL_NAMESPACE = 'revision_namespace'
+  const COL_KEY = 'revision_key'
+  const COL_NUMBER = 'revision_number'
+  const COL_CONTENT = 'revision_content'
+  const COL_DIGEST = 'revision_digest'
+  const COL_META = 'revision_meta'
+  const COL_NOTE = 'revision_note'
+  const COL_AUTHOR_ID = 'revision_author_id'
+  const COL_AUTHOR_TYPE = 'revision_author_type'
+  const COL_CREATED_AT = 'revision_created_at'
+  const COL_UPDATED_AT = 'revision_updated_at'
+  prop id: ?string <- string|int|null
+  prop namespace: string <- string
+  prop key: string <- string
+  prop number: int <- int
+  prop content: ?string <- ?string
+  prop digest: ?string <- ?string
+  prop meta: PHPUtils\Store\Map <- PHPUtils\Store\Map|Gobl\DBAL\Types\Utils\JsonPatch|array
+  prop note: ?string <- ?string
+  prop author_id: ?string <- ?string
+  prop author_type: ?string <- ?string
+  prop created_at: string <- string|int
+  prop updated_at: string <- string|int
+  __construct(bool $is_new = true, bool $strict = true)
+  static new(bool $is_new = true, bool $strict = true): static
+  static crud(): OZONE\Core\Db\OZRevisionsCrud
+  static ctrl(): OZONE\Core\Db\OZRevisionsController
+  static qb(): OZONE\Core\Db\OZRevisionsQuery
+  static results(Gobl\DBAL\Queries\QBSelect $query): OZONE\Core\Db\OZRevisionsResults
+  static table(): Gobl\DBAL\Table
+  getID(): ?string
+  setID(string|int|null $id): static
+  getNamespace(): string
+  setNamespace(string $namespace): static
+  getKey(): string
+  setKey(string $key): static
+  getNumber(): int
+  setNumber(int $number): static
+  getContent(): ?string
+  setContent(?string $content): static
+  getDigest(): ?string
+  setDigest(?string $digest): static
+  getMeta(): PHPUtils\Store\Map
+  setMeta(PHPUtils\Store\Map|Gobl\DBAL\Types\Utils\JsonPatch|array $meta): static
+  patchMeta(): Gobl\DBAL\Types\Utils\JsonPatch
+  setMetaKey(string $path, JsonSerializable|array|string|int|float|bool|null $value): static
+  removeMetaKey(string $path): static
+  getNote(): ?string
+  setNote(?string $note): static
+  getAuthorID(): ?string
+  setAuthorID(?string $author_id): static
+  getAuthorType(): ?string
+  setAuthorType(?string $author_type): static
+  getCreatedAT(): string
+  setCreatedAT(string|int $created_at): static
+  getUpdatedAT(): string
+  setUpdatedAT(string|int $updated_at): static
+oz_role_rights OZONE\Core\Db\OZRoleRight
+  const TABLE_NAME = 'oz_role_rights'
+  const TABLE_NAMESPACE = 'OZONE\\Core\\Db'
+  const COL_ID = 'role_right_id'
+  const COL_ROLE = 'role_right_role'
+  const COL_ACTION = 'role_right_action'
+  const COL_ALLOWED = 'role_right_allowed'
+  const COL_CREATED_AT = 'role_right_created_at'
+  const COL_UPDATED_AT = 'role_right_updated_at'
+  prop id: ?string <- string|int|null
+  prop role: OZONE\Core\Roles\Enums\Role <- OZONE\Core\Roles\Enums\Role|string
+  prop action: string <- string
+  prop allowed: bool <- bool
+  prop created_at: string <- string|int
+  prop updated_at: string <- string|int
+  __construct(bool $is_new = true, bool $strict = true)
+  static new(bool $is_new = true, bool $strict = true): static
+  static crud(): OZONE\Core\Db\OZRoleRightsCrud
+  static ctrl(): OZONE\Core\Db\OZRoleRightsController
+  static qb(): OZONE\Core\Db\OZRoleRightsQuery
+  static results(Gobl\DBAL\Queries\QBSelect $query): OZONE\Core\Db\OZRoleRightsResults
+  static table(): Gobl\DBAL\Table
+  getID(): ?string
+  setID(string|int|null $id): static
+  getRole(): OZONE\Core\Roles\Enums\Role
+  setRole(OZONE\Core\Roles\Enums\Role|string $role): static
+  getAction(): string
+  setAction(string $action): static
+  isAllowed(): bool
+  setAllowed(bool $allowed): static
+  getCreatedAT(): string
+  setCreatedAT(string|int $created_at): static
+  getUpdatedAT(): string
+  setUpdatedAT(string|int $updated_at): static
+oz_roles OZONE\Core\Db\OZRole
+  const TABLE_NAME = 'oz_roles'
+  const TABLE_NAMESPACE = 'OZONE\\Core\\Db'
+  const COL_ID = 'role_id'
+  const COL_OWNER_ID = 'role_owner_id'
+  const COL_OWNER_TYPE = 'role_owner_type'
+  const COL_ROLE = 'role_role'
+  const COL_DATA = 'role_data'
+  const COL_IS_VALID = 'role_is_valid'
+  const COL_CREATED_AT = 'role_created_at'
+  const COL_UPDATED_AT = 'role_updated_at'
+  const COL_DELETED = 'role_deleted'
+  const COL_DELETED_AT = 'role_deleted_at'
+  prop id: ?string <- string|int|null
+  prop owner_id: string <- string
+  prop owner_type: string <- string
+  prop role: OZONE\Core\Roles\Enums\Role <- OZONE\Core\Roles\Enums\Role|string
+  prop data: PHPUtils\Store\Map <- PHPUtils\Store\Map|Gobl\DBAL\Types\Utils\JsonPatch|array
+  prop is_valid: bool <- bool
+  prop created_at: string <- string|int
+  prop updated_at: string <- string|int
+  prop deleted: bool <- bool
+  prop deleted_at: ?string <- string|int|null
+  __construct(bool $is_new = true, bool $strict = true)
+  static new(bool $is_new = true, bool $strict = true): static
+  static crud(): OZONE\Core\Db\OZRolesCrud
+  static ctrl(): OZONE\Core\Db\OZRolesController
+  static qb(): OZONE\Core\Db\OZRolesQuery
+  static results(Gobl\DBAL\Queries\QBSelect $query): OZONE\Core\Db\OZRolesResults
+  static table(): Gobl\DBAL\Table
+  getID(): ?string
+  setID(string|int|null $id): static
+  getOwnerID(): string
+  setOwnerID(string $owner_id): static
+  getOwnerType(): string
+  setOwnerType(string $owner_type): static
+  getRole(): OZONE\Core\Roles\Enums\Role
+  setRole(OZONE\Core\Roles\Enums\Role|string $role): static
+  getData(): PHPUtils\Store\Map
+  setData(PHPUtils\Store\Map|Gobl\DBAL\Types\Utils\JsonPatch|array $data): static
+  patchData(): Gobl\DBAL\Types\Utils\JsonPatch
+  setDataKey(string $path, JsonSerializable|array|string|int|float|bool|null $value): static
+  removeDataKey(string $path): static
+  isValid(): bool
+  setISValid(bool $is_valid): static
+  getCreatedAT(): string
+  setCreatedAT(string|int $created_at): static
+  getUpdatedAT(): string
+  setUpdatedAT(string|int $updated_at): static
+  isDeleted(): bool
+  setDeleted(bool $deleted): static
+  getDeletedAT(): ?string
+  setDeletedAT(string|int|null $deleted_at): static
+oz_sessions OZONE\Core\Db\OZSession
+  const TABLE_NAME = 'oz_sessions'
+  const TABLE_NAMESPACE = 'OZONE\\Core\\Db'
+  const COL_ID = 'session_id'
+  const COL_OWNER_ID = 'session_owner_id'
+  const COL_OWNER_TYPE = 'session_owner_type'
+  const COL_REQUEST_SOURCE_KEY = 'session_request_source_key'
+  const COL_EXPIRE_AT = 'session_expire_at'
+  const COL_LAST_SEEN_AT = 'session_last_seen_at'
+  const COL_DATA = 'session_data'
+  const COL_IS_VALID = 'session_is_valid'
+  const COL_USER_AGENT = 'session_user_agent'
+  const COL_IP = 'session_ip'
+  const COL_CREATED_AT = 'session_created_at'
+  const COL_UPDATED_AT = 'session_updated_at'
+  prop id: string <- string
+  prop owner_id: ?string <- ?string
+  prop owner_type: ?string <- ?string
+  prop request_source_key: string <- string
+  prop expire_at: string <- string|int
+  prop last_seen_at: string <- string|int
+  prop data: PHPUtils\Store\Map <- PHPUtils\Store\Map|Gobl\DBAL\Types\Utils\JsonPatch|array
+  prop is_valid: bool <- bool
+  prop user_agent: ?string <- ?string
+  prop ip: ?string <- ?string
+  prop created_at: string <- string|int
+  prop updated_at: string <- string|int
+  __construct(bool $is_new = true, bool $strict = true)
+  static new(bool $is_new = true, bool $strict = true): static
+  static crud(): OZONE\Core\Db\OZSessionsCrud
+  static ctrl(): OZONE\Core\Db\OZSessionsController
+  static qb(): OZONE\Core\Db\OZSessionsQuery
+  static results(Gobl\DBAL\Queries\QBSelect $query): OZONE\Core\Db\OZSessionsResults
+  static table(): Gobl\DBAL\Table
+  getID(): string
+  setID(string $id): static
+  getOwnerID(): ?string
+  setOwnerID(?string $owner_id): static
+  getOwnerType(): ?string
+  setOwnerType(?string $owner_type): static
+  getRequestSourceKey(): string
+  setRequestSourceKey(string $request_source_key): static
+  getExpireAT(): string
+  setExpireAT(string|int $expire_at): static
+  getLastSeenAT(): string
+  setLastSeenAT(string|int $last_seen_at): static
+  getData(): PHPUtils\Store\Map
+  setData(PHPUtils\Store\Map|Gobl\DBAL\Types\Utils\JsonPatch|array $data): static
+  patchData(): Gobl\DBAL\Types\Utils\JsonPatch
+  setDataKey(string $path, JsonSerializable|array|string|int|float|bool|null $value): static
+  removeDataKey(string $path): static
+  isValid(): bool
+  setISValid(bool $is_valid): static
+  getUserAgent(): ?string
+  setUserAgent(?string $user_agent): static
+  getIP(): ?string
+  setIP(?string $ip): static
+  getCreatedAT(): string
+  setCreatedAT(string|int $created_at): static
+  getUpdatedAT(): string
+  setUpdatedAT(string|int $updated_at): static
+oz_usernames OZONE\Core\Db\OZUsername
+  const TABLE_NAME = 'oz_usernames'
+  const TABLE_NAMESPACE = 'OZONE\\Core\\Db'
+  const COL_NAME = 'username_name'
+  const COL_USER_ID = 'username_user_id'
+  const COL_USER_TYPE = 'username_user_type'
+  const COL_DELETED = 'username_deleted'
+  const COL_DELETED_AT = 'username_deleted_at'
+  const COL_CREATED_AT = 'username_created_at'
+  const COL_UPDATED_AT = 'username_updated_at'
+  prop name: string <- string
+  prop user_id: ?string <- ?string
+  prop user_type: ?string <- ?string
+  prop deleted: bool <- bool
+  prop deleted_at: ?string <- string|int|null
+  prop created_at: string <- string|int
+  prop updated_at: string <- string|int
+  __construct(bool $is_new = true, bool $strict = true)
+  static new(bool $is_new = true, bool $strict = true): static
+  static crud(): OZONE\Core\Db\OZUsernamesCrud
+  static ctrl(): OZONE\Core\Db\OZUsernamesController
+  static qb(): OZONE\Core\Db\OZUsernamesQuery
+  static results(Gobl\DBAL\Queries\QBSelect $query): OZONE\Core\Db\OZUsernamesResults
+  static table(): Gobl\DBAL\Table
+  getName(): string
+  setName(string $name): static
+  getUserID(): ?string
+  setUserID(?string $user_id): static
+  getUserType(): ?string
+  setUserType(?string $user_type): static
+  isDeleted(): bool
+  setDeleted(bool $deleted): static
+  getDeletedAT(): ?string
+  setDeletedAT(string|int|null $deleted_at): static
+  getCreatedAT(): string
+  setCreatedAT(string|int $created_at): static
+  getUpdatedAT(): string
+  setUpdatedAT(string|int $updated_at): static
+oz_users OZONE\Core\Db\OZUser
+  const TABLE_NAME = 'oz_users'
+  const TABLE_NAMESPACE = 'OZONE\\Core\\Db'
+  const COL_ID = 'user_id'
+  const COL_CIVILITY = 'user_civility'
+  const COL_DISPLAY_NAME = 'user_display_name'
+  const COL_FIRST_NAME = 'user_first_name'
+  const COL_LAST_NAME = 'user_last_name'
+  const COL_USERNAME = 'user_username'
+  const COL_PHONE = 'user_phone'
+  const COL_EMAIL = 'user_email'
+  const COL_GENDER = 'user_gender'
+  const COL_BIRTH_DATE = 'user_birth_date'
+  const COL_PASS = 'user_pass'
+  const COL_DATA = 'user_data'
+  const COL_PIC = 'user_pic'
+  const COL_IS_VALID = 'user_is_valid'
+  const COL_CREATED_AT = 'user_created_at'
+  const COL_UPDATED_AT = 'user_updated_at'
+  const COL_DELETED = 'user_deleted'
+  const COL_DELETED_AT = 'user_deleted_at'
+  const COL_CC2 = 'user_cc2'
+  prop id: ?string <- string|int|null
+  prop civility: string <- string
+  prop display_name: string <- string
+  prop first_name: string <- string
+  prop last_name: string <- string
+  prop username: ?string <- ?string
+  prop phone: ?string <- ?string
+  prop email: string <- string
+  prop gender: string <- string
+  prop birth_date: string <- string|int
+  prop pass: string <- string
+  prop data: PHPUtils\Store\Map <- PHPUtils\Store\Map|Gobl\DBAL\Types\Utils\JsonPatch|array
+  prop pic: ?OZONE\Core\Columns\ValidatedFile <- ?OZONE\Core\Columns\ValidatedFile
+  prop is_valid: bool <- bool
+  prop created_at: string <- string|int
+  prop updated_at: string <- string|int
+  prop deleted: bool <- bool
+  prop deleted_at: ?string <- string|int|null
+  prop cc2: string <- string
+  __construct(bool $is_new = true, bool $strict = true)
+  static new(bool $is_new = true, bool $strict = true): static
+  static crud(): OZONE\Core\Db\OZUsersCrud
+  static ctrl(): OZONE\Core\Db\OZUsersController
+  static qb(): OZONE\Core\Db\OZUsersQuery
+  static results(Gobl\DBAL\Queries\QBSelect $query): OZONE\Core\Db\OZUsersResults
+  static table(): Gobl\DBAL\Table
+  getID(): ?string
+  setID(string|int|null $id): static
+  getCivility(): string
+  setCivility(string $civility): static
+  getDisplayName(): string
+  setDisplayName(string $display_name): static
+  getFirstName(): string
+  setFirstName(string $first_name): static
+  getLastName(): string
+  setLastName(string $last_name): static
+  getUsername(): ?string
+  setUsername(?string $username): static
+  getPhone(): ?string
+  setPhone(?string $phone): static
+  getEmail(): string
+  setEmail(string $email): static
+  getGender(): string
+  setGender(string $gender): static
+  getBirthDate(): string
+  setBirthDate(string|int $birth_date): static
+  getPass(): string
+  setPass(string $pass): static
+  getData(): PHPUtils\Store\Map
+  setData(PHPUtils\Store\Map|Gobl\DBAL\Types\Utils\JsonPatch|array $data): static
+  patchData(): Gobl\DBAL\Types\Utils\JsonPatch
+  setDataKey(string $path, JsonSerializable|array|string|int|float|bool|null $value): static
+  removeDataKey(string $path): static
+  getPic(): ?OZONE\Core\Columns\ValidatedFile
+  setPic(?OZONE\Core\Columns\ValidatedFile $pic): static
+  isValid(): bool
+  setISValid(bool $is_valid): static
+  getCreatedAT(): string
+  setCreatedAT(string|int $created_at): static
+  getUpdatedAT(): string
+  setUpdatedAT(string|int $updated_at): static
+  isDeleted(): bool
+  setDeleted(bool $deleted): static
+  getDeletedAT(): ?string
+  setDeletedAT(string|int|null $deleted_at): static
+  getCc2(): string
+  setCc2(string $cc2): static
+  getRoles(?Gobl\ORM\Interfaces\ORMOptionsInterface $options = NULL): OZONE\Core\Db\OZRolesResults
+  addRolesEntry(OZONE\Core\Db\OZRole $entry, bool $auto_save = true): static
+  getFiles(?Gobl\ORM\Interfaces\ORMOptionsInterface $options = NULL): OZONE\Core\Db\OZFilesResults
+  addFilesEntry(OZONE\Core\Db\OZFile $entry, bool $auto_save = true): static
+  getSessions(?Gobl\ORM\Interfaces\ORMOptionsInterface $options = NULL): OZONE\Core\Db\OZSessionsResults
+  addSessionsEntry(OZONE\Core\Db\OZSession $entry, bool $auto_save = true): static
+  getCountry(): ?OZONE\Core\Db\OZCountry
+  setCountry(OZONE\Core\Db\OZCountry $country, bool $auto_save = true): static

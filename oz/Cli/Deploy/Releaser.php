@@ -70,6 +70,18 @@ final readonly class Releaser
 	public const float RESTART_TIMEOUT = 120.0;
 
 	/**
+	 * Seconds the health check keeps asking before the release is taken for broken: workers just
+	 * restarted answer late, or not at all for a moment, and a good release rolled back for that is
+	 * a deploy lost for nothing.
+	 */
+	public const int HEALTH_WAIT = 60;
+
+	/** Seconds between two health checks, and the most one of them waits for its answer. */
+	public const int HEALTH_INTERVAL = 2;
+
+	public const int HEALTH_REQUEST_TIMEOUT = 10;
+
+	/**
 	 * The migrations run under no time limit at all.
 	 *
 	 * It is the one step a rollback cannot undo, it writes a backup of the database first, and both
@@ -92,11 +104,14 @@ final readonly class Releaser
 	/** The step writing where the release came from ({@see ReleaseLayout::record()}). */
 	public const string STEP_RECORD = 'record';
 
-	/** The step making a prebuilt tree readable as a checkout is. */
+	/** The step making the release's tree readable by the web server, and writable by its owner alone. */
 	public const string STEP_PERMISSIONS = 'permissions';
 
 	/** The step writing the release's own `.env`. */
 	public const string STEP_ENV = 'env';
+
+	/** The step asking the health URL, after the swap. */
+	public const string STEP_HEALTH = 'health';
 
 	/** The step after which the release serves. */
 	public const string STEP_GO_LIVE = 'go-live';
@@ -163,6 +178,8 @@ final readonly class Releaser
 	 * @param int          $keep       how many old releases to keep
 	 * @param bool         $migrations whether to run pending migrations
 	 * @param null|string  $health_url a URL that must answer 2xx after the swap
+	 * @param int          $health_wait seconds that URL is asked again before the release is rolled
+	 *                                  back ({@see self::HEALTH_WAIT})
 	 * @param list<string> $restart    systemd units to restart after the swap
 	 * @param null|string  $php        the PHP command line of the host the release is made on;
 	 *                                  this machine's by default ({@see Process::phpBinary()}), and
@@ -204,6 +221,7 @@ final readonly class Releaser
 		private string $env_group = '',
 		private string $note = '',
 		private string $before_live = '',
+		private int $health_wait = self::HEALTH_WAIT,
 	) {
 		if ('' !== $project && !self::isProjectDir($project)) {
 			throw new RuntimeException(\sprintf(
@@ -292,11 +310,21 @@ final readonly class Releaser
 		$steps[] = new ProvisionStep(
 			'prepare',
 			'Create the deploy root, its releases and backups directories and the shared state directories,'
-				. ' and refuse a release name used before.',
+				. ' let the web server pass through the deploy root and its releases directory, and refuse a'
+				. ' release name used before.',
 			\array_merge(
 				[
 					\sprintf('mkdir -p %s', \escapeshellarg(ReleaseLayout::releasesDir($this->root))),
 					\sprintf('mkdir -p %s', \escapeshellarg($root . DS . ReleaseLayout::BACKUPS)),
+					// Created under the deploying user's umask, 077 on a hardened server: the web server
+					// could then reach no file of any release, and answered 403 for every one. Passing
+					// through is all it is given, never a listing; a directory that has it is left alone,
+					// so a root someone else owns and already opened is no failure.
+					\sprintf(
+						'find %s %s -maxdepth 0 ! -perm -011 -exec chmod go+x {} +',
+						\escapeshellarg($root),
+						\escapeshellarg(ReleaseLayout::releasesDir($this->root))
+					),
 				],
 				\array_map(
 					static fn (string $dir): string => \sprintf(
@@ -312,16 +340,16 @@ final readonly class Releaser
 		$steps[] = $this->checkoutStep($release);
 		$steps[] = $this->recordStep($release, $name);
 
-		// A tree built elsewhere carries the modes of the machine that built it, where a umask of
-		// 077 leaves every file unreadable to the web server; a checkout gets the host's. What is
-		// written is the project's code, readable as a checkout of it is, and writable by no one else.
-		if ($this->prebuilt) {
-			$steps[] = new ProvisionStep(
-				self::STEP_PERMISSIONS,
-				'Make the prebuilt tree readable as a checkout is, and writable by its owner alone.',
-				[\sprintf('chmod -R u+rwX,go+rX,go-w %s', \escapeshellarg($release))],
-			);
-		}
+		// A tree carries the modes of the umask it was written under: the deploying user's for a
+		// checkout or an archive, the building machine's for a prebuilt tree. Under 077, which a
+		// hardened server sets, every file is unreadable to the web server, and each one a 403. What
+		// is written is the project's code, readable by anyone a default umask lets read it, and
+		// writable by no one else. Before the release's own `.env` is written, which keeps its mode.
+		$steps[] = new ProvisionStep(
+			self::STEP_PERMISSIONS,
+			'Make the release\'s tree readable by the web server, and writable by its owner alone.',
+			[\sprintf('chmod -R u+rwX,go+rX,go-w %s', \escapeshellarg($release))],
+		);
 
 		// The state lives beside the releases, so the release links to it: nothing inside a release
 		// directory may hold state, or a deploy would orphan it. The same goes for `.env`, which is
@@ -538,15 +566,23 @@ final readonly class Releaser
 		}
 
 		if (null !== $this->health_url) {
+			$wait = \max(0, $this->health_wait);
+
+			// Asked again until it answers or the wait is over: the status is the last answer's.
 			$steps[] = new ProvisionStep(
-				'health',
-				\sprintf('Check that %s answers.', $this->health_url),
+				self::STEP_HEALTH,
+				\sprintf('Check that %s answers, asking for up to %d s.', $this->health_url, $wait),
 				[
 					\sprintf(
-						'curl -fsS --max-time 30 -o /dev/null %s',
-						\escapeshellarg($this->health_url)
+						'end=$(( $(date +%%s) + %1$d )); until curl -fsS --max-time %2$d -o /dev/null %3$s; do'
+							. ' [ "$(date +%%s)" -ge "$end" ] && exit 1; sleep %4$d; done',
+						$wait,
+						self::HEALTH_REQUEST_TIMEOUT,
+						\escapeshellarg($this->health_url),
+						self::HEALTH_INTERVAL
 					),
 				],
+				timeout: (float) ($wait + self::HEALTH_REQUEST_TIMEOUT + self::HEALTH_INTERVAL + 30),
 			);
 		}
 
@@ -800,28 +836,42 @@ final readonly class Releaser
 
 				// Before the swap nothing is serving the new release, so the code needs no change.
 				// After it, the release is live and broken: put the old one back.
-				$rolled_back = null;
+				$rolled_back     = null;
+				$rollback_failed = null;
 
 				if ($live && null !== $previous) {
 					$notify($step, 'rolling-back', ['to' => $previous]);
 
+					// Stopped at the first step that fails: what follows it assumes it ran, and a
+					// rollback half done is said as such, never as done.
 					foreach ($this->rollbackSteps($previous, $host) as $back) {
-						$this->runQuietly($host, $back, $log);
+						$failed = $this->runQuietly($host, $back, $log);
+
+						if (null !== $failed) {
+							$rollback_failed = ['step' => $back->name, 'output' => \substr($failed, -2000)];
+
+							break;
+						}
 					}
 
-					$rolled_back = $previous;
+					if (null === $rollback_failed) {
+						$rolled_back = $previous;
 
-					$notify($step, 'rolled-back', ['to' => $previous]);
+						$notify($step, 'rolled-back', ['to' => $previous]);
+					} else {
+						$notify($step, 'rollback-failed', ['to' => $previous, ...$rollback_failed]);
+					}
 				}
 
 				$this->finish($host, $name, $started, $timings, $log, [
-					'failed_step'    => $step->name,
-					'rolled_back_at' => null === $rolled_back ? null : \time(),
-					'rolled_back_to' => $rolled_back,
+					'failed_step'     => $step->name,
+					'rolled_back_at'  => null === $rolled_back ? null : \time(),
+					'rolled_back_to'  => $rolled_back,
+					'rollback_failed' => $rollback_failed,
 				]);
 
 				throw new RuntimeException(\sprintf(
-					'Deploy step "%s" failed on: %s%s%s%s',
+					'Deploy step "%s" failed on: %s%s%s%s%s',
 					$step->name,
 					$command,
 					self::tailOf($output),
@@ -829,12 +879,19 @@ final readonly class Releaser
 						. ': restore it with "oz db restore --file=' . $this->backupFile() . '". It said: '
 						. \trim(\substr($restore_failed, -500)),
 					$held ? \PHP_EOL . 'MAINTENANCE IS STILL ON: the database may be half migrated. Check'
-						. ' the live release, then run "oz maintenance off" in it.' : ''
+						. ' the live release, then run "oz maintenance off" in it.' : '',
+					null === $rollback_failed ? '' : \PHP_EOL . \sprintf(
+						'THE ROLLBACK TO %s FAILED at its step "%s": check where `current` points. It said: %s',
+						$previous ?? 'the previous release',
+						$rollback_failed['step'],
+						\trim(\substr($rollback_failed['output'], -500))
+					)
 				), [
 					'_step'        => $step->name,
 					'_command'     => $command,
 					'_output'      => $tail,
 					'_rolled_back' => $rolled_back ?? false,
+					'_rollback_failed' => $rollback_failed,
 					'_maintenance' => $held,
 					'_restored'    => $restored,
 					'_restore_failed' => null !== $restore_failed,

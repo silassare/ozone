@@ -209,6 +209,31 @@ enum PackageManager: string
 	}
 
 	/**
+	 * Where PHP-FPM reads its pools from, for the series {@see self::phpFpmPackage()} installs; null
+	 * where this manager's layout is not one OZone installs into.
+	 */
+	public function phpFpmPoolDir(): ?string
+	{
+		return match ($this) {
+			self::APT => '/etc/php/' . \PHP_MAJOR_VERSION . '.' . \PHP_MINOR_VERSION . '/fpm/pool.d',
+			self::APK => '/etc/' . self::alpinePrefix() . '/php-fpm.d',
+			default   => null,
+		};
+	}
+
+	/**
+	 * Where PHP-FPM reads extra `.ini` files from, as {@see self::phpFpmPoolDir()}.
+	 */
+	public function phpFpmIniDir(): ?string
+	{
+		return match ($this) {
+			self::APT => '/etc/php/' . \PHP_MAJOR_VERSION . '.' . \PHP_MINOR_VERSION . '/fpm/conf.d',
+			self::APK => '/etc/' . self::alpinePrefix() . '/conf.d',
+			default   => null,
+		};
+	}
+
+	/**
 	 * The service name of PHP-FPM, which is not always its package name.
 	 *
 	 * Debian and Ubuntu name both after the series (`php8.5-fpm`); Alpine installs the package
@@ -260,6 +285,22 @@ enum PackageManager: string
 			'ufw'        => 'ufw',
 			'firewalld'  => 'firewalld',
 			default      => null,
+		};
+	}
+
+	/**
+	 * The packages of nginx's brotli module (`ngx_brotli`), which the distribution's nginx loads once
+	 * installed (Debian's `modules-enabled/`, Alpine's `modules/`); empty where this manager has none
+	 * known, and a project's sites are then generated with `oz deploy init --no-brotli`.
+	 *
+	 * @return list<string>
+	 */
+	public function nginxBrotliPackages(): array
+	{
+		return match ($this) {
+			self::APT => ['libnginx-mod-http-brotli-filter'],
+			self::APK => ['nginx-mod-http-brotli'],
+			default   => [],
 		};
 	}
 
