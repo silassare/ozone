@@ -17,6 +17,7 @@ use Gobl\CRUD\Exceptions\CRUDException;
 use Gobl\DBAL\Diff\Diff;
 use Gobl\DBAL\Interfaces\MigrationInterface;
 use Gobl\DBAL\MigrationMode;
+use Gobl\DBAL\MigrationSchema;
 use Gobl\Exceptions\GoblException;
 use Gobl\ORM\Exceptions\ORMException;
 use Gobl\ORM\ORMOptions;
@@ -220,38 +221,80 @@ final class Migrations
 	 * ];
 	 * ```
 	 *
-	 * @param bool        $force if true, a migration file will be created even if there are no changes
-	 * @param null|string $label the migration label
+	 * The schema the migration leaves is written as per-table snapshots in {@see self::SCHEMAS_DIR},
+	 * shared by every migration that leaves a table as it is.
+	 *
+	 * With `$replace_latest`, the latest migration is a draft written again: the new one takes its
+	 * version and its place, diffed from the migration before it, and the snapshots no kept migration
+	 * holds any more are deleted. Only a migration this database has not run is a draft: one that ran
+	 * is rolled back first. A draft left with nothing to do is removed.
+	 *
+	 * @param bool        $force          if true, a migration file will be created even if there are no changes
+	 * @param null|string $label          the migration label
+	 * @param bool        $replace_latest whether the latest migration is written again rather than followed
+	 *
+	 * @throws RuntimeException when the latest migration to replace is missing or has run
 	 */
-	public function create(bool $force, ?string $label = null): ?string
+	public function create(bool $force, ?string $label = null, bool $replace_latest = false): ?string
 	{
-		$fm      = app()->getMigrationsDir();
-		$latest  = $this->getLatestMigration();
-		$db_from = Db::new($latest)->lock();
-		$db_to   = Db::dev()->lock();
+		$fm       = app()->getMigrationsDir();
+		$scanned  = self::scan($fm);
+		$replaced = null;
 
-		if ($latest) {
-			$version = $latest->getVersion() + 1;
-		} else {
-			$version = self::FIRST_VERSION;
+		if ($replace_latest) {
+			$replaced = \array_last($scanned) ?? throw new RuntimeException('There is no migration to replace.');
+
+			$ran = self::getCurrentDbVersion(true);
+
+			if ($replaced[0]->getVersion() <= $ran) {
+				throw new RuntimeException(\sprintf(
+					'The latest migration (version %d) has run on this database: roll it back first'
+						. ' (oz migrations rollback --to-version=%d), then replace it.',
+					$replaced[0]->getVersion(),
+					$this->getPreviousMigration($replaced[0]->getVersion())?->getVersion() ?? self::DB_NOT_INSTALLED_VERSION
+				));
+			}
+
+			\array_pop($scanned);
 		}
 
-		$diff = new Diff($db_from, $db_to);
+		$latest  = \array_last($scanned)[0] ?? null;
+		$db_from = Db::new($latest)->lock();
+		$db_to   = Db::dev()->lock();
+		$version = null !== $replaced
+			? $replaced[0]->getVersion()
+			: ($latest ? $latest->getVersion() + 1 : self::FIRST_VERSION);
+		$diff    = new Diff($db_from, $db_to);
+		$outfile = null;
 
 		if ($force || $diff->hasChanges()) {
 			$outfile = $fm->resolve(\sprintf('%s.php', Random::fileName('migration')));
 
-			$fm->wf($outfile, (string) $diff->generateMigrationFile($version, $label));
-
-			// clear cache
-			self::clearCache();
-
-			new MigrationCreated($version)->dispatch();
-
-			return $outfile;
+			$fm->wf($outfile, (string) $diff->generateMigrationFile(
+				$version,
+				$label,
+				$fm->resolve(self::SCHEMAS_DIR),
+				$fm->getRoot()
+			));
 		}
 
-		return null;
+		if (null !== $replaced) {
+			// Written before the draft goes, so a failure leaves the draft where it was.
+			$fm->rm($replaced[1]);
+
+			MigrationSchema::prune(
+				$fm->resolve(self::SCHEMAS_DIR),
+				\array_map(static fn (array $kept) => $kept[0]->getSchema(), self::scan($fm))
+			);
+		}
+
+		self::clearCache();
+
+		if (null !== $outfile) {
+			new MigrationCreated($version)->dispatch();
+		}
+
+		return $outfile;
 	}
 
 	/**
@@ -279,6 +322,18 @@ final class Migrations
 	 * @throws RuntimeException when a file is no migration, or two have the same version
 	 */
 	public static function load(FilesManager $fm): array
+	{
+		return \array_column(self::scan($fm), 0);
+	}
+
+	/**
+	 * The migrations of a directory with the file each is in, in version order.
+	 *
+	 * @return list<array{0: MigrationInterface, 1: string}>
+	 *
+	 * @throws RuntimeException when a file is no migration, or two have the same version
+	 */
+	private static function scan(FilesManager $fm): array
 	{
 		$filter     = $fm->filter()
 			->isFile()
@@ -308,7 +363,7 @@ final class Migrations
 				}
 
 				$duplicates[$migration->getVersion()] = $file;
-				$migrations[]                         = $migration;
+				$migrations[]                         = [$migration, $path];
 			} else {
 				throw new RuntimeException(
 					\sprintf(
@@ -323,7 +378,7 @@ final class Migrations
 
 		\usort(
 			$migrations,
-			static fn (MigrationInterface $a, MigrationInterface $b) => $a->getVersion() <=> $b->getVersion()
+			static fn (array $a, array $b) => $a[0]->getVersion() <=> $b[0]->getVersion()
 		);
 
 		return $migrations;

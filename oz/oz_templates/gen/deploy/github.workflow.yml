@@ -30,7 +30,7 @@ jobs:
         run: php vendor/bin/oz doctor check --json
 
       - name: Tests
-        run: vendor/bin/phpunit
+        run: vendor/bin/phpunit__CHECK_STEPS__
 
   deploy:
     needs: check

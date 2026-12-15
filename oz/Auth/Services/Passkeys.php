@@ -15,6 +15,7 @@ namespace OZONE\Core\Auth\Services;
 
 use Gobl\DBAL\Types\TypeString;
 use Override;
+use OZONE\Core\Auth\Interfaces\AccountServiceInterface;
 use PHPUtils\Store\Map;
 use OZONE\Core\App\Service;
 use OZONE\Core\App\Settings;
@@ -39,7 +40,7 @@ use OZONE\Core\Sessions\UserAgentLabel;
  * password sign-in goes through once the user is known ({@see \OZONE\Core\Auth\AuthUsers::logUserIn()}),
  * two-step sign-in included, and is limited per address as the password's is.
  */
-final class Passkeys extends Service
+final class Passkeys extends Service implements AccountServiceInterface
 {
 	public const string ROUTE_LIST             = 'oz:passkeys.list';
 	public const string ROUTE_REGISTER_OPTIONS = 'oz:passkeys.register.options';

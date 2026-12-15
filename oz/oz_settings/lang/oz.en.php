@@ -75,6 +75,7 @@ return [
 	'OZ_AUTH_REFRESH_KEY_INVALID'            => 'The refresh key is invalid or has expired.',
 	'OZ_AUTH_INVALID_PROVIDER'               => 'These credentials cannot be used to sign in.',
 	'OZ_AUTH_NOT_AUTHORIZED'                 => 'These credentials have not been authorized yet.',
+	'OZ_AUTH_ACTING_AS_REFUSED'              => 'This cannot be done while acting as another user.',
 	'OZ_AUTH_WRONG_PURPOSE'                  => 'This verification was started for something else: start one for this.',
 
 	// sign in, sign up and sessions
@@ -216,6 +217,7 @@ return [
 	// REST relations
 	'OZ_RELATION_NOT_DEFINED'                                                  => 'Unknown relation requested.',
 	'OZ_RELATION_ARRAY_EXPECTED'                                               => 'The relation data must be a list.',
+	'OZ_RELATION_NOT_WRITABLE'                                                 => 'This relation is not written through the record it belongs to.',
 	'OZ_RELATION_IS_PAGINATED_ARRAY_OF_ARRAY_EXPECTED'                         => 'This paginated relation expects a list of items.',
 	'OZ_RELATION_IS_PAGINATED_AND_SHOULD_BE_RETRIEVED_WITH_DEDICATED_ENDPOINT' => 'This relation is paginated: fetch it through its own endpoint.',
 	'OZ_RELATION_PROCESSING_FAILED'                                            => 'The relation could not be processed.',

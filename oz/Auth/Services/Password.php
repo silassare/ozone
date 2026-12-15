@@ -16,6 +16,7 @@ namespace OZONE\Core\Auth\Services;
 use Override;
 use OZONE\Core\App\Service;
 use OZONE\Core\Auth\AuthUsers;
+use OZONE\Core\Auth\Interfaces\AccountServiceInterface;
 use OZONE\Core\Columns\Types\TypePassword;
 use OZONE\Core\Exceptions\BadRequestException;
 use OZONE\Core\Exceptions\UnauthorizedException;
@@ -29,7 +30,7 @@ use Throwable;
 /**
  * Class Password.
  */
-final class Password extends Service
+final class Password extends Service implements AccountServiceInterface
 {
 	public const string ROUTE_PASS_EDIT_BY_AS_ADMIN = 'oz:pass-edit-as-admin';
 	public const string ROUTE_PASS_EDIT_AS_SELF     = 'oz:pass-edit-as-self';

@@ -15,6 +15,7 @@ namespace OZONE\Core\Auth\Services;
 
 use Override;
 use OZONE\Core\App\Service;
+use OZONE\Core\Auth\Interfaces\AccountServiceInterface;
 use OZONE\Core\Auth\Providers\EmailOwnershipVerificationProvider;
 use OZONE\Core\Columns\Types\TypeEmail;
 use OZONE\Core\Forms\Form;
@@ -26,7 +27,7 @@ use OZONE\Core\Router\Router;
 /**
  * Class EmailOwnershipVerificationService.
  */
-class EmailOwnershipVerificationService extends Service
+class EmailOwnershipVerificationService extends Service implements AccountServiceInterface
 {
 	public const string ROUTE_VERIFY_EMAIL = 'oz:auth:verify:email';
 

@@ -75,6 +75,7 @@ return [
 	'OZ_AUTH_REFRESH_KEY_INVALID'            => 'La clé de rafraîchissement est invalide ou a expiré.',
 	'OZ_AUTH_INVALID_PROVIDER'               => 'Ces identifiants ne permettent pas de se connecter.',
 	'OZ_AUTH_NOT_AUTHORIZED'                 => "Ces identifiants n'ont pas encore été autorisés.",
+	'OZ_AUTH_ACTING_AS_REFUSED'              => "Ceci ne peut pas être fait en agissant comme un autre utilisateur.",
 	'OZ_AUTH_WRONG_PURPOSE'                  => 'Cette vérification a été lancée pour autre chose : lancez-en une pour ceci.',
 
 	// sign in, sign up and sessions
@@ -216,6 +217,7 @@ return [
 	// REST relations
 	'OZ_RELATION_NOT_DEFINED'                                                  => 'Relation demandée inconnue.',
 	'OZ_RELATION_ARRAY_EXPECTED'                                               => 'Les données de la relation doivent être une liste.',
+	'OZ_RELATION_NOT_WRITABLE'                                                 => "Cette relation ne s'écrit pas à travers l'enregistrement auquel elle appartient.",
 	'OZ_RELATION_IS_PAGINATED_ARRAY_OF_ARRAY_EXPECTED'                         => "Cette relation paginée attend une liste d'éléments.",
 	'OZ_RELATION_IS_PAGINATED_AND_SHOULD_BE_RETRIEVED_WITH_DEDICATED_ENDPOINT' => "Cette relation est paginée : récupérez-la via son propre point d'accès.",
 	'OZ_RELATION_PROCESSING_FAILED'                                            => "La relation n'a pas pu être traitée.",

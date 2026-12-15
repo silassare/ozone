@@ -15,6 +15,7 @@ namespace OZONE\Core\Auth\Services;
 
 use Override;
 use OZONE\Core\App\Service;
+use OZONE\Core\Auth\Interfaces\AccountServiceInterface;
 use OZONE\Core\REST\ApiDoc;
 use OZONE\Core\Router\RouteInfo;
 use OZONE\Core\Router\Router;
@@ -22,7 +23,7 @@ use OZONE\Core\Router\Router;
 /**
  * Class Logout.
  */
-final class Logout extends Service
+final class Logout extends Service implements AccountServiceInterface
 {
 	public const string ROUTE_LOGOUT = 'oz:logout';
 

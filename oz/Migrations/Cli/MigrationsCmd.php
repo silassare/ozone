@@ -46,6 +46,10 @@ final class MigrationsCmd extends Command
 			->required()
 			->prompt(true, 'Enter migration label')
 			->string()->def('Auto generated migration.');
+		$create->option('replace-latest')
+			->description('Write the latest migration again, a draft this database has not run, rather than follow it.')
+			->bool()
+			->def(false);
 
 		$check = $this->action('check', 'Check database migrations.');
 
@@ -77,16 +81,18 @@ final class MigrationsCmd extends Command
 		$force = (bool) $args->get('force');
 		$label = (string) $args->get('label');
 
+		$replace = (bool) $args->get('replace-latest');
+
 		$mg   = new Migrations();
-		$path = $mg->create($force, empty($label) ? null : $label);
+		$path = $mg->create($force, empty($label) ? null : $label, $replace);
 
 		if ($path) {
 			$this->getCli()
-				->success('Migration file created.')
+				->success($replace ? 'Latest migration written again.' : 'Migration file created.')
 				->writeLn($path);
 		} else {
 			$this->getCli()
-				->info('No changes detected.');
+				->info($replace ? 'No changes detected: the latest migration was removed.' : 'No changes detected.');
 		}
 	}
 

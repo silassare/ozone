@@ -31,4 +31,6 @@ enum AuthenticationMethodScheme: string
 	case SESSION = 'Session';
 
 	case API_KEY_HEADER = 'ApiKey_Header';
+
+	case ACTING_AS = 'Acting_As';
 }

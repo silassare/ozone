@@ -127,6 +127,12 @@ final class RESTRelationWritesTest extends TestCase
 					'target'    => 'transactions',
 					'on_remove' => 'delete',
 				],
+				// Listed and read as any other, never written through the account.
+				'listed_transactions' => [
+					'type'     => 'one-to-many',
+					'target'   => 'transactions',
+					'writable' => false,
+				],
 			],
 		]);
 		$proj->setSetting('oz.db.schema', 'transactions', [
@@ -200,6 +206,28 @@ final class RESTRelationWritesTest extends TestCase
 		[, $list] = self::send($config, 'GET', "/accounts/{$id}/transactions");
 
 		self::assertSame(['one', 'two'], \array_column($list['data']['items'] ?? [], 'transaction_state'));
+	}
+
+	/**
+	 * A relation read and never written through its host refuses a payload, as a payload of the
+	 * wrong shape is refused, and nothing is written: neither the row nor any relative.
+	 */
+	#[DataProvider('provideDbConfig')]
+	public function testARelationNotWritableRefusesAPayload(DbTestConfig $config): void
+	{
+		[$status, $json] = self::send($config, 'POST', '/accounts', [
+			'label'               => 'not written',
+			'transactions'        => [['state' => 'kept out']],
+			'listed_transactions' => [['state' => 'refused']],
+		]);
+
+		self::assertSame(400, $status, \json_encode($json));
+		self::assertSame('OZ_RELATION_NOT_WRITABLE', $json['msg'], \json_encode($json));
+		self::assertSame('listed_transactions', $json['data']['relation'] ?? null, \json_encode($json));
+
+		[, $list] = self::send($config, 'GET', '/accounts');
+
+		self::assertNotContains('not written', \array_column($list['data']['items'] ?? [], 'account_label'));
 	}
 
 	/**

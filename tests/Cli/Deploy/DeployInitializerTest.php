@@ -15,10 +15,13 @@ namespace OZONE\Tests\Cli\Deploy;
 
 use InvalidArgumentException;
 use OZONE\Core\App\Settings;
+use OZONE\Core\Cli\Deploy\CiCheckStep;
 use OZONE\Core\Cli\Deploy\DeployFile;
 use OZONE\Core\Cli\Deploy\DeployInitializer;
 use OZONE\Core\Cli\Deploy\DeployPlan;
 use OZONE\Core\Cli\Deploy\DeployTemplates;
+use OZONE\Core\Cli\Deploy\Events\CiCheckStepsCollect;
+use OZONE\Core\Cli\Deploy\Events\PublicPrefixesCollect;
 use OZONE\Core\Cli\Server\Provisioner;
 use OZONE\Core\Exceptions\RuntimeException;
 use OZONE\Core\Programs\Enums\ProgramMode;
@@ -28,6 +31,7 @@ use Override;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Yaml\Yaml;
 
 /**
  * Class DeployInitializerTest.
@@ -618,6 +622,65 @@ final class DeployInitializerTest extends TestCase
 		}
 	}
 
+	/**
+	 * Every prefix served as files is served as `static/` is: at a host's root a location following
+	 * links, with a cache header and a 404 for a missing file; below a shared host's path an alias.
+	 * A plugin adds one; OZone's own is `static` alone.
+	 */
+	public function testAPluginsPrefixIsServedAsFilesAsStaticIs(): void
+	{
+		self::assertSame(['static'], DeployInitializer::publicPrefixes());
+
+		$off = PublicPrefixesCollect::listen(static fn (PublicPrefixesCollect $collect) => $collect->add('assets/app'));
+
+		try {
+			$root   = self::sites(new DeployInitializer(DeployInitializer::TARGET_BARE)->plan(), 'nginx');
+			$shared = DeployInitializer::sharedVhost('h.example.com', 'P', '10M', [
+				['scope' => 'web', 'path' => '', 'document_root' => '/srv/web', 'pool' => 'p-web'],
+				['scope' => 'api', 'path' => '/api', 'document_root' => '/srv/api', 'pool' => 'p-api'],
+			], false);
+		} finally {
+			$off();
+		}
+
+		$cache = 'add_header Cache-Control "' . DeployInitializer::PUBLIC_CACHE_CONTROL . '";';
+
+		self::assertNotEmpty($root);
+
+		foreach ([...\array_values($root), $shared] as $site) {
+			foreach (['static', 'assets/app'] as $prefix) {
+				self::assertMatchesRegularExpression(
+					'~\n\tlocation /' . \preg_quote($prefix, '~') . '/ \{\n(?:\t\t.*\n)*?\t\tdisable_symlinks off;\n\t\t'
+						. \preg_quote($cache, '~') . '\n\t\ttry_files \$uri =404;\n\t\}~',
+					$site
+				);
+			}
+		}
+
+		foreach (['static', 'assets/app'] as $prefix) {
+			self::assertStringContainsString(
+				"\tlocation ^~ /api/{$prefix}/ {\n\t\talias /srv/api/{$prefix}/;\n\t\tdisable_symlinks off;\n\t\t{$cache}\n\t}",
+				$shared
+			);
+		}
+
+		// The alias comes before the prefix sending the rest of the path to PHP: nginx takes the
+		// longest `^~` prefix, and both are written so the order reads as it serves.
+		self::assertLessThan(\strpos($shared, 'location ^~ /api/ {'), \strpos($shared, 'location ^~ /api/assets/app/ {'));
+	}
+
+	public function testAPrefixThatIsNoPathIsRefused(): void
+	{
+		foreach (['/static', 'static/', '../etc', '.git', 'a//b', 'a b', ''] as $bad) {
+			try {
+				new PublicPrefixesCollect()->add($bad);
+				self::fail(\sprintf('"%s" was taken.', $bad));
+			} catch (RuntimeException $e) {
+				self::assertStringContainsString('is not a prefix served as files', $e->getMessage());
+			}
+		}
+	}
+
 	public function testCiIsOptional(): void
 	{
 		$workflow = '.github' . \DIRECTORY_SEPARATOR . 'workflows' . \DIRECTORY_SEPARATOR . 'ci.yml';
@@ -628,6 +691,46 @@ final class DeployInitializerTest extends TestCase
 				->plan()
 				->get($workflow)
 		);
+	}
+
+	/**
+	 * A plugin's checks run after the PHP tests, their values kept whole whatever they hold; without
+	 * any, the workflow is OZone's alone.
+	 */
+	public function testAPluginAddsChecksAfterThePhpTests(): void
+	{
+		$workflow = '.github' . \DIRECTORY_SEPARATOR . 'workflows' . \DIRECTORY_SEPARATOR . 'ci.yml';
+		$steps    = static function () use ($workflow): array {
+			$parsed = Yaml::parse((string) new DeployInitializer(DeployInitializer::TARGET_DOCKER, DeployInitializer::CI_GITHUB)
+				->plan()
+				->get($workflow)?->content);
+
+			self::assertIsArray($parsed);
+
+			return $parsed['jobs']['check']['steps'];
+		};
+
+		$plain = $steps();
+
+		self::assertSame('vendor/bin/phpunit', $plain[\count($plain) - 1]['run'] ?? null);
+
+		$off = CiCheckStepsCollect::listen(static function (CiCheckStepsCollect $collect): void {
+			$collect->add(new CiCheckStep('Front tests', "pnpm install --frozen-lockfile\npnpm test: all # \"quoted\"", 'actions/setup-node@v4', ['node-version' => '22', 'cache' => 'pnpm']))
+				->add(new CiCheckStep('Lint', 'pnpm lint'));
+		});
+
+		try {
+			$extended = $steps();
+		} finally {
+			$off();
+		}
+
+		self::assertSame($plain, \array_slice($extended, 0, \count($plain)));
+		self::assertSame([
+			['name' => 'Set up: Front tests', 'uses' => 'actions/setup-node@v4', 'with' => ['node-version' => '22', 'cache' => 'pnpm']],
+			['name' => 'Front tests', 'run' => "pnpm install --frozen-lockfile\npnpm test: all # \"quoted\""],
+			['name' => 'Lint', 'run' => 'pnpm lint'],
+		], \array_slice($extended, \count($plain)));
 	}
 
 	public function testAnUnreplacedTokenIsAnError(): void

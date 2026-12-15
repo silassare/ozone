@@ -15,6 +15,8 @@ namespace OZONE\Core\App;
 
 use LogicException;
 use OZONE\Core\Auth\AuthUsers;
+use OZONE\Core\Auth\Interfaces\AccountServiceInterface;
+use OZONE\Core\Auth\Interfaces\ActingAsAuthenticationMethodInterface;
 use OZONE\Core\Auth\Interfaces\AuthenticationMethodInterface;
 use OZONE\Core\Auth\Interfaces\AuthenticationMethodStatefulInterface;
 use OZONE\Core\Auth\StatefulAuthenticationMethodStore;
@@ -68,6 +70,8 @@ final class ContextAuth
 		$parent_method = $parent?->current();
 
 		if (null !== $parent_method && \in_array($parent_method::class, $methods, true)) {
+			self::assertAllowedOn($ri, $parent_method);
+
 			$this->method = $parent_method;
 
 			return;
@@ -77,6 +81,8 @@ final class ContextAuth
 			$instance = $class::get($ri, 'Authentication required.');
 
 			if ($instance->satisfied()) {
+				self::assertAllowedOn($ri, $instance);
+
 				$instance->authenticate();
 
 				$this->method = $instance;
@@ -86,6 +92,37 @@ final class ContextAuth
 		}
 
 		throw new ForbiddenException('Authentication required.');
+	}
+
+	/**
+	 * Whether the request is authenticated as a user by another one
+	 * ({@see ActingAsAuthenticationMethodInterface}).
+	 */
+	public function isActingAs(): bool
+	{
+		return $this->method instanceof ActingAsAuthenticationMethodInterface;
+	}
+
+	/**
+	 * Refuses an authentication as another user on the routes of an account service, whatever the
+	 * route's own list of methods: the one place this is decided, so no service can forget it.
+	 *
+	 * @throws ForbiddenException
+	 */
+	private static function assertAllowedOn(RouteInfo $ri, AuthenticationMethodInterface $method): void
+	{
+		$source = $ri->route()->getSource();
+
+		if (
+			$method instanceof ActingAsAuthenticationMethodInterface
+			&& '' !== $source
+			&& \is_subclass_of($source, AccountServiceInterface::class)
+		) {
+			throw new ForbiddenException('OZ_AUTH_ACTING_AS_REFUSED', [
+				'_reason' => 'An account is never acted on as another user.',
+				'_source' => $source,
+			]);
+		}
 	}
 
 	/**

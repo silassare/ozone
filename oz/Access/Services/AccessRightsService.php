@@ -20,6 +20,7 @@ use OZONE\Core\Access\AtomicActionsRegistry;
 use OZONE\Core\Access\RoleRights;
 use OZONE\Core\App\Service;
 use OZONE\Core\Auth\AuthUsers;
+use OZONE\Core\Auth\Interfaces\AccountServiceInterface;
 use OZONE\Core\Exceptions\BadRequestException;
 use OZONE\Core\Exceptions\ForbiddenException;
 use OZONE\Core\Exceptions\UnauthenticatedException;
@@ -36,7 +37,7 @@ use Throwable;
 /**
  * Class AccessRightsService.
  */
-class AccessRightsService extends Service
+class AccessRightsService extends Service implements AccountServiceInterface
 {
 	public const string ROUTE_READ_ME       = 'oz:access-rights.me';
 

@@ -23,6 +23,7 @@ use OZONE\Core\App\Service;
 use OZONE\Core\App\Settings;
 use OZONE\Core\Auth\AuthUsers;
 use OZONE\Core\Auth\AuthUsersRepository;
+use OZONE\Core\Auth\Interfaces\AccountServiceInterface;
 use OZONE\Core\Auth\Interfaces\AuthUserInterface;
 use OZONE\Core\Auth\Providers\EmailOwnershipVerificationProvider;
 use OZONE\Core\Auth\Providers\PhoneOwnershipVerificationProvider;
@@ -42,7 +43,7 @@ use OZONE\Core\Router\Router;
  * short names: every table made by `makeAuthUserTable()` has the same standard columns, so the
  * same form fills any of them, and a value for a column the chosen type's table lacks is refused.
  */
-final class SignUp extends Service
+final class SignUp extends Service implements AccountServiceInterface
 {
 	public const string ROUTE_SIGN_UP = 'oz:signup';
 

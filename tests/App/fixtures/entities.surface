@@ -438,7 +438,7 @@ oz_files OZONE\Core\Db\OZFile
   setCloneID(string|int|null $clone_id): static
   getSourceID(): ?string
   setSourceID(string|int|null $source_id): static
-  getClones(?Gobl\ORM\Interfaces\ORMOptionsInterface $options = NULL): OZONE\Core\Db\OZFilesResults
+  getClones(?Gobl\ORM\Interfaces\ORMOptionsInterface $options = NULL): ?OZONE\Core\Db\OZFilesResults
   addClonesEntry(OZONE\Core\Db\OZFile $entry, bool $auto_save = true): static
   getClonedFrom(): ?OZONE\Core\Db\OZFile
   setClonedFrom(OZONE\Core\Db\OZFile $cloned_from, bool $auto_save = true): static
@@ -1063,11 +1063,11 @@ oz_users OZONE\Core\Db\OZUser
   setDeletedAT(string|int|null $deleted_at): static
   getCc2(): string
   setCc2(string $cc2): static
-  getRoles(?Gobl\ORM\Interfaces\ORMOptionsInterface $options = NULL): OZONE\Core\Db\OZRolesResults
+  getRoles(?Gobl\ORM\Interfaces\ORMOptionsInterface $options = NULL): ?OZONE\Core\Db\OZRolesResults
   addRolesEntry(OZONE\Core\Db\OZRole $entry, bool $auto_save = true): static
-  getFiles(?Gobl\ORM\Interfaces\ORMOptionsInterface $options = NULL): OZONE\Core\Db\OZFilesResults
+  getFiles(?Gobl\ORM\Interfaces\ORMOptionsInterface $options = NULL): ?OZONE\Core\Db\OZFilesResults
   addFilesEntry(OZONE\Core\Db\OZFile $entry, bool $auto_save = true): static
-  getSessions(?Gobl\ORM\Interfaces\ORMOptionsInterface $options = NULL): OZONE\Core\Db\OZSessionsResults
+  getSessions(?Gobl\ORM\Interfaces\ORMOptionsInterface $options = NULL): ?OZONE\Core\Db\OZSessionsResults
   addSessionsEntry(OZONE\Core\Db\OZSession $entry, bool $auto_save = true): static
   getCountry(): ?OZONE\Core\Db\OZCountry
   setCountry(OZONE\Core\Db\OZCountry $country, bool $auto_save = true): static

@@ -17,6 +17,7 @@ use Override;
 use OZONE\Core\App\Service;
 use OZONE\Core\App\Settings;
 use OZONE\Core\Auth\AuthUserDataStore;
+use OZONE\Core\Auth\Interfaces\AccountServiceInterface;
 use OZONE\Core\Auth\Interfaces\AuthUserInterface;
 use OZONE\Core\Auth\TwoFactor\Channels\TotpChannel;
 use OZONE\Core\Auth\TwoFactor\TOTP;
@@ -40,7 +41,7 @@ use OZONE\Core\Router\Router;
  * cannot be guessed against it. Turning it off asks for the password: a stolen session is not
  * enough to remove the second step.
  */
-final class TwoFactorSetup extends Service
+final class TwoFactorSetup extends Service implements AccountServiceInterface
 {
 	public const string ROUTE_STATE        = 'oz:2fa.state';
 	public const string ROUTE_TOTP_START   = 'oz:2fa.totp.start';

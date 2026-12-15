@@ -86,6 +86,20 @@ return [
 	'OZ_AUTH_API_KEY_HEADER_NAME' => 'x-ozone-api-key',
 
 	/**
+	 * The header an acting-as token is sent in ({@see \OZONE\Core\Auth\Methods\ActingAsAuth}).
+	 *
+	 * @client the header a browser previewing as a user sends its token in
+	 */
+	'OZ_AUTH_ACTING_AS_HEADER_NAME' => 'x-ozone-acting-as',
+
+	/**
+	 * The longest an acting-as authentication lasts, in seconds ({@see \OZONE\Core\Auth\ActingAs}).
+	 *
+	 * @default 900 (15 minutes)
+	 */
+	'OZ_AUTH_ACTING_AS_LIFETIME' => 900,
+
+	/**
 	 * Failed password attempts allowed per account (or per unknown identifier) before
 	 * it is locked for the rest of the window. 0 disables the lock.
 	 *

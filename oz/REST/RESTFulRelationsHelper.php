@@ -171,6 +171,14 @@ final class RESTFulRelationsHelper
 			...$table->getVirtualRelations(false),
 		];
 
+		// A relation read like any other and never written through its host: a payload for it is
+		// refused as a payload of the wrong shape is, before any relation is written.
+		foreach ($relations as $relation) {
+			if (!$relation->isWritable() && !empty($req->getFormField($relation->getName()))) {
+				throw new InvalidFormException('OZ_RELATION_NOT_WRITABLE', ['relation' => $relation->getName()]);
+			}
+		}
+
 		if (!$patch) {
 			$this->assertBulkCreates($relations, $req);
 		}

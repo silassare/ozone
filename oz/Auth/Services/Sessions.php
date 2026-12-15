@@ -17,6 +17,7 @@ use Override;
 use OZONE\Core\App\Keys;
 use OZONE\Core\App\Service;
 use OZONE\Core\Auth\AuthUsers;
+use OZONE\Core\Auth\Interfaces\AccountServiceInterface;
 use OZONE\Core\Auth\Interfaces\AuthenticationMethodStatefulInterface;
 use OZONE\Core\Db\OZSession;
 use OZONE\Core\Db\OZSessionsQuery;
@@ -35,7 +36,7 @@ use OZONE\Core\Sessions\UserAgentLabel;
  * owner out of it, as {@see AuthUsers::forceUserLogoutOnAllActiveSessions()} does for all of them;
  * the one this request runs in is ended by signing out, never here.
  */
-final class Sessions extends Service
+final class Sessions extends Service implements AccountServiceInterface
 {
 	public const string ROUTE_LIST       = 'oz:sessions.list';
 	public const string ROUTE_END        = 'oz:sessions.end';

@@ -17,6 +17,7 @@ use Override;
 use OZONE\Core\App\Service;
 use OZONE\Core\App\Settings;
 use OZONE\Core\Auth\AuthUsers;
+use OZONE\Core\Auth\Interfaces\AccountServiceInterface;
 use OZONE\Core\Auth\Interfaces\AuthUserInterface;
 use OZONE\Core\Exceptions\InvalidFormException;
 use OZONE\Core\Exceptions\RateLimitReachedException;
@@ -28,7 +29,7 @@ use OZONE\Core\Router\Router;
 /**
  * Class Login.
  */
-final class Login extends Service
+final class Login extends Service implements AccountServiceInterface
 {
 	public const string ROUTE_LOGIN = 'oz:login';
 

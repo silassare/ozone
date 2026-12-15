@@ -476,12 +476,12 @@
             "source": {
                 "type": "git",
                 "url": "https://github.com/silassare/gobl.git",
-                "reference": "d6d2b0a5feb3307d2cdaee03b457290a741d23cd"
+                "reference": "3392f9098f32778030025623170478e99fff2efc"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/silassare/gobl/zipball/d6d2b0a5feb3307d2cdaee03b457290a741d23cd",
-                "reference": "d6d2b0a5feb3307d2cdaee03b457290a741d23cd",
+                "url": "https://api.github.com/repos/silassare/gobl/zipball/3392f9098f32778030025623170478e99fff2efc",
+                "reference": "3392f9098f32778030025623170478e99fff2efc",
                 "shasum": ""
             },
             "require": {
@@ -496,6 +496,7 @@
             },
             "require-dev": {
                 "oliup/oliup-cs-php": "dev-main",
+                "opis/json-schema": "^2.6",
                 "phpunit/phpunit": "^13.4",
                 "roave/security-advisories": "dev-latest",
                 "vimeo/psalm": "^6.0"
@@ -546,7 +547,7 @@
                 "issues": "https://github.com/silassare/gobl/issues",
                 "source": "https://github.com/silassare/gobl/tree/main"
             },
-            "time": "2026-12-08T18:27:07+00:00"
+            "time": "2026-12-15T15:31:00+00:00"
         },
         {
             "name": "silassare/kli",

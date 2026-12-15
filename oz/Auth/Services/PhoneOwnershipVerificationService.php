@@ -15,6 +15,7 @@ namespace OZONE\Core\Auth\Services;
 
 use Override;
 use OZONE\Core\App\Service;
+use OZONE\Core\Auth\Interfaces\AccountServiceInterface;
 use OZONE\Core\Auth\Providers\PhoneOwnershipVerificationProvider;
 use OZONE\Core\Columns\Types\TypePhone;
 use OZONE\Core\Forms\Form;
@@ -26,7 +27,7 @@ use OZONE\Core\Router\Router;
 /**
  * Class PhoneOwnershipVerificationService.
  */
-class PhoneOwnershipVerificationService extends Service
+class PhoneOwnershipVerificationService extends Service implements AccountServiceInterface
 {
 	public const string ROUTE_VERIFY_PHONE = 'oz:auth:verify:phone';
 

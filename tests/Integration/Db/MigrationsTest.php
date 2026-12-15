@@ -184,6 +184,71 @@ final class MigrationsTest extends TestCase
 		self::assertStringNotContainsStringIgnoringCase('no pending migrations', $check->getOutput());
 	}
 
+	/**
+	 * Each migration names its tables by the hash of a snapshot kept in `app/migrations/schemas/`.
+	 */
+	#[DataProvider('provideDbConfig')]
+	public function testTheSchemaIsKeptAsPerTableSnapshots(DbTestConfig $config): void
+	{
+		$migrDir = self::getProject($config)->getPath() . '/app/migrations';
+
+		self::assertNotEmpty(\glob($migrDir . '/schemas/*/*.php') ?: [], 'no snapshot was written');
+
+		foreach (\glob($migrDir . '/*.php') ?: [] as $file) {
+			self::assertStringContainsString('MigrationSchema::load(', (string) \file_get_contents($file), $file);
+		}
+	}
+
+	/**
+	 * After the rollback, migration 2 is a draft this database has not run: written again with what
+	 * changed since, under its own version, in its place.
+	 */
+	#[DataProvider('provideDbConfig')]
+	public function testTheLatestMigrationNotRunIsWrittenAgain(DbTestConfig $config): void
+	{
+		$proj    = self::getProject($config);
+		$migrDir = $proj->getPath() . '/app/migrations';
+		$before  = \glob($migrDir . '/*.php') ?: [];
+
+		$proj->setSetting('oz.db.schema', 'notes', [
+			'plural_name'   => 'notes',
+			'singular_name' => 'note',
+			'column_prefix' => 'note',
+			'columns'       => ['id' => ['type' => 'bigint', 'auto_increment' => true, 'unsigned' => true]],
+			'constraints'   => [['type' => 'primary_key', 'columns' => ['id']]],
+		]);
+		$proj->oz('db', 'build', '--build-all', '--class-only')->mustRun();
+		$proj->oz('migrations', 'create', '--replace-latest', '--label=draft')->mustRun();
+
+		$after = \glob($migrDir . '/*.php') ?: [];
+
+		self::assertCount(\count($before), $after, 'the draft was replaced, not followed');
+
+		$latest = \array_values(\array_diff($after, $before));
+
+		self::assertCount(1, $latest);
+		self::assertStringContainsString('notes', (string) \file_get_contents($latest[0]));
+		self::assertStringContainsString('getVersion(): int', (string) \file_get_contents($latest[0]));
+		self::assertNotEmpty(\glob($migrDir . '/schemas/*notes/*.php') ?: [], 'the new table has its snapshot');
+	}
+
+	/**
+	 * Once it has run, a migration is history: replacing it is refused.
+	 */
+	#[DataProvider('provideDbConfig')]
+	public function testAMigrationThatRanIsNotReplaced(DbTestConfig $config): void
+	{
+		$proj = self::getProject($config);
+
+		$proj->oz('migrations', 'run', '--skip-backup')->mustRun();
+
+		$proc = $proj->oz('migrations', 'create', '--replace-latest', '--label=late');
+		$proc->run();
+
+		self::assertNotSame(0, $proc->getExitCode());
+		self::assertStringContainsString('has run on this database', $proc->getOutput() . $proc->getErrorOutput());
+	}
+
 	// -------------------------------------------------------------------------
 	// Data provider
 	// -------------------------------------------------------------------------

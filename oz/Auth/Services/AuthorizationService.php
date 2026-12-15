@@ -19,6 +19,7 @@ use Override;
 use OZONE\Core\App\Service;
 use OZONE\Core\Auth\Auth;
 use OZONE\Core\Auth\Enums\AuthorizationSecretType;
+use OZONE\Core\Auth\Interfaces\AccountServiceInterface;
 use OZONE\Core\Db\OZAuth;
 use OZONE\Core\Exceptions\InvalidFormException;
 use OZONE\Core\Exceptions\NotFoundException;
@@ -34,7 +35,7 @@ use Throwable;
 /**
  * Class AuthorizationService.
  */
-class AuthorizationService extends Service
+class AuthorizationService extends Service implements AccountServiceInterface
 {
 	public const string ROUTE_AUTHORIZE = 'oz:auth:authorize';
 	public const string ROUTE_REFRESH   = 'oz:auth:refresh';

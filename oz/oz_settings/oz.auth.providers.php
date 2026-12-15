@@ -11,6 +11,7 @@
 
 declare(strict_types=1);
 
+use OZONE\Core\Auth\Providers\ActingAsAuthorizationProvider;
 use OZONE\Core\Auth\Providers\AuthUserAuthorizationProvider;
 use OZONE\Core\Auth\Providers\EmailOwnershipVerificationProvider;
 use OZONE\Core\Auth\Providers\FileAccessAuthorizationProvider;
@@ -23,4 +24,5 @@ return [
 	FileAccessAuthorizationProvider::NAME     => FileAccessAuthorizationProvider::class,
 	AuthUserAuthorizationProvider::NAME       => AuthUserAuthorizationProvider::class,
 	TwoFactorAuthorizationProvider::NAME      => TwoFactorAuthorizationProvider::class,
+	ActingAsAuthorizationProvider::NAME       => ActingAsAuthorizationProvider::class,
 ];

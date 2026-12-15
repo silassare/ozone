@@ -17,6 +17,7 @@ use Gobl\DBAL\Types\TypeBool;
 use Override;
 use OZONE\Core\App\Service;
 use OZONE\Core\Auth\AuthUsers;
+use OZONE\Core\Auth\Interfaces\AccountServiceInterface;
 use OZONE\Core\Auth\Interfaces\AuthUserInterface;
 use OZONE\Core\Auth\Providers\EmailOwnershipVerificationProvider;
 use OZONE\Core\Auth\Providers\PhoneOwnershipVerificationProvider;
@@ -33,7 +34,7 @@ use OZONE\Core\Router\Router;
 /**
  * Class AccountRecovery.
  */
-final class AccountRecovery extends Service
+final class AccountRecovery extends Service implements AccountServiceInterface
 {
 	public const string ROUTE_ACCOUNT_RECOVERY      = 'oz:account-recovery';
 	public const string AUTO_LOGIN_ON_SUCCESS_FIELD = 'auto_login_on_success';

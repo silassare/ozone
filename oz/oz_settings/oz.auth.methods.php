@@ -12,6 +12,7 @@
 declare(strict_types=1);
 
 use OZONE\Core\Auth\Enums\AuthenticationMethodScheme;
+use OZONE\Core\Auth\Methods\ActingAsAuth;
 use OZONE\Core\Auth\Methods\ApiKeyHeaderAuth;
 use OZONE\Core\Auth\Methods\BasicAuth;
 use OZONE\Core\Auth\Methods\BearerAuth;
@@ -31,4 +32,5 @@ return [
 	AuthenticationMethodScheme::DIGEST_RFC_2617->value => DigestRFC2617Auth::class,
 	AuthenticationMethodScheme::SESSION->value         => SessionAuth::class,
 	AuthenticationMethodScheme::API_KEY_HEADER->value  => ApiKeyHeaderAuth::class,
+	AuthenticationMethodScheme::ACTING_AS->value       => ActingAsAuth::class,
 ];

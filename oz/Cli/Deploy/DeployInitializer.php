@@ -18,6 +18,8 @@ use OZONE\Core\App\Context;
 use OZONE\Core\App\InstanceLayout;
 use OZONE\Core\App\Settings;
 use OZONE\Core\Domains\CustomDomains;
+use OZONE\Core\Cli\Deploy\Events\CiCheckStepsCollect;
+use OZONE\Core\Cli\Deploy\Events\PublicPrefixesCollect;
 use OZONE\Core\Cli\Process;
 use OZONE\Core\Cli\Server\Enums\PackageManager;
 use OZONE\Core\Cli\Server\LocalHost;
@@ -92,6 +94,9 @@ final readonly class DeployInitializer
 
 	/** Below this size, in bytes, a response is smaller left as it is. */
 	public const int COMPRESSED_MIN_BYTES = 1024;
+
+	/** How long a browser keeps a file of a public prefix ({@see self::publicPrefixes()}): 30 days. */
+	public const string PUBLIC_CACHE_CONTROL = 'public, max-age=2592000';
 
 	/** How often the certificates of the custom domains are put in place (`oz domains certify`). */
 	public const string CERTIFY_EVERY = '*:0/5';
@@ -611,7 +616,8 @@ final readonly class DeployInitializer
 				]),
 				default  => DeployTemplates::render('nginx.vhost.conf', [
 					...$tokens,
-					'compression' => self::nginxCompression($this->brotli),
+					'compression'      => self::nginxCompression($this->brotli),
+					'public_locations' => self::nginxPublicLocations(),
 				]),
 			},
 			false,
@@ -867,6 +873,12 @@ final readonly class DeployInitializer
 	 */
 	private function planGithub(DeployPlan $plan): void
 	{
+		$checks = '';
+
+		foreach (new CiCheckStepsCollect()->dispatch()->steps() as $step) {
+			$checks .= "\n\n" . $step->toGithubYaml();
+		}
+
 		$plan->add(new DeployFile(
 			'.github' . DS . 'workflows' . DS . 'ci.yml',
 			DeployTemplates::render('github.workflow.yml', [
@@ -874,6 +886,7 @@ final readonly class DeployInitializer
 				'branch'         => $this->branch,
 				'php_version'    => Requirements::minPhpVersion(),
 				'php_extensions' => \implode(', ', Requirements::extensions()),
+				'check_steps'    => $checks,
 			]),
 			false,
 			'GitHub Actions: check, then deploy'
@@ -947,6 +960,43 @@ final readonly class DeployInitializer
 	}
 
 	/**
+	 * The paths of a scope's document root served as files: `static` and those a plugin adds
+	 * ({@see PublicPrefixesCollect}).
+	 *
+	 * @return list<string>
+	 */
+	public static function publicPrefixes(): array
+	{
+		return new PublicPrefixesCollect()->dispatch()->prefixes();
+	}
+
+	/**
+	 * The nginx locations serving the public prefixes of a scope at its host's root, each line
+	 * indented by `$indent`.
+	 */
+	private static function nginxPublicLocations(string $indent = "\t"): string
+	{
+		$cache  = self::PUBLIC_CACHE_CONTROL;
+		$blocks = [];
+
+		foreach (self::publicPrefixes() as $prefix) {
+			$blocks[] = \implode("\n", \array_map(
+				static fn (string $line): string => '' === $line ? '' : $indent . $line,
+				[
+					"location /{$prefix}/ {",
+					"\t# A link points outside the document root, so nginx has to be told to follow it.",
+					"\tdisable_symlinks off;",
+					"\tadd_header Cache-Control \"{$cache}\";",
+					"\ttry_files \$uri =404;",
+					'}',
+				]
+			));
+		}
+
+		return \implode("\n\n", $blocks);
+	}
+
+	/**
 	 * The locations of a host serving several scopes, or one below its root: each scope below the
 	 * root as a prefix that hands every request to its own entry point, `SCRIPT_NAME` set to its
 	 * path, and the scope at the root, if one is, as a scope alone on its host is served.
@@ -957,7 +1007,8 @@ final readonly class DeployInitializer
 	{
 		\usort($served, static fn (array $a, array $b): int => \strcmp($b['path'], $a['path']));
 
-		$text = '';
+		$text  = '';
+		$cache = self::PUBLIC_CACHE_CONTROL;
 
 		foreach ($served as $one) {
 			$root = \rtrim($one['document_root'], '/');
@@ -974,12 +1025,10 @@ final readonly class DeployInitializer
 							rewrite ^ /index.php last;
 						}
 
-						location /static/ {
-							disable_symlinks off;
-							add_header Cache-Control "public, max-age=2592000";
-							try_files \$uri =404;
-						}
+					NGINX;
 
+				$text .= "\n" . self::nginxPublicLocations() . "\n\n";
+				$text .= <<<NGINX
 						location / {
 							try_files \$uri \$uri/ /index.php?\$query_string;
 						}
@@ -1007,12 +1056,22 @@ final readonly class DeployInitializer
 						return 301 {$path}/;
 					}
 
-					location ^~ {$path}/static/ {
-						alias {$root}/static/;
-						disable_symlinks off;
-						add_header Cache-Control "public, max-age=2592000";
-					}
 
+				NGINX;
+
+			foreach (self::publicPrefixes() as $prefix) {
+				$text .= <<<NGINX
+						location ^~ {$path}/{$prefix}/ {
+							alias {$root}/{$prefix}/;
+							disable_symlinks off;
+							add_header Cache-Control "{$cache}";
+						}
+
+
+					NGINX;
+			}
+
+			$text .= <<<NGINX
 					location ^~ {$path}/ {
 						location ~ /\\. {
 							deny all;

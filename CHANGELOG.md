@@ -2,6 +2,17 @@
 
 ### Breaking changes
 
+- **A migration's schema is kept as per-table snapshots**: `oz migrations create` writes each
+  table's array once to `app/migrations/schemas/<table>/<hash>.php` and the migration names its
+  tables by hash (gobl's `MigrationSchema`), instead of the whole schema in every file. Migrations
+  written before keep their schema in their file and still load.
+- **A payload for a relation declared `writable: false` is refused** by a create or an update of
+  its host (`OZ_RELATION_NOT_WRITABLE`, an `InvalidFormException` naming the relation, as a payload
+  of the wrong shape is), before any relation is written; the relation is read as before.
+- **OZone's account services implement `AccountServiceInterface`** (sign-in, sign-up, sign-out,
+  password, two-step sign-in, sessions, passkeys, recovery, verifications, authorizations, rights):
+  a request authenticated as another user is refused on every route they map.
+
 - **`oz deploy init` writes the GitHub workflow by default** (`--ci=github`); `--ci=none` leaves it
   out as the default did before.
 - **A file `oz deploy init --target=bare` generates from inside a release names the project
@@ -523,6 +534,29 @@
 - `oz_files` has a new column, `file_scan_state` (`FS\Enums\FileScanState`, default `unscanned`): projects must create and run a migration (`oz migrations create`, `oz migrations run`).
 
 ### Added
+
+- **Acting as a user** (`ActingAs::grant()`, `ActingAsAuth`, scheme `Acting_As`): an authentication
+  as a user granted from a signed-in session, for a preview of what that user sees. Unscoped (the
+  user's roles and rights apply), it carries who granted it (`actingFor()`,
+  `ContextAuth::isActingAs()`), is accepted from one origin only (`Origin`, else `Referer`), ends
+  with the session that granted it, lasts at most `OZ_AUTH_ACTING_AS_LIFETIME` (15 minutes), is sent
+  in `OZ_AUTH_ACTING_AS_HEADER_NAME` (`x-ozone-acting-as`), and every grant is an event
+  (`ActingAsGranted`, values only). Refused on the routes of an `AccountServiceInterface`, and never
+  granting again. In no method list by default: a project adds it. The grant route and who may grant
+  are the caller's.
+- **Paths of a document root served as files, beyond `static/`**: `oz deploy init` dispatches
+  `PublicPrefixesCollect`, whose listeners add prefixes (`DeployInitializer::publicPrefixes()`,
+  `static` always first). nginx serves each as `static/` is: at a host's root a location following
+  links with `Cache-Control: public, max-age=2592000` (`PUBLIC_CACHE_CONTROL`) and a 404 for a missing
+  file; for a scope below a shared host's root an `alias` before the prefix that sends the rest to
+  PHP. Apache and Caddy already serve any file of the document root, links followed. OZone adds
+  none of its own.
+- **Extra checks in the generated CI**: `oz deploy init --ci=github` dispatches `CiCheckStepsCollect`,
+  whose listeners add `CiCheckStep`s (a name, a command, optionally an action run before it with its
+  inputs), written after the PHP tests. OZone adds none.
+- **`oz migrations create --replace-latest`**: writes the latest migration again, a draft this
+  database has not run, under its version and in its place, then deletes the snapshots no kept
+  migration holds; refused for a migration that ran.
 
 - **`oz deploy init --slug`**: the name the units, pools, sites and files of a bare server are
   named after, chosen rather than made from `OZ_PROJECT_NAME`, so renaming a project renames
