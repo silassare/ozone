@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace OZONE\Core\REST;
 
 use Gobl\DBAL\Collections\Collection;
+use Gobl\DBAL\Column;
 use Gobl\DBAL\Filters\Filters;
 use Gobl\DBAL\Operator;
 use Gobl\DBAL\Relations\Relation;
@@ -39,6 +40,7 @@ use OZONE\Core\Access\AtomicActionsRegistry;
 use OZONE\Core\App\Context;
 use OZONE\Core\App\Service;
 use OZONE\Core\App\Settings;
+use OZONE\Core\Columns\ServerFilled;
 use OZONE\Core\Exceptions\BaseException;
 use OZONE\Core\Exceptions\InvalidFormException;
 use OZONE\Core\Exceptions\NotFoundException;
@@ -538,8 +540,9 @@ abstract class RESTFulService extends Service
 	/**
 	 * The form a write route of a table declares for the reader of a request: a field per column
 	 * the reader may write ({@see BaseHandler::writeAccess()}), the columns their grants deny or
-	 * force left out, nothing required on an update. Every column a client may give when no handler
-	 * was built for the table; none when the reader may not write.
+	 * force, and on a create those the server fills ({@see ServerFilled}), left out; nothing
+	 * required on an update. Every column a client may give when no handler was built for the
+	 * table (less the server-filled on a create); none when the reader may not write.
 	 *
 	 * @param RESTFulAction $action `create_one` or `update_one`
 	 */
@@ -555,7 +558,14 @@ abstract class RESTFulService extends Service
 		$handlers = BaseHandler::of($table->getName());
 
 		if ([] === $handlers) {
-			return Form::fromTable($table, null, $partial);
+			$columns = \array_map(static fn (Column $c): string => $c->getName(), Form::tableFieldColumns($table));
+
+			// What the server fills on create is never the client's to give there.
+			return Form::fromTable(
+				$table,
+				$partial ? $columns : \array_values(\array_diff($columns, ServerFilled::of($table))),
+				$partial
+			);
 		}
 
 		$writable = null;

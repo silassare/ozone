@@ -570,6 +570,12 @@
 
 ### Added
 
+- **A column the server fills is marked so, and left out of every create form**: its meta
+  `server_filled: true` (`ServerFilled::META`, read on the column or its type, as
+  `PersonalData` is) keeps it out of `create_one`'s declared form and of the `create_one` writable
+  columns of `/access-rights/me`, so a form never requires what a client cannot give; an update form
+  keeps it.
+
 - **What a reader may do on each table, from `/access-rights/me`**: a `tables` key gives, per
   table a handler was built for, each REST action a table's rules answer as `all`, `some`
   (row-scoped) or `none`, and for `create_one`, `update_one` and `update_all` the columns the reader

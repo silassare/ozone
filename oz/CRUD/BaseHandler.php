@@ -35,6 +35,7 @@ use Gobl\ORM\ORMOptions;
 use Gobl\ORM\ORMTableQuery;
 use InvalidArgumentException;
 use OZONE\Core\App\Context;
+use OZONE\Core\Columns\ServerFilled;
 use OZONE\Core\Exceptions\ForbiddenException;
 use OZONE\Core\Exceptions\RuntimeException;
 use OZONE\Core\Forms\Form;
@@ -270,7 +271,8 @@ abstract class BaseHandler extends TableCRUDListener
 
 	/**
 	 * What a write lets the reader of `$context` give: the columns a client may give
-	 * ({@see Form::tableFieldColumns()}) less those the deciding grant denies or forces, and the
+	 * ({@see Form::tableFieldColumns()}), less on a create those the server fills
+	 * ({@see ServerFilled}), less those the deciding grant denies or forces, and the
 	 * values it forces (a reader's word replaced by its value); every column and nothing forced
 	 * when a right allows the action. Null when the action is not allowed.
 	 *
@@ -287,6 +289,11 @@ abstract class BaseHandler extends TableCRUDListener
 		}
 
 		$columns = \array_map(static fn (Column $c): string => $c->getName(), Form::tableFieldColumns($this->table));
+
+		// What the server fills on create is never the client's to give there.
+		if ('create' === $action) {
+			$columns = \array_values(\array_diff($columns, ServerFilled::of($this->table)));
+		}
 
 		if (null === $grant) {
 			return ['writable' => $columns, 'forced' => []];

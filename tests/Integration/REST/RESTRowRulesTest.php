@@ -95,6 +95,8 @@ final class RESTRowRulesTest extends TestCase
 				'id'       => $id,
 				'title'    => ['type' => 'string', 'max' => 60],
 				'owner_id' => ['type' => 'ref:oz_users.id', 'nullable' => true],
+				// Filled by the project's own listener: required, and never asked of a client.
+				'stamp'    => ['type' => 'string', 'max' => 20, 'meta' => ['server_filled' => true]],
 			],
 			'constraints'   => [
 				['type' => 'primary_key', 'columns' => ['id']],
@@ -190,6 +192,7 @@ final class RESTRowRulesTest extends TestCase
 
 		self::assertSame(201, $status, \json_encode($json));
 		self::assertSame($alice, (string) $json['data']['item']['board_owner_id']);
+		self::assertSame('server', $json['data']['item']['board_stamp'] ?? null, \json_encode($json));
 	}
 
 	/**
@@ -357,6 +360,7 @@ final class RESTRowRulesTest extends TestCase
 		// The owner is forced on create, to the reader, and never written on an update.
 		self::assertSame(['owner_id' => self::owner($config, 'alice')], \array_map('strval', $boards['writes']['create_one']['forced']));
 		self::assertNotContains('owner_id', $boards['writes']['create_one']['writable']);
+		self::assertNotContains('stamp', $boards['writes']['create_one']['writable']);
 		self::assertContains('title', $boards['writes']['update_one']['writable']);
 		self::assertNotContains('owner_id', $boards['writes']['update_one']['writable']);
 		self::assertArrayNotHasKey('update_all', $boards['writes']);
@@ -389,6 +393,11 @@ final class RESTRowRulesTest extends TestCase
 
 			self::assertStringContainsString('title', $form);
 			self::assertStringNotContainsString('owner_id', $form);
+
+			// The server's to fill on create: never asked of the client there.
+			if ('POST' === $method) {
+				self::assertStringNotContainsString('stamp', $form);
+			}
 		}
 	}
 

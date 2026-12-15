@@ -13,6 +13,8 @@ declare(strict_types=1);
 
 namespace __PLH_NAMESPACE__;
 
+use Gobl\CRUD\CRUDEventProducer;
+use Gobl\CRUD\Events\BeforeCreateFlush;
 use Gobl\DBAL\Table;
 use Override;
 use OZONE\Core\CRUD\AccessReader;
@@ -46,6 +48,22 @@ final class RowRulesCrudHandler extends BaseHandler
 		}
 
 		parent::__construct($table);
+	}
+
+	/**
+	 * A board's stamp is the server's to fill, never the client's: marked so in the schema, and
+	 * filled here on create.
+	 */
+	#[Override]
+	protected function listen(): void
+	{
+		parent::listen();
+
+		if ('boards' === $this->table->getName()) {
+			$this->withCrud(static function (CRUDEventProducer $crud): void {
+				$crud->onBeforeCreateFlush(static fn (BeforeCreateFlush $ev) => $ev->setField('stamp', 'server'));
+			});
+		}
 	}
 
 	#[Override]
