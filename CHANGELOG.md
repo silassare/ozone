@@ -2,6 +2,11 @@
 
 ### Breaking changes
 
+- **A payload for a relation to a private table is refused, not dropped.** A create or update
+  (REST, or `RowWriter`) wrote only the relations to public tables and dropped what a form gave a
+  relation to a private one without a word. It is now refused before anything is written, as a
+  relation that is not writable is: `OZ_RELATION_NOT_WRITABLE`, naming the relation (REST answers
+  400). A client sending such a field now gets that error.
 - **An auth user may have no password**: `AuthUserInterface::getAuthPassword()` answers `?string`,
   and the `pass` column of OZone's user table and of every table `AuthUsersRepository::
   makeAuthUserTable()` builds is nullable, so an account made by signing in with an external
@@ -1592,6 +1597,14 @@
 
 ### Fixed
 
+- **A schedule's next run and its conditions agree with when it is due.** `Schedule::getNextRunTime()`
+  (`oz cron`'s `next_run_at`) now follows `isDue()` where the clock changes: a time the clock skips
+  is next run at the first minute after the jump, and the second pass of a repeated hour is not a
+  run. `Schedule::shouldRun()` takes the time it is read at (now when none is given) and hands it to
+  every condition: `between()`, `notBetween()`, `lastDayOfMonth()` and `skipIfLate()` read that time,
+  on its day in the schedule's time zone, and a `when()` callable receives it (one taking no
+  argument ignores it). `DateTimeUtils::at()` reads a timestamp in a time zone, and `atTime()` sets
+  a time of day.
 - **A schedule is due on the clock of its time zone.** `Schedule::isDue()` and
   `getNextRunTime()` read the timestamp in UTC whatever `timezone()` said, so `0 8 * * *` in
   `Africa/Porto-Novo` ran at 08:00 UTC, 09:00 there. Both now read it in the schedule's time zone, the

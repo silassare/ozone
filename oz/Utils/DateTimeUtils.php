@@ -40,6 +40,22 @@ final class DateTimeUtils
 	}
 
 	/**
+	 * A timestamp, read in a time zone (UTC when none is given).
+	 */
+	public static function at(int $timestamp, DateTimeZone|string|null $timezone = null): static
+	{
+		return new self(new DateTimeImmutable('@' . $timestamp)->setTimezone(self::resolveTimezone($timezone)));
+	}
+
+	/**
+	 * The same day at a time of day ("H:i"), in the same time zone.
+	 */
+	public function atTime(string $time): static
+	{
+		return new self(new DateTimeImmutable($this->dt->format('Y-m-d') . ' ' . $time, $this->dt->getTimezone()));
+	}
+
+	/**
 	 * Parse a date/time string into a DateTimeUtils instance.
 	 */
 	public static function parse(string $time, DateTimeZone|string|null $timezone = null): static

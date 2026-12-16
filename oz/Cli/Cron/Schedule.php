@@ -53,7 +53,7 @@ final class Schedule implements Stringable
 	/** The time zone it is evaluated in; the project's where none is set. */
 	private DateTimeZone|string|null $timezone = null;
 
-	/** @var array<callable():bool> */
+	/** @var array<callable(int):bool> */
 	private array $only_if = [];
 
 	/**
@@ -124,12 +124,17 @@ final class Schedule implements Stringable
 	}
 
 	/**
-	 * Checks if all conditions are met for the current schedule.
+	 * Checks if all conditions are met for the current schedule, at a time: now when none is given.
+	 * Each condition is handed that time ({@see self::when()}).
+	 *
+	 * @param null|int $time the timestamp the conditions are read at
 	 */
-	public function shouldRun(): bool
+	public function shouldRun(?int $time = null): bool
 	{
+		$time ??= \time();
+
 		foreach ($this->only_if as $fn) {
-			if ($fn()) {
+			if ($fn($time)) {
 				continue;
 			}
 
@@ -148,11 +153,34 @@ final class Schedule implements Stringable
 	 */
 	public function getNextRunTime(int $time_from): int
 	{
-		$dt   = self::clockAt($time_from, $this->zone());
+		$zone = $this->zone();
 		$cron = new CronExpression((string) $this);
+		$from = $time_from;
 
-		return $cron->getNextRunDate($dt)
-			->getTimestamp();
+		// The expression's next time on the clock, unless the clock skips a time it names before it
+		// (run at the first minute after the jump, as isDue() runs it) or it is the second pass of
+		// an hour the clock repeats (not run: the search goes on from it). A repeated hour is passed
+		// twice at most, so a few rounds always end.
+		for ($round = 0; $round < 4; ++$round) {
+			$next = $cron->getNextRunDate(self::clockAt($from, $zone))->getTimestamp();
+
+			// The first entry is the state at the start, not a change.
+			foreach (\array_slice($zone->getTransitions($from + 1, $next) ?: [], 1) as $transition) {
+				$at = $transition['ts'];
+
+				if ($at > $from && $at < $next && $this->isDue($at)) {
+					return $at;
+				}
+			}
+
+			if ($this->isDue($next)) {
+				return $next;
+			}
+
+			$from = $next;
+		}
+
+		return $from;
 	}
 
 	/**
@@ -176,7 +204,7 @@ final class Schedule implements Stringable
 	{
 		$predicate = $this->inTimeInterval($startTime, $endTime);
 
-		return $this->when(static fn () => !$predicate());
+		return $this->when(static fn (int $time): bool => !$predicate($time));
 	}
 
 	/**
@@ -515,8 +543,8 @@ final class Schedule implements Stringable
 
 		$this->setPosition(3, '28-31');
 
-		return $this->when(function (): bool {
-			$now = DateTimeUtils::now($this->zone());
+		return $this->when(function (int $time): bool {
+			$now = DateTimeUtils::at($time, $this->zone());
 
 			return $now->getDay() === $now->endOfMonth()->getDay();
 		});
@@ -609,8 +637,8 @@ final class Schedule implements Stringable
 	 */
 	public function skipIfLate(int $grace_minutes = 5): static
 	{
-		return $this->when(function () use ($grace_minutes): bool {
-			$now = \time();
+		return $this->when(function (int $time) use ($grace_minutes): bool {
+			$now = $time;
 
 			// Approximate the most recent due time by searching one full
 			// day backward in one-minute steps until we find a slot that
@@ -639,9 +667,10 @@ final class Schedule implements Stringable
 	 * Run only when the given callable returns true.
 	 *
 	 * The callable is evaluated lazily at {@link shouldRun()} time, not at schedule
-	 * build time. Chain multiple calls to AND them together.
+	 * build time, and handed the timestamp it is read at; one that takes no argument ignores it.
+	 * Chain multiple calls to AND them together.
 	 *
-	 * @param callable():bool $fn predicate that returns true when the task should run
+	 * @param callable(int):bool $fn predicate that returns true when the task should run
 	 */
 	public function when(callable $fn): static
 	{
@@ -669,11 +698,11 @@ final class Schedule implements Stringable
 	}
 
 	/**
-	 * Returns a closure that checks whether the current time falls in the given interval.
+	 * Returns a closure that checks whether a time falls in the given interval.
 	 *
 	 * The closure is evaluated lazily: $now, $start, and $end are resolved each time
-	 * it is called (i.e. at shouldRun() time), not at schedule-build time. This
-	 * ensures between() / notBetween() always compare against the real current time.
+	 * it is called (i.e. at shouldRun() time, from the time shouldRun() is given), not at
+	 * schedule-build time, and on that time's day in the schedule's time zone.
 	 *
 	 * When $endTime < $startTime the interval wraps across midnight: $start is moved
 	 * back one day (if $start > $now) or $end is moved forward one day.
@@ -681,15 +710,15 @@ final class Schedule implements Stringable
 	 * @param string $startTime the start time in "H:i" format
 	 * @param string $endTime   the end time in "H:i" format
 	 *
-	 * @return Closure():bool
+	 * @return Closure(int):bool
 	 */
 	private function inTimeInterval(string $startTime, string $endTime): Closure
 	{
-		return function () use ($startTime, $endTime): bool {
+		return function (int $time) use ($startTime, $endTime): bool {
 			$zone  = $this->zone();
-			$now   = DateTimeUtils::now($zone);
-			$start = DateTimeUtils::parse($startTime, $zone);
-			$end   = DateTimeUtils::parse($endTime, $zone);
+			$now   = DateTimeUtils::at($time, $zone);
+			$start = $now->atTime($startTime);
+			$end   = $now->atTime($endTime);
 
 			if ($end->lessThan($start)) {
 				if ($start->greaterThan($now)) {

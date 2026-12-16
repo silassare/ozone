@@ -172,6 +172,17 @@ final class RESTFulRelationsHelper
 			...$table->getVirtualRelations(false),
 		];
 
+		// A relation to a private table is never written through its host either: a payload for it
+		// is refused, naming it, rather than dropped without a word.
+		foreach ([...$table->getRelations(), ...$table->getVirtualRelations()] as $relation) {
+			if ($relation->isPrivate() && !empty($req->getFormField($relation->getName()))) {
+				throw new InvalidFormException('OZ_RELATION_NOT_WRITABLE', [
+					'relation' => $relation->getName(),
+					'_reason'  => 'A relation to a private table is not written through its host.',
+				]);
+			}
+		}
+
 		// A relation read like any other and never written through its host: a payload for it is
 		// refused as a payload of the wrong shape is, before any relation is written.
 		foreach ($relations as $relation) {

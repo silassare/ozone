@@ -280,28 +280,39 @@ final class ScheduleTest extends TestCase
 	}
 
 	/**
-	 * A schedule that names no time zone reads its window in the project's: a minute around now in
-	 * Kiritimati, fourteen hours ahead of UTC, is now there and not in UTC.
+	 * A schedule that names no time zone reads its window and its expression in the project's: at
+	 * 00:00 UTC it is 14:00 in Kiritimati, fourteen hours ahead, so a window around 14:00 holds there
+	 * and not in UTC, and 14:00 is due.
 	 */
 	public function testAWindowIsReadInTheProjectsTimeZone(): void
 	{
-		$there = new DateTime('now', new DateTimeZone('Pacific/Kiritimati'));
-		$from  = (clone $there)->modify('-1 minute')->format('H:i');
-		$to    = (clone $there)->modify('+1 minute')->format('H:i');
-
-		// Too near midnight there, the window would wrap: nothing this asserts would hold.
-		if ($from > $to) {
-			self::markTestSkipped('Midnight in Kiritimati.');
-		}
+		$time = self::utc('2026-12-16 00:00');
 
 		Settings::set('oz.config', 'OZ_PROJECT_TIME_ZONE', 'Pacific/Kiritimati', null, false);
 
 		try {
-			self::assertTrue(new Schedule()->between($from, $to)->shouldRun());
-			self::assertFalse(new Schedule()->between($from, $to)->timezone('UTC')->shouldRun());
+			self::assertTrue(new Schedule()->between('13:59', '14:01')->shouldRun($time));
+			self::assertFalse(new Schedule()->between('13:59', '14:01')->timezone('UTC')->shouldRun($time));
+			self::assertTrue(new Schedule()->between('23:00', '00:01')->timezone('UTC')->shouldRun($time), 'a window across midnight');
+			self::assertTrue(new Schedule()->dailyAt('14:00')->isDue($time));
 		} finally {
 			Settings::unset('oz.config', 'OZ_PROJECT_TIME_ZONE', null, false);
 		}
+	}
+
+	/**
+	 * The next run follows the rule isDue() follows where the clock changes: a skipped 02:30 runs at
+	 * the first minute after the jump, and the second pass of a repeated hour is not a run.
+	 */
+	public function testTheNextRunFollowsAClockChange(): void
+	{
+		$s = new Schedule()->dailyAt('2:30')->timezone('Europe/Paris');
+
+		self::assertSame(self::utc('2026-03-29 01:00'), $s->getNextRunTime(self::utc('2026-03-29 00:00')));
+		self::assertSame(self::utc('2026-10-25 00:30'), $s->getNextRunTime(self::utc('2026-10-25 00:00')));
+		self::assertSame(self::utc('2026-10-26 01:30'), $s->getNextRunTime(self::utc('2026-10-25 00:31')));
+		// From inside the second pass (02:00 CET), its 02:30 is no run.
+		self::assertSame(self::utc('2026-10-26 01:30'), $s->getNextRunTime(self::utc('2026-10-25 01:00')));
 	}
 
 	/**
