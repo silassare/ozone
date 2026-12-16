@@ -252,7 +252,7 @@ final class JobsManager
 		$batch_id = $job_contract->getBatchId();
 
 		if (null !== $batch_id) {
-			BatchManager::onJobSettled($job_contract, $batch_id);
+			BatchManager::onJobSettled($batch_id);
 		}
 
 		return true;
@@ -438,7 +438,7 @@ final class JobsManager
 			$batch_id = $job_contract->getBatchId();
 
 			if (null !== $batch_id) {
-				BatchManager::onJobSettled($job_contract, $batch_id);
+				BatchManager::onJobSettled($batch_id);
 			}
 		}
 	}

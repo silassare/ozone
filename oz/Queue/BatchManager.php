@@ -273,12 +273,11 @@ final class BatchManager
 	 * Starts the next members where the batch has room, then, when every member has settled, marks
 	 * the batch finished and fires {@link BatchFinished}.
 	 *
-	 * @param JobContractInterface $job_contract the settled job
-	 * @param string               $batch_id     the oz_job_batches.id FK value stored on the job
+	 * @param string $batch_id the oz_job_batches.id FK value stored on the settled job
 	 *
 	 * @internal only called from JobsManager
 	 */
-	public static function onJobSettled(JobContractInterface $job_contract, string $batch_id): void
+	public static function onJobSettled(string $batch_id): void
 	{
 		$batch = self::find($batch_id);
 
