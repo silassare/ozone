@@ -14,12 +14,15 @@ declare(strict_types=1);
 namespace OZONE\Tests\Messaging;
 
 use OZONE\Core\App\Settings;
+use OZONE\Core\Db\OZFile;
 use OZONE\Core\Exceptions\RuntimeException;
 use OZONE\Core\Messaging\Messages\MailMessage;
 use OZONE\Core\Messaging\Messages\Message;
 use OZONE\Core\Messaging\Messages\NotificationMessage;
 use OZONE\Core\Messaging\Messages\SMSMessage;
+use OZONE\Core\Messaging\MessageWorker;
 use OZONE\Core\Messaging\Messenger;
+use OZONE\Core\Messaging\RenderedMessage;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 use stdClass;
@@ -34,6 +37,8 @@ use stdClass;
 #[CoversClass(NotificationMessage::class)]
 #[CoversClass(SMSMessage::class)]
 #[CoversClass(Messenger::class)]
+#[CoversClass(MessageWorker::class)]
+#[CoversClass(RenderedMessage::class)]
 final class MessagesTest extends TestCase
 {
 	public function testEachMessageClassNamesItsChannel(): void
@@ -62,6 +67,32 @@ final class MessagesTest extends TestCase
 		self::assertSame('fr', $message->getLocale());
 		self::assertSame('registration:42', $message->getOnceKey());
 		self::assertTrue($message->isSync());
+	}
+
+	/**
+	 * A mail names its files by id, each once; the worker that delivers it later carries them, and
+	 * what is drawn for the transport holds them.
+	 */
+	public function testAMailCarriesItsFilesToTheTransport(): void
+	{
+		$file = new OZFile();
+		$file->setID('7');
+
+		$mail = new MailMessage('app.invoice')->attach($file)->attach('9')->attach('7');
+
+		self::assertSame(['7', '9'], $mail->getAttachments());
+		self::assertSame([], new SMSMessage('t')->getAttachments());
+
+		$worker = MessageWorker::fromPayload(new MessageWorker('1', [], null, null, ['7', '9'])->getPayload());
+
+		self::assertSame(['7', '9'], $worker->getPayload()['attachments']);
+		self::assertSame([], MessageWorker::fromPayload(['message_id' => '1'])->getPayload()['attachments']);
+
+		$drawn = new RenderedMessage('Hello', '<p>Hello</p>', 'Hi')->withAttachments([$file]);
+
+		self::assertSame([$file], $drawn->attachments);
+		self::assertSame('<p>Hello</p>', $drawn->html);
+		self::assertSame('Hi', $drawn->subject);
 	}
 
 	public function testDefaults(): void

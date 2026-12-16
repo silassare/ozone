@@ -15,6 +15,7 @@ namespace OZONE\Core\Auth\Services;
 
 use Gobl\DBAL\Types\TypeString;
 use Override;
+use OZONE\Core\Auth\AuthUsers;
 use OZONE\Core\Auth\Interfaces\AccountServiceInterface;
 use PHPUtils\Store\Map;
 use OZONE\Core\App\Service;
@@ -22,6 +23,7 @@ use OZONE\Core\App\Settings;
 use OZONE\Core\Auth\Passkeys\PasskeyCeremony;
 use Gobl\DBAL\Types\TypeMap;
 use OZONE\Core\Db\OZPasskey;
+use OZONE\Core\Exceptions\ForbiddenException;
 use OZONE\Core\Exceptions\NotFoundException;
 use OZONE\Core\Forms\Form;
 use OZONE\Core\Http\Response;
@@ -180,8 +182,14 @@ final class Passkeys extends Service implements AccountServiceInterface
 	{
 		$id = (string) $ri->param('id');
 
-		foreach (PasskeyCeremony::of($ri->getContext()->auth()->user()) as $passkey) {
+		$user = $ri->getContext()->auth()->user();
+
+		foreach (PasskeyCeremony::of($user) as $passkey) {
 			if ((string) $passkey->getID() === $id) {
+				if ($passkey->isValid() && AuthUsers::waysIn($user) <= 1) {
+					throw new ForbiddenException('OZ_AUTH_LAST_WAY_IN');
+				}
+
 				$passkey->selfDelete();
 
 				$this->json()->setDone('OZ_PASSKEY_REMOVED');

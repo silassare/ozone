@@ -216,7 +216,10 @@ final class TwoFactorSetup extends Service implements AccountServiceInterface
 	{
 		$user = $ri->getContext()->auth()->user();
 
-		if (!Password::verify((string) $ri->getCleanFormField(self::FIELD_PASS), $user->getAuthPassword())) {
+		$known = $user->getAuthPassword();
+
+		// An auth user with no password sets one before turning two-step sign-in off.
+		if (null === $known || !Password::verify((string) $ri->getCleanFormField(self::FIELD_PASS), $known)) {
 			throw new InvalidFormException('OZ_FIELD_PASS_INVALID', ['field' => self::FIELD_PASS]);
 		}
 

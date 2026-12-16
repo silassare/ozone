@@ -22,6 +22,7 @@ use Override;
 use OZONE\Core\App\Service;
 use OZONE\Core\App\Settings;
 use OZONE\Core\Auth\AuthUsers;
+use OZONE\Core\Auth\Events\AuthUserSignedUp;
 use OZONE\Core\Auth\AuthUsersRepository;
 use OZONE\Core\Auth\Interfaces\AccountServiceInterface;
 use OZONE\Core\Auth\Interfaces\AuthUserInterface;
@@ -106,6 +107,8 @@ final class SignUp extends Service implements AccountServiceInterface
 			VerificationPolicy::consume($provider);
 		}
 
+		new AuthUserSignedUp($ri->getContext(), AuthUsers::selector($user), $provider?->getName())->dispatch();
+
 		$ri->getContext()
 			->getAuthUsers()
 			->logUserIn($user);
@@ -135,6 +138,10 @@ final class SignUp extends Service implements AccountServiceInterface
 				);
 
 				$form->string(AuthUsers::FIELD_AUTH_USER_TYPE);
+
+				// The column is nullable for an auth user who signs in another way; one who signs up
+				// here has no other way in.
+				$form->getField('pass')?->required();
 
 				return $form;
 			});
@@ -172,7 +179,7 @@ final class SignUp extends Service implements AccountServiceInterface
 	 * The table a visitor may sign up into for a type: one `OZ_AUTH_USER_SIGN_UP_TYPES` lists, made
 	 * by `makeAuthUserTable()`; null otherwise.
 	 */
-	private static function signUpTable(string $type): ?Table
+	public static function signUpTable(string $type): ?Table
 	{
 		$allowed = (array) Settings::get('oz.auth.users', 'OZ_AUTH_USER_SIGN_UP_TYPES', []);
 
@@ -193,7 +200,7 @@ final class SignUp extends Service implements AccountServiceInterface
 	 * @param DBALUniqueViolationException $e    the key met
 	 * @param array<array-key, mixed>      $data the form, by the columns' full names
 	 */
-	private static function takenField(DBALUniqueViolationException $e, array $data): ?InvalidFormException
+	public static function takenField(DBALUniqueViolationException $e, array $data): ?InvalidFormException
 	{
 		$columns = $e->getColumns();
 

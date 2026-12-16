@@ -22,10 +22,12 @@ use OZONE\Core\App\Settings;
 use OZONE\Core\Auth\Interfaces\AuthUserInterface;
 use OZONE\Core\Cli\Cron\Cron;
 use OZONE\Core\Cli\Cron\Hooks\CronCollect;
+use OZONE\Core\Db\OZFile;
 use OZONE\Core\Db\OZMessage;
 use OZONE\Core\Db\OZMessagesQuery;
 use OZONE\Core\Exceptions\RuntimeException;
 use OZONE\Core\FS\Assets;
+use OZONE\Core\FS\FS;
 use OZONE\Core\FS\Templates;
 use OZONE\Core\Hooks\Events\FinishHook;
 use OZONE\Core\Hooks\Interfaces\BootHookReceiverInterface;
@@ -152,11 +154,12 @@ final class Messenger implements BootHookReceiverInterface
 			return [];
 		}
 
-		$scope     = self::scopeOf($message);
-		$transport = $channel->transport();
-		$available = $channel->enabled && $transport->isAvailable();
-		$locale    = $message->getLocale() ?? self::currentLocale();
-		$records   = [];
+		$scope       = self::scopeOf($message);
+		$attachments = self::attachmentsOf($message);
+		$transport   = $channel->transport();
+		$available   = $channel->enabled && $transport->isAvailable();
+		$locale      = $message->getLocale() ?? self::currentLocale();
+		$records     = [];
 
 		foreach ($recipients as $recipient) {
 			$destination = self::destinationOf($recipient, $channel);
@@ -196,7 +199,7 @@ final class Messenger implements BootHookReceiverInterface
 			}
 
 			if ($message->isSync() || !$channel->async) {
-				self::attempt($record, $message->getData(), $message->getSubject(), true, $scope);
+				self::attempt($record, $message->getData(), $message->getSubject(), true, $scope, $attachments);
 
 				continue;
 			}
@@ -206,7 +209,8 @@ final class Messenger implements BootHookReceiverInterface
 					(string) $record->getID(),
 					$message->getData(),
 					$message->getSubject(),
-					$scope
+					$scope,
+					$attachments
 				))
 				->setRetryMax($channel->retry_max)
 				->setRetryDelay($channel->retry_delay)
@@ -227,11 +231,13 @@ final class Messenger implements BootHookReceiverInterface
 	 * A channel disabled, or a transport that became unavailable, since the message was queued skips
 	 * it: switching a channel off stops what is waiting on it.
 	 *
-	 * @param array<string, mixed> $data    the data the templates are rendered with
-	 * @param null|string          $subject the subject, a lang key or a text
-	 * @param bool                 $last    whether a failure is final (the message is then failed)
-	 * @param null|string          $scope   the scope it is drawn in ({@see self::scopeOf()}), null for
-	 *                                      the one in use
+	 * @param array<string, mixed> $data        the data the templates are rendered with
+	 * @param null|string          $subject     the subject, a lang key or a text
+	 * @param bool                 $last        whether a failure is final (the message is then failed)
+	 * @param null|string          $scope       the scope it is drawn in ({@see self::scopeOf()}), null for
+	 *                                          the one in use
+	 * @param list<string>         $attachments the ids of the files sent with it, read now: one gone
+	 *                                          since it was sent fails the attempt
 	 *
 	 * @throws Throwable when the delivery fails, once recorded
 	 */
@@ -240,7 +246,8 @@ final class Messenger implements BootHookReceiverInterface
 		array $data,
 		?string $subject,
 		bool $last,
-		?string $scope = null
+		?string $scope = null,
+		array $attachments = [],
 	): void {
 		$channel   = Channel::get($record->getChannel());
 		$transport = $channel->transport();
@@ -263,7 +270,10 @@ final class Messenger implements BootHookReceiverInterface
 		$record->setAttempts($record->getAttempts() + 1);
 
 		try {
-			$transport->deliver($record, self::render($record, $channel, $data, $subject, $scope));
+			$transport->deliver(
+				$record,
+				self::render($record, $channel, $data, $subject, $scope)->withAttachments(self::files($attachments))
+			);
 		} catch (Throwable $t) {
 			$record->setLastError(\mb_substr($t->getMessage(), 0, self::ERROR_MAX));
 
@@ -309,6 +319,41 @@ final class Messenger implements BootHookReceiverInterface
 	}
 
 	/**
+	 * The ids of the files a message is sent with, each kept by a storage, and together no heavier
+	 * than `OZ_MESSAGING_ATTACHMENTS_MAX_SIZE`: refused before anything is recorded.
+	 *
+	 * @return list<string>
+	 *
+	 * @throws RuntimeException when a file is unknown, or the files weigh too much
+	 */
+	public static function attachmentsOf(Message $message): array
+	{
+		$ids = $message->getAttachments();
+
+		if ([] === $ids) {
+			return [];
+		}
+
+		$max   = (int) Settings::get('oz.messaging', 'OZ_MESSAGING_ATTACHMENTS_MAX_SIZE', 0);
+		$total = 0;
+
+		foreach (self::files($ids) as $file) {
+			$total += $file->getSize();
+		}
+
+		if ($max > 0 && $total > $max) {
+			throw new RuntimeException(\sprintf(
+				'The files of the message "%s" weigh %d bytes: OZ_MESSAGING_ATTACHMENTS_MAX_SIZE allows %d.',
+				$message->getTemplate(),
+				$total,
+				$max
+			))->suspectConfig('oz.messaging', 'OZ_MESSAGING_ATTACHMENTS_MAX_SIZE');
+		}
+
+		return $ids;
+	}
+
+	/**
 	 * The scope a message is drawn in, by name: the one it names ({@see Message::scope()}), else
 	 * `OZ_MESSAGING_SCOPE`, else the scope it is sent from.
 	 *
@@ -333,6 +378,29 @@ final class Messenger implements BootHookReceiverInterface
 		}
 
 		return app()->getScope($name)->getName();
+	}
+
+	/**
+	 * The files of ids, in their order.
+	 *
+	 * @param list<string> $ids
+	 *
+	 * @return list<OZFile>
+	 *
+	 * @throws RuntimeException when one is unknown
+	 */
+	private static function files(array $ids): array
+	{
+		$files = [];
+
+		foreach ($ids as $id) {
+			$files[] = FS::getFileByID($id) ?? throw new RuntimeException(\sprintf(
+				'The file "%s" a message is sent with does not exist.',
+				$id
+			));
+		}
+
+		return $files;
 	}
 
 	/**

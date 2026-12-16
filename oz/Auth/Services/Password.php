@@ -19,6 +19,7 @@ use OZONE\Core\Auth\AuthUsers;
 use OZONE\Core\Auth\Interfaces\AccountServiceInterface;
 use OZONE\Core\Columns\Types\TypePassword;
 use OZONE\Core\Exceptions\BadRequestException;
+use OZONE\Core\Exceptions\InvalidFormException;
 use OZONE\Core\Exceptions\UnauthorizedException;
 use OZONE\Core\Forms\Form;
 use OZONE\Core\REST\ApiDoc;
@@ -41,17 +42,26 @@ final class Password extends Service implements AccountServiceInterface
 	/**
 	 * Edit password: verified user only.
 	 *
+	 * The current password is asked of an auth user who has one; one who has none sets their first.
+	 *
 	 * @throws UnauthorizedException
+	 * @throws InvalidFormException
 	 */
 	public function actionEditOwnPass(RouteInfo $ri): void
 	{
 		$context = $ri->getContext();
 		$user    = $context->auth()->user();
+		$current = $ri->getCleanFormField(self::FIELD_PASS_CURRENT);
+		$current = \is_string($current) && '' !== $current ? $current : null;
+
+		if (null !== $user->getAuthPassword() && null === $current) {
+			throw new InvalidFormException(null, ['field' => self::FIELD_PASS_CURRENT]);
+		}
 
 		AuthUsers::updatePassword(
 			$user,
 			$ri->getCleanFormField(self::FIELD_PASS_NEW),
-			$ri->getCleanFormField(self::FIELD_PASS_CURRENT)
+			$current
 		);
 
 		$this->json()
@@ -122,10 +132,14 @@ final class Password extends Service implements AccountServiceInterface
 		return $form;
 	}
 
+	/**
+	 * The current password: not required by the form, since an auth user with no password has none
+	 * to give; {@see self::actionEditOwnPass()} asks it of one who has.
+	 */
 	public static function currentPassForm(): Form
 	{
 		$form = new Form();
-		$form->field(self::FIELD_PASS_CURRENT)->required();
+		$form->field(self::FIELD_PASS_CURRENT);
 
 		return $form;
 	}

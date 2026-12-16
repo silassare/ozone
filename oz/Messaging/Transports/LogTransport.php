@@ -71,6 +71,10 @@ final class LogTransport implements TransportInterface
 			$lines[] = (string) $content->html;
 		}
 
+		foreach ($content->attachments as $file) {
+			$lines[] = \sprintf('Attachment: %s (%s, %d bytes)', $file->getRealName(), $file->getMime(), $file->getSize());
+		}
+
 		oz_logger()->info(\implode(\PHP_EOL, $lines));
 	}
 }

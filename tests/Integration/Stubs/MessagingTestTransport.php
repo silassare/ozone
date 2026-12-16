@@ -13,7 +13,9 @@ declare(strict_types=1);
 
 namespace __PLH_NAMESPACE__;
 
+use OZONE\Core\Db\OZFile;
 use OZONE\Core\Db\OZMessage;
+use OZONE\Core\FS\FS;
 use OZONE\Core\Messaging\Channel;
 use OZONE\Core\Messaging\RenderedMessage;
 use OZONE\Core\Messaging\Transports\TransportInterface;
@@ -66,6 +68,13 @@ final class MessagingTestTransport implements TransportInterface
 			'html'        => $content->html,
 			'subject'     => $content->subject,
 			'segments'    => $content->smsSegments(),
+			'attachments' => \array_map(
+				static fn (OZFile $file): array => [
+					'name'    => $file->getRealName(),
+					'content' => (string) FS::getStorage($file->getStorage())->getStream($file),
+				],
+				$content->attachments
+			),
 		]) . "\n", \FILE_APPEND);
 	}
 }

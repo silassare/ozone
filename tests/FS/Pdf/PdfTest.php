@@ -88,6 +88,63 @@ final class PdfTest extends TestCase
 		);
 	}
 
+	/**
+	 * A caller wrapping the converter adds members to the request, and never in place of the two it
+	 * writes.
+	 */
+	public function testExtraMembersAreSentBesideTheHtmlAndThePage(): void
+	{
+		$converter = new ProgramHtmlToPdf($this->program(
+			'$r = json_decode(stream_get_contents(STDIN), true);'
+				. ' echo json_encode(["pdf" => base64_encode("%PDF-1.7\n" . json_encode($r["network"])'
+				. ' . "\n" . $r["html"] . "\n%%EOF\n")]);'
+		), ['network' => ['allow' => ['cdn.example.com']]]);
+
+		self::assertSame(
+			"%PDF-1.7\n{\"allow\":[\"cdn.example.com\"]}\n<p>x</p>\n%%EOF\n",
+			$converter->convert('<p>x</p>', new PdfPage())
+		);
+	}
+
+	/**
+	 * The program reads the request whole: `{html, page, base, network}`, `base` only when given.
+	 */
+	public function testTheBaseAddressReachesTheProgram(): void
+	{
+		$echo = 'echo json_encode(["pdf" => base64_encode("%PDF-1.7\n" . stream_get_contents(STDIN) . "\n%%EOF\n")]);';
+		$sent = static fn (string $pdf): array => \json_decode(\substr($pdf, 9, -7), true);
+
+		$with = new ProgramHtmlToPdf(
+			$this->program($echo),
+			['network' => 'open'],
+			'https://shop.example.com/app/'
+		)->convert('<img src="logo.png">', new PdfPage());
+
+		self::assertSame([
+			'html'    => '<img src="logo.png">',
+			'page'    => new PdfPage()->toArray(),
+			'base'    => 'https://shop.example.com/app/',
+			'network' => 'open',
+		], $sent($with));
+
+		$without = new ProgramHtmlToPdf($this->program($echo))->convert('<p>x</p>', new PdfPage());
+
+		self::assertArrayNotHasKey('base', $sent($without));
+
+		$this->expectException(RuntimeException::class);
+		$this->expectExceptionMessageMatches('~not an absolute http or https address~');
+
+		new ProgramHtmlToPdf($this->program($echo), [], '/relative/');
+	}
+
+	public function testExtraMembersMayNotReplaceTheHtmlOrThePage(): void
+	{
+		$this->expectException(RuntimeException::class);
+		$this->expectExceptionMessageMatches('~"html"~');
+
+		new ProgramHtmlToPdf($this->program('echo "{}";'), ['html' => '<p>other</p>']);
+	}
+
 	public function testAProgramAnsweringNoPdfIsAFailure(): void
 	{
 		$converter = new ProgramHtmlToPdf($this->program('echo json_encode(["pdf" => base64_encode("<html>")]);'));

@@ -23,6 +23,7 @@ use Override;
 use OZONE\Core\App\InstanceLayout;
 use OZONE\Core\App\Settings;
 use OZONE\Core\Auth\AuthUsersRepository;
+use OZONE\Core\Auth\Identity\UserIdentities;
 use OZONE\Core\Cli\Build\ProjectBuilder;
 use OZONE\Core\Cli\Command;
 use OZONE\Core\Cli\Cron\CronRunner;
@@ -124,6 +125,30 @@ final class DoctorCmd extends Command
 		}
 
 		return [self::row('Default auth user type', self::OK, \sprintf('"%s" (%s)', $type, $table->getName()), '')];
+	}
+
+	/**
+	 * Whether the rules of signing in with an external identity hold for every auth user type
+	 * (`oz.auth.identity`): `create` only for a type a visitor may sign up as, `verified_email` only
+	 * for a type whose sign-up proves the email address. A flow refuses what these refuse; this says
+	 * so before a person meets it.
+	 *
+	 * @return list<DoctorCheck>
+	 */
+	public static function identityChecks(): array
+	{
+		try {
+			$types = UserIdentities::checkSettings();
+		} catch (Throwable $t) {
+			return [self::row(
+				'External identities',
+				self::FAIL,
+				self::rootCause($t),
+				'Change OZ_IDENTITY_ACCOUNTS or OZ_IDENTITY_MATCHING (oz.auth.identity) for that auth user type.'
+			)];
+		}
+
+		return [self::row('External identities', self::OK, \sprintf('rules of %d auth user type(s) hold', \count($types)), '')];
 	}
 
 	/**
@@ -419,7 +444,8 @@ final class DoctorCmd extends Command
 			self::publicFilesChecks(),
 			$this->robotsTxtChecks(),
 			self::scopeClassesChecks(),
-			self::defaultAuthUserTypeChecks()
+			self::defaultAuthUserTypeChecks(),
+			self::identityChecks()
 		);
 	}
 

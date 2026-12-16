@@ -78,6 +78,14 @@ return [
 	'OZ_MESSAGING_SCOPE'     => null,
 
 	/**
+	 * The most the files sent with one message may weigh together, in bytes (`MailMessage::attach()`);
+	 * a message over it is refused when it is sent. 0 sets no limit.
+	 *
+	 * @default 10485760 (10 MiB, under what most mail servers accept once encoded)
+	 */
+	'OZ_MESSAGING_ATTACHMENTS_MAX_SIZE' => 10485760,
+
+	/**
 	 * The queue of the messages delivered by a job.
 	 */
 	'OZ_MESSAGING_QUEUE'    => 'oz:messages',

@@ -20,6 +20,7 @@ use OZONE\Core\Auth\AuthUsers;
 use OZONE\Core\Auth\Interfaces\AuthenticationMethodStatefulInterface;
 use OZONE\Core\Auth\Interfaces\AuthUserInterface;
 use OZONE\Core\Db\OZPasskey;
+use OZONE\Core\Crypt\Base64Url;
 use OZONE\Core\Db\OZPasskeysQuery;
 use OZONE\Core\Exceptions\ForbiddenException;
 use OZONE\Core\Exceptions\InvalidFormException;
@@ -260,18 +261,12 @@ final class PasskeyCeremony
 
 	public static function encode(string $bytes): string
 	{
-		return \rtrim(\strtr(\base64_encode($bytes), '+/', '-_'), '=');
+		return Base64Url::encode($bytes);
 	}
 
 	public static function decode(string $text): string
 	{
-		$bytes = \base64_decode(\strtr($text, '-_', '+/'), true);
-
-		if (false === $bytes) {
-			throw self::refused();
-		}
-
-		return $bytes;
+		return Base64Url::decode($text) ?? throw self::refused();
 	}
 
 	public static function find(string $credential_id): ?OZPasskey

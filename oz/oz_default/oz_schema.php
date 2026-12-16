@@ -676,6 +676,45 @@ return static function (NamespaceBuilder $ns): void {
 		});
 	});
 
+	// An identity a user holds at another site (Google, GitHub, an OpenID provider), linked to their
+	// account so it signs them in. It never sets or replaces a password.
+	$ns->table('oz_user_identities', static function (TableBuilder $tb): void {
+		$tb->getTable()->setPrivate();
+
+		$tb->plural('oz_user_identities')
+			->singular('oz_user_identity')
+			->columnPrefix('identity')
+			->meta('api.doc.description', 'An external identity a user signs in with.');
+
+		// columns
+		$tb->id();
+
+		$tb->morph('owner', TypeUtils::morphAnyId(), null, false);
+
+		// The name the project gave the provider in `oz.auth.identity.providers`.
+		$tb->string('provider')->min(1)->max(60)
+			->setMetaKey('api.doc.description', 'The provider, as the project names it.');
+
+		// Who the provider says the user is (`sub`): stable for them at that provider, never reused.
+		$tb->string('subject')->min(1)->max(255)
+			->setMetaKey('api.doc.description', 'The user\'s id at the provider.');
+
+		// What the provider said when it was linked, so the user can tell two of one provider apart.
+		$tb->string('email')->max(255)->truncate()->nullable()
+			->setMetaKey(PersonalData::META, PersonalData::EMAIL->value)
+			->setMetaKey('api.doc.description', 'The email address the provider gave, when it gave one.');
+
+		$tb->timestamp('last_used_at')->nullable()
+			->setMetaKey('api.doc.description', 'When it last signed its owner in.');
+
+		$tb->timestamps();
+
+		// constraints
+		$tb->collectIndex(static function (TableBuilder $tb): void {
+			$tb->unique('provider', 'subject');
+		});
+	});
+
 	$ns->table('oz_domains', static function (TableBuilder $tb): void {
 		$tb->getTable()->setPrivate();
 

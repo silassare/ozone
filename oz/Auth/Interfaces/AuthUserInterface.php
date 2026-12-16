@@ -65,9 +65,10 @@ interface AuthUserInterface extends ArrayCapableInterface
 	/**
 	 * Get the auth user password.
 	 *
-	 * The password must be hashed.
+	 * The password must be hashed. Null when the auth user has none: they sign in another way (a
+	 * passkey, an external identity), and no password signs them in.
 	 */
-	public function getAuthPassword(): string;
+	public function getAuthPassword(): ?string;
 
 	/**
 	 * Set the auth user password.

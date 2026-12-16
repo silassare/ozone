@@ -15,8 +15,11 @@ namespace __PLH_NAMESPACE__;
 
 use OZONE\Core\App\GarbageCollector;
 use OZONE\Core\App\Service as BaseService;
+use OZONE\Core\App\Settings;
 use OZONE\Core\Db\OZMessage;
 use OZONE\Core\Db\OZMessagesQuery;
+use OZONE\Core\FS\FS;
+use OZONE\Core\Messaging\Messages\MailMessage;
 use OZONE\Core\Messaging\Messages\Message;
 use OZONE\Core\REST\ApiDoc;
 use OZONE\Core\Router\RouteInfo;
@@ -39,7 +42,26 @@ final class MessagingTestRoutesProvider extends BaseService
 			$s    = new self($ri);
 
 			try {
-				$message = new Message((string) $spec['channel'], (string) $spec['template'])
+				// A mail with files: `attach` lists `[name, content]`, each kept by the private storage;
+				// `attachments_max` lowers OZ_MESSAGING_ATTACHMENTS_MAX_SIZE for this request.
+				$message = isset($spec['attach'])
+					? new MailMessage((string) $spec['template'])
+					: new Message((string) $spec['channel'], (string) $spec['template']);
+
+				if (isset($spec['attachments_max'])) {
+					Settings::set('oz.messaging', 'OZ_MESSAGING_ATTACHMENTS_MAX_SIZE', (int) $spec['attachments_max']);
+				}
+
+				foreach ((array) ($spec['attach'] ?? []) as [$name, $content]) {
+					$file = FS::getStorage(FS::PRIVATE_STORAGE)->saveRaw((string) $content, 'text/plain', (string) $name);
+					$file->save();
+
+					if ($message instanceof MailMessage) {
+						$message->attach($file);
+					}
+				}
+
+				$message = $message
 					->inject((array) ($spec['data'] ?? []))
 					->setSubject($spec['subject'] ?? null)
 					->setLocale($spec['locale'] ?? null)

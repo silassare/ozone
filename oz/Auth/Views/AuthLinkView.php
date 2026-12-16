@@ -181,7 +181,9 @@ final class AuthLinkView extends WebView
 		}
 
 		// Before the token is spent, so the owner may choose another one.
-		if (Password::verify($pass, $user->getAuthPassword())) {
+		$known = $user->getAuthPassword();
+
+		if (null !== $known && Password::verify($pass, $known)) {
 			return $this->recoveryForm($provider, 'OZ_PASSWORD_SAME_OLD_AND_NEW_PASS');
 		}
 

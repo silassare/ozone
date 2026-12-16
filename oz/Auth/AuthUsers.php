@@ -19,10 +19,13 @@ use OZONE\Core\Auth\Events\AuthUserLoggedIn;
 use OZONE\Core\Auth\Events\AuthUserLoggedOut;
 use OZONE\Core\Auth\Events\AuthUserLogInFailed;
 use OZONE\Core\Auth\Events\AuthUserUnknown;
+use OZONE\Core\Auth\Identity\UserIdentities;
 use OZONE\Core\Auth\Interfaces\AuthUserInterface;
 use OZONE\Core\Auth\Interfaces\AuthUsersRepositoryInterface;
+use OZONE\Core\Auth\Passkeys\PasskeyCeremony;
 use OZONE\Core\Columns\Types\TypePassword;
 use OZONE\Core\Crypt\Password;
+use OZONE\Core\Db\OZPasskey;
 use OZONE\Core\Db\OZSession;
 use OZONE\Core\Db\OZSessionsQuery;
 use OZONE\Core\Exceptions\ForbiddenException;
@@ -361,12 +364,15 @@ final class AuthUsers
 	{
 		$known_pass_hash = $user->getAuthPassword();
 
-		if ((null !== $current_pass) && !Password::verify($current_pass, $known_pass_hash)) {
-			throw new UnauthorizedException('OZ_FIELD_PASS_INVALID');
-		}
+		// An auth user with no password sets their first one: there is no current one to check.
+		if (null !== $known_pass_hash) {
+			if ((null !== $current_pass) && !Password::verify($current_pass, $known_pass_hash)) {
+				throw new UnauthorizedException('OZ_FIELD_PASS_INVALID');
+			}
 
-		if (Password::verify($new_pass, $known_pass_hash)) {
-			throw new UnauthorizedException('OZ_PASSWORD_SAME_OLD_AND_NEW_PASS');
+			if (Password::verify($new_pass, $known_pass_hash)) {
+				throw new UnauthorizedException('OZ_PASSWORD_SAME_OLD_AND_NEW_PASS');
+			}
 		}
 
 		try {
@@ -379,6 +385,17 @@ final class AuthUsers
 		}
 
 		self::forceUserLogoutOnAllActiveSessions($user);
+	}
+
+	/**
+	 * How many ways an auth user has to sign in: their password, each valid passkey, each linked
+	 * external identity. Removing one is refused where it would leave none.
+	 */
+	public static function waysIn(AuthUserInterface $user): int
+	{
+		$passkeys = \array_filter(PasskeyCeremony::of($user), static fn (OZPasskey $p): bool => $p->isValid());
+
+		return (null !== $user->getAuthPassword() ? 1 : 0) + \count($passkeys) + \count(UserIdentities::of($user));
 	}
 
 	/**
@@ -631,10 +648,12 @@ final class AuthUsers
 			return 'OZ_AUTH_TOO_MUCH_ATTEMPT';
 		}
 
-		$hash = null !== $user ? $user->getAuthPassword() : self::dummyPasswordHash();
+		// An auth user with no password is verified against the dummy hash too: no password signs
+		// them in, and they cost what a wrong password costs.
+		$hash = $user?->getAuthPassword() ?? self::dummyPasswordHash();
 
 		// Verify first, so an unknown account costs the same as a wrong password.
-		if (!Password::verify($pass, $hash) || null === $user) {
+		if (!Password::verify($pass, $hash) || null === $user || null === $user->getAuthPassword()) {
 			return 'OZ_AUTH_INVALID_CREDENTIALS';
 		}
 

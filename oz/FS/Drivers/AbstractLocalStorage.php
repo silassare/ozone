@@ -253,6 +253,15 @@ abstract class AbstractLocalStorage implements StorageInterface
 		return $this;
 	}
 
+	/**
+	 * None: a local storage's files are served by the site itself.
+	 */
+	#[Override]
+	public function browserHosts(): array
+	{
+		return [];
+	}
+
 	#[Override]
 	public function delete(OZFile $file): bool
 	{

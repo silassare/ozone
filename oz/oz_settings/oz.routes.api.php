@@ -15,6 +15,7 @@ use OZONE\Core\Access\Services\AccessRightsService;
 use OZONE\Core\Auth\Services\AccountRecovery;
 use OZONE\Core\Auth\Services\AuthorizationService;
 use OZONE\Core\Auth\Services\EmailOwnershipVerificationService;
+use OZONE\Core\Auth\Services\IdentitySignIn;
 use OZONE\Core\Auth\Services\Login;
 use OZONE\Core\Auth\Services\Logout;
 use OZONE\Core\Auth\Services\Passkeys;
@@ -45,6 +46,7 @@ return [
 	TwoFactorSetup::class                    => true,
 	Sessions::class                          => true,
 	Passkeys::class                          => true,
+	IdentitySignIn::class                    => true,
 	AccountRecovery::class                   => true,
 	AuthorizationService::class              => true,
 	PhoneOwnershipVerificationService::class => true,

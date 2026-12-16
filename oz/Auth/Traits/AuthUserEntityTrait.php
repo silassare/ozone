@@ -53,7 +53,7 @@ trait AuthUserEntityTrait
 		];
 	}
 
-	public function getAuthPassword(): string
+	public function getAuthPassword(): ?string
 	{
 		return $this->getPass();
 	}
@@ -139,8 +139,8 @@ trait AuthUserEntityTrait
 
 		$pass = $this->getPass();
 
-		// we should not store non-hashed password
-		if (!Password::isHash($pass)) {
+		// we should not store non-hashed password; null is no password at all
+		if (null !== $pass && !Password::isHash($pass)) {
 			$pass = Password::hash($pass);
 			$this->setPass($pass);
 

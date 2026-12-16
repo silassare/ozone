@@ -936,6 +936,52 @@ oz_sessions OZONE\Core\Db\OZSession
   setCreatedAT(string|int $created_at): static
   getUpdatedAT(): string
   setUpdatedAT(string|int $updated_at): static
+oz_user_identities OZONE\Core\Db\OZUserIdentity
+  const TABLE_NAME = 'oz_user_identities'
+  const TABLE_NAMESPACE = 'OZONE\\Core\\Db'
+  const COL_ID = 'identity_id'
+  const COL_OWNER_ID = 'identity_owner_id'
+  const COL_OWNER_TYPE = 'identity_owner_type'
+  const COL_PROVIDER = 'identity_provider'
+  const COL_SUBJECT = 'identity_subject'
+  const COL_EMAIL = 'identity_email'
+  const COL_LAST_USED_AT = 'identity_last_used_at'
+  const COL_CREATED_AT = 'identity_created_at'
+  const COL_UPDATED_AT = 'identity_updated_at'
+  prop id: ?string <- string|int|null
+  prop owner_id: string <- string
+  prop owner_type: string <- string
+  prop provider: string <- string
+  prop subject: string <- string
+  prop email: ?string <- ?string
+  prop last_used_at: ?string <- string|int|null
+  prop created_at: string <- string|int
+  prop updated_at: string <- string|int
+  __construct(bool $is_new = true, bool $strict = true)
+  static new(bool $is_new = true, bool $strict = true): static
+  static crud(): OZONE\Core\Db\OZUserIdentitiesCrud
+  static ctrl(): OZONE\Core\Db\OZUserIdentitiesController
+  static qb(): OZONE\Core\Db\OZUserIdentitiesQuery
+  static results(Gobl\DBAL\Queries\QBSelect $query): OZONE\Core\Db\OZUserIdentitiesResults
+  static table(): Gobl\DBAL\Table
+  getID(): ?string
+  setID(string|int|null $id): static
+  getOwnerID(): string
+  setOwnerID(string $owner_id): static
+  getOwnerType(): string
+  setOwnerType(string $owner_type): static
+  getProvider(): string
+  setProvider(string $provider): static
+  getSubject(): string
+  setSubject(string $subject): static
+  getEmail(): ?string
+  setEmail(?string $email): static
+  getLastUsedAT(): ?string
+  setLastUsedAT(string|int|null $last_used_at): static
+  getCreatedAT(): string
+  setCreatedAT(string|int $created_at): static
+  getUpdatedAT(): string
+  setUpdatedAT(string|int $updated_at): static
 oz_usernames OZONE\Core\Db\OZUsername
   const TABLE_NAME = 'oz_usernames'
   const TABLE_NAMESPACE = 'OZONE\\Core\\Db'
@@ -1006,7 +1052,7 @@ oz_users OZONE\Core\Db\OZUser
   prop email: string <- string
   prop gender: string <- string
   prop birth_date: string <- string|int
-  prop pass: string <- string
+  prop pass: ?string <- ?string
   prop data: PHPUtils\Store\Map <- PHPUtils\Store\Map|Gobl\DBAL\Types\Utils\JsonPatch|array
   prop pic: ?OZONE\Core\Columns\ValidatedFile <- ?OZONE\Core\Columns\ValidatedFile
   prop is_valid: bool <- bool
@@ -1042,8 +1088,8 @@ oz_users OZONE\Core\Db\OZUser
   setGender(string $gender): static
   getBirthDate(): string
   setBirthDate(string|int $birth_date): static
-  getPass(): string
-  setPass(string $pass): static
+  getPass(): ?string
+  setPass(?string $pass): static
   getData(): PHPUtils\Store\Map
   setData(PHPUtils\Store\Map|Gobl\DBAL\Types\Utils\JsonPatch|array $data): static
   patchData(): Gobl\DBAL\Types\Utils\JsonPatch

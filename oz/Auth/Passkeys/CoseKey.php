@@ -13,7 +13,9 @@ declare(strict_types=1);
 
 namespace OZONE\Core\Auth\Passkeys;
 
+use OZONE\Core\Crypt\Jose\PublicKey;
 use OZONE\Core\Exceptions\RuntimeException;
+use Throwable;
 
 /**
  * A credential's public key, as COSE writes it (RFC 9052, RFC 9053), turned into what OpenSSL
@@ -40,12 +42,6 @@ final readonly class CoseKey
 	private const int KTY_EC2   = 2;
 	private const int KTY_RSA   = 3;
 	private const int CRV_P256  = 1;
-
-	/** The DER head of a P-256 public key's SubjectPublicKeyInfo, up to its uncompressed point. */
-	private const string P256_SPKI_HEAD = '3059301306072a8648ce3d020106082a8648ce3d030107034200';
-
-	/** rsaEncryption's AlgorithmIdentifier, with its NULL parameters. */
-	private const string RSA_ALGORITHM = '300d06092a864886f70d0101010500';
 
 	private function __construct(public int $algorithm, public string $pem) {}
 
@@ -81,24 +77,18 @@ final readonly class CoseKey
 				throw new RuntimeException('OZ_PASSKEY_KEY_INVALID');
 			}
 
-			return new self(self::ALG_ES256, self::pem(\hex2bin(self::P256_SPKI_HEAD) . "\x04" . $x . $y));
+			return new self(self::ALG_ES256, PublicKey::p256($x, $y)->pem);
 		}
 
 		if (self::KTY_RSA === $kty && self::ALG_RS256 === $alg) {
-			$n = self::bytes($map, -1);
-			$e = self::bytes($map, -2);
-
 			// 2048 bits at least, as every authenticator that offers RS256 makes them.
-			if (\strlen(\ltrim($n, "\0")) < 256 || '' === \ltrim($e, "\0")) {
-				throw new RuntimeException('OZ_PASSKEY_KEY_INVALID');
+			try {
+				$key = PublicKey::rsa(self::bytes($map, -1), self::bytes($map, -2));
+			} catch (Throwable $t) {
+				throw new RuntimeException('OZ_PASSKEY_KEY_INVALID', null, $t);
 			}
 
-			$key = self::der(0x30, self::integer($n) . self::integer($e));
-
-			return new self(
-				self::ALG_RS256,
-				self::pem(self::der(0x30, \hex2bin(self::RSA_ALGORITHM) . self::der(0x03, "\0" . $key)))
-			);
+			return new self(self::ALG_RS256, $key->pem);
 		}
 
 		throw new RuntimeException('OZ_PASSKEY_KEY_UNSUPPORTED');
@@ -152,40 +142,5 @@ final readonly class CoseKey
 		}
 
 		return $value->bytes;
-	}
-
-	/**
-	 * A DER INTEGER of an unsigned big-endian number: its leading zeros dropped, one put back where
-	 * the first bit would make it negative.
-	 */
-	private static function integer(string $unsigned): string
-	{
-		$value = \ltrim($unsigned, "\0");
-
-		if ('' === $value || \ord($value[0]) > 0x7F) {
-			$value = "\0" . $value;
-		}
-
-		return self::der(0x02, $value);
-	}
-
-	private static function der(int $tag, string $content): string
-	{
-		$length = \strlen($content);
-
-		if ($length < 0x80) {
-			return \chr($tag) . \chr($length) . $content;
-		}
-
-		$bytes = \ltrim(\pack('N', $length), "\0");
-
-		return \chr($tag) . \chr(0x80 | \strlen($bytes)) . $bytes . $content;
-	}
-
-	private static function pem(string $der): string
-	{
-		$body = \chunk_split(\base64_encode($der), 64, "\n");
-
-		return "-----BEGIN PUBLIC KEY-----\n" . $body . "-----END PUBLIC KEY-----\n";
 	}
 }

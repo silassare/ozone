@@ -88,6 +88,16 @@ interface StorageInterface
 	public function serve(OZFile $file, Response $response): Response;
 
 	/**
+	 * The hosts a browser reaches this storage's files at, where it reads one from the storage
+	 * rather than through the site (a public file's address, a redirection to a file served): each
+	 * as a URL's host writes it, lowercase, with its port where it is not the scheme's. Empty for a
+	 * storage whose files only the site serves.
+	 *
+	 * @return list<string>
+	 */
+	public function browserHosts(): array;
+
+	/**
 	 * Writes data to the given file, this should overwrite the file content.
 	 */
 	public function write(OZFile $file, FileStream|string $content): static;

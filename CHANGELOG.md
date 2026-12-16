@@ -2,6 +2,14 @@
 
 ### Breaking changes
 
+- **An auth user may have no password**: `AuthUserInterface::getAuthPassword()` answers `?string`,
+  and the `pass` column of OZone's user table and of every table `AuthUsersRepository::
+  makeAuthUserTable()` builds is nullable, so an account made by signing in with an external
+  identity holds none. A user with no password is never signed in by one (checked against the dummy
+  hash, at the same cost), sets a first one without a current one (`Password::actionEditOwnPass()`,
+  `AuthUsers::updatePassword()`), and must set one before turning two-factor sign-in off. A project
+  migrates with `oz migrations create`, then `oz migrations run`; a table of its own implementing
+  `AuthUserInterface` declares `pass` nullable and answers null where it has none.
 - **A person's own access rights are resolved before their roles'**, at every level of the key
   (`AccessRights::of()`, and so `can()` and `decide()`): the person's `projects.*` refused refuses
   `projects.read` a role gives, and their `projects.read` given beats a role's `projects.*` refused;
@@ -570,6 +578,57 @@
 
 ### Added
 
+- **Sign in with an external identity** (OpenID Connect, plus GitHub's OAuth 2.0):
+  `IdentitySignIn` serves `/auth/identity/providers`, `/:provider/start` (a `next` address the
+  redirect policy allows, an `intent` of `sign-in` or `link`, a user type), `/:provider/callback`
+  (GET, and POST for a provider answering by form, such as Apple), `/result` (once), `/sign-up` and
+  `/link`, and `/auth/identities` lists and removes the signed-in user's links. A flow carries a
+  state, a nonce and a PKCE verifier kept in the session for `OZ_IDENTITY_FLOW_LIFETIME`; an ID
+  token is checked for its signature (RS256 or ES256, from the provider's keys), issuer, audience
+  (and authorized party when there are several), expiry and nonce. Providers are declared in
+  `oz.auth.identity.providers` (`OidcIdentityProvider`, `GoogleIdentityProvider`,
+  `AppleIdentityProvider` signing its client secret, `GitHubIdentityProvider`, or a class of the
+  project implementing `IdentityProviderInterface`); they are called through `HttpClient`, over
+  https only, a provider on this machine or its network only when the project allows its host
+  (`IdentityHttp`). Links are rows of `oz_user_identities` (provider, subject, owner),
+  linked and unlinked with `IdentityLinked` and `IdentityUnlinked`. Per auth user type,
+  `OZ_IDENTITY_ACCOUNTS` says whether an unknown identity may create an account (`create`, only for
+  a type in `OZ_AUTH_USER_SIGN_UP_TYPES`) or must be linked by a signed-in user first (`link`, the
+  default), and `OZ_IDENTITY_MATCHING` what an email address an account already holds does:
+  `never` (refused, the default), `ask` (the person signs in to that account to link it, with a
+  token bound to it) or `verified_email` (linked, only for a type whose sign-up proves the email
+  address and nothing else); a setting breaking those is refused where it is read, and `oz doctor`
+  reports it. Removing a passkey or a link that is an account's last way to sign in is refused
+  (`AuthUsers::waysIn()`, `OZ_AUTH_LAST_WAY_IN`).
+- **One client for the calls the server makes out**: `HttpClient` (`request()`, answering an
+  `HttpClientResponse`) resolves the host of each call and of each redirection it follows
+  (`max_redirects`, none by default), refuses it unless every address it resolves to is public, and
+  connects to one of those addresses, so a name cannot resolve elsewhere between the check and the
+  call; TLS is checked against the host name. `AddressGuard` refuses loopback, private,
+  carrier-grade NAT, link-local, unique local, multicast, reserved and documentation addresses, in
+  IPv4 and IPv6, an IPv6 address carrying an IPv4 one judged by that one too, and an address
+  written another way (`2130706433`, `127.1`) judged by what it resolves to;
+  `AddressGuard::REFUSED_RANGES` is the list, for a program judging addresses itself. A project
+  allows a host or a range with `OZ_HTTP_CLIENT_ALLOWED_PRIVATE` (`oz.http.client`, with
+  `OZ_HTTP_CLIENT_TIMEOUT` and `OZ_HTTP_CLIENT_MAX_BODY`); `https_only` refuses plain http but to
+  such a host.
+- **`AuthUserSignedUp`**: dispatched when a visitor makes their own account, once it is written,
+  with the request, the new user's selector and what proved their identifier (the verification
+  provider's name, `identity:<provider>` for an external identity whose email address it verified,
+  or null); not for an account made otherwise.
+- **JOSE**: `Jwt` signs and parses compact JSON Web Tokens (RS256 and ES256 only; `none`, HMAC and
+  critical extensions refused) and checks their times; `PublicKey` and `PrivateKey` read and write
+  PEM and JSON Web Keys and give the RFC 7638 thumbprint; `JsonWebKeySet` keeps the keys it can
+  check with and never guesses one of several. `Base64Url` encodes and decodes strictly; passkeys
+  and QR codes use it and `PublicKey` in place of their own copies.
+- **A storage says the hosts a browser reaches its files at**: `StorageInterface::browserHosts()`
+  (host, lowercase, with a port that is not the scheme's own), empty for a local storage, a MinIO
+  storage's from its public endpoint.
+- **A mail carries files**: `MailMessage::attach()` takes an `OZFile` or its id; the files reach the
+  transport in `RenderedMessage::$attachments`, read when the message is delivered, queued or not,
+  and `LogTransport` writes their names. Together they weigh at most
+  `OZ_MESSAGING_ATTACHMENTS_MAX_SIZE` (10 MiB; 0 for no limit): a message over it, or naming a file
+  that does not exist, is refused before anything is recorded.
 - **`/access-rights/me` answers every reader, signed in or not** (`AccessRightsService::forReader()`):
   an anonymous reader gets an empty `list` (they hold no right, and are not told the registered
   actions) and the `tables` their grants open something of. A private table, and one letting the
@@ -643,6 +702,11 @@
   (`OZ_HTML_TO_PDF`, `HtmlToPdfInterface`): dompdf by default (`DompdfHtmlToPdf`, in PHP, the
   `dompdf/dompdf` package a `suggest`), or `ProgramHtmlToPdf`, which hands the HTML to a program of
   `oz.programs` (`OZ_HTML_TO_PDF_PROGRAM`), such as a headless browser a project or a plugin declares.
+  `ProgramHtmlToPdf` takes members to add to every request beside `html` and `page` (`$extra`, such
+  as what the program may reach), so a converter wrapping it sends them without its own call and
+  check; naming `html`, `page` or `base` there is refused (`ProgramHtmlToPdf::RESERVED`). Its
+  `$base`, an absolute http or https address, is sent as `base`, the address the program reads the
+  document's relative addresses against.
 - **`schemas/column-types.schema.json`**: the JSON Schema of the options of OZone's column types
   (email, phone, username, password, url, cc2, gender, file), beside gobl's schema of the rest, held
   to the type classes by a test.

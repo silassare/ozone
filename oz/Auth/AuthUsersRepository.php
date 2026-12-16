@@ -182,10 +182,12 @@ final class AuthUsersRepository implements AuthUsersRepositoryInterface
 				->setMetaKey('api.doc.description', 'The birth date of the auth user');
 		}
 
-		$tb->column('pass', new TypePassword())
+		// Null for an auth user who signs in another way (a passkey, an external identity): no
+		// password then signs them in, and their first one is set without a current one.
+		$tb->column('pass', new TypePassword()->nullable())
 			->setMetaKey(PersonalData::META, PersonalData::SECRET->value)
 			->setMetaKey('field.label', 'Password')
-			->setMetaKey('api.doc.description', 'The password of the auth user');
+			->setMetaKey('api.doc.description', 'The password of the auth user, null when they have none');
 
 		$tb->map('data')->default([])
 			->setMetaKey('field.label', 'Data')

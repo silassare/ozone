@@ -21,6 +21,7 @@ use OZONE\Core\App\Context;
 use OZONE\Core\App\Keys;
 use OZONE\Core\App\Service;
 use OZONE\Core\App\Settings;
+use OZONE\Core\Crypt\Base64Url;
 use OZONE\Core\Exceptions\NotFoundException;
 use OZONE\Core\Exceptions\RuntimeException;
 use OZONE\Core\Forms\Form;
@@ -244,7 +245,7 @@ final class QRCode extends Service
 			self::QR_CODE_EXP => (string) $exp,
 		];
 		$query  = [
-			self::QR_CODE_DATA   => \rtrim(\strtr(\base64_encode($data), '+/', '-_'), '='),
+			self::QR_CODE_DATA   => Base64Url::encode($data),
 			self::QR_CODE_SIZE   => (string) $size,
 			self::QR_CODE_MARGIN => (string) $margin,
 		];
@@ -283,10 +284,10 @@ final class QRCode extends Service
 
 		$size   = (int) $size;
 		$margin = (int) $margin;
-		$data   = \base64_decode(\strtr($raw, '-_', '+/'), true);
+		$data   = Base64Url::decode($raw);
 
 		if (
-			false === $data
+			null === $data
 			|| !self::inBounds($size, $margin)
 			|| !\hash_equals(self::sign($data, (int) $exp, $size, $margin), $sig)
 		) {

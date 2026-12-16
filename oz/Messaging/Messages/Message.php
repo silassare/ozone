@@ -58,6 +58,9 @@ class Message
 	protected ?string $scope    = null;
 	protected bool $sync        = false;
 
+	/** @var list<string> the ids of the files sent with it (`oz_files`) */
+	protected array $attachments = [];
+
 	/**
 	 * Message constructor.
 	 *
@@ -241,6 +244,16 @@ class Message
 	public function isSync(): bool
 	{
 		return $this->sync;
+	}
+
+	/**
+	 * The ids of the files sent with it (`oz_files`), empty for a channel that sends none.
+	 *
+	 * @return list<string>
+	 */
+	public function getAttachments(): array
+	{
+		return $this->attachments;
 	}
 
 	/**

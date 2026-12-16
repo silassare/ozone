@@ -13,6 +13,8 @@ declare(strict_types=1);
 
 namespace OZONE\Core\Messaging;
 
+use OZONE\Core\Db\OZFile;
+
 /**
  * Class RenderedMessage.
  *
@@ -25,15 +27,28 @@ final readonly class RenderedMessage
 	/**
 	 * RenderedMessage constructor.
 	 *
-	 * @param string      $text    the text, folded to GSM 03.38 when the channel asks for it
-	 * @param null|string $html    the HTML part
-	 * @param null|string $subject the subject, translated
+	 * @param string       $text        the text, folded to GSM 03.38 when the channel asks for it
+	 * @param null|string  $html        the HTML part
+	 * @param null|string  $subject     the subject, translated
+	 * @param list<OZFile> $attachments the files sent with it, each read from its storage
+	 *                                  (`FS::getStorage($file->getStorage())->getStream($file)`)
 	 */
 	public function __construct(
 		public string $text,
 		public ?string $html = null,
 		public ?string $subject = null,
+		public array $attachments = [],
 	) {}
+
+	/**
+	 * The same message, with files sent with it.
+	 *
+	 * @param list<OZFile> $attachments
+	 */
+	public function withAttachments(array $attachments): self
+	{
+		return new self($this->text, $this->html, $this->subject, $attachments);
+	}
 
 	/**
 	 * Whether there is an HTML part.

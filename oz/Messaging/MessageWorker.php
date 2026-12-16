@@ -36,18 +36,20 @@ final class MessageWorker implements WorkerInterface
 	/**
 	 * MessageWorker constructor.
 	 *
-	 * @param string               $message_id the `oz_messages` record
-	 * @param array<string, mixed> $data       the data the templates are rendered with
-	 * @param null|string          $subject    the subject, a lang key or a text
-	 * @param null|string          $scope      the scope it is drawn in, resolved when it was sent; null
-	 *                                         for the one in use, as a job queued before scopes were
-	 *                                         carried is drawn
+	 * @param string               $message_id  the `oz_messages` record
+	 * @param array<string, mixed> $data        the data the templates are rendered with
+	 * @param null|string          $subject     the subject, a lang key or a text
+	 * @param null|string          $scope       the scope it is drawn in, resolved when it was sent; null
+	 *                                          for the one in use, as a job queued before scopes were
+	 *                                          carried is drawn
+	 * @param list<string>         $attachments the ids of the files sent with it (`oz_files`)
 	 */
 	public function __construct(
 		private readonly string $message_id,
 		private readonly array $data,
 		private readonly ?string $subject,
 		private readonly ?string $scope = null,
+		private readonly array $attachments = [],
 	) {
 		$this->result = new JSONResult();
 	}
@@ -82,7 +84,7 @@ final class MessageWorker implements WorkerInterface
 		// The try count includes this attempt (JobsManager counts it before work()).
 		$last = $job_contract->getTryCount() >= $job_contract->getRetryMax();
 
-		Messenger::attempt($record, $this->data, $this->subject, $last, $this->scope);
+		Messenger::attempt($record, $this->data, $this->subject, $last, $this->scope, $this->attachments);
 
 		$this->result->setDone()->setData([
 			'message_id' => $this->message_id,
@@ -102,7 +104,8 @@ final class MessageWorker implements WorkerInterface
 			(string) $payload['message_id'],
 			(array) ($payload['data'] ?? []),
 			null === $subject ? null : (string) $subject,
-			null === $scope ? null : (string) $scope
+			null === $scope ? null : (string) $scope,
+			\array_values(\array_map(\strval(...), (array) ($payload['attachments'] ?? [])))
 		);
 	}
 
@@ -110,10 +113,11 @@ final class MessageWorker implements WorkerInterface
 	public function getPayload(): array
 	{
 		return [
-			'message_id' => $this->message_id,
-			'data'       => $this->data,
-			'subject'    => $this->subject,
-			'scope'      => $this->scope,
+			'message_id'  => $this->message_id,
+			'data'        => $this->data,
+			'subject'     => $this->subject,
+			'scope'       => $this->scope,
+			'attachments' => $this->attachments,
 		];
 	}
 

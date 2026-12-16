@@ -270,6 +270,20 @@ final class MinioStorage implements StorageInterface
 		return $this->replace($file, $this->concat($file, $data, false));
 	}
 
+	/**
+	 * The host of the bucket's objects at the endpoint this storage hands a browser: the public one
+	 * (`OZ_MINIO_PUBLIC_ENDPOINT`) when set, else its own, the bucket in the host where the client
+	 * addresses it so.
+	 */
+	#[Override]
+	public function browserHosts(): array
+	{
+		$uri  = Uri::createFromString($this->client->objectUrl($this->bucket, $this->key('x'), self::publicEndpoint()));
+		$port = $uri->getPort();
+
+		return [\strtolower($uri->getHost()) . (null === $port ? '' : ':' . $port)];
+	}
+
 	#[Override]
 	public function delete(OZFile $file): bool
 	{

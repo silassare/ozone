@@ -274,6 +274,15 @@ final class VerificationFlowsTest extends TestCase
 		self::assertSame('OZ_USER_SIGN_UP_SUCCESS', $data['msg'] ?? null, $body);
 		self::assertSame($email, $data['data']['user_email'] ?? null, $body);
 
+		// The sign-up's event, with what proved the address, once.
+		$events = \file(self::$projects[$project]->getPath() . '/sign-ups.jsonl', \FILE_IGNORE_NEW_LINES) ?: [];
+
+		self::assertCount(1, $events);
+		self::assertSame([
+			'user'      => ['auth_user_type' => 'user', 'auth_user_id' => (string) $data['data']['user_id']],
+			'proved_by' => 'auth:provider:email:verify',
+		], \json_decode($events[0], true));
+
 		[$status, $body] = $this->request($project, 'POST', '/signup', ['display_name' => 'John Again'] + $sign_up);
 
 		self::assertSame(404, $status, $body);
@@ -434,6 +443,12 @@ final class VerificationFlowsTest extends TestCase
 			'namespace' => $ns,
 		]);
 		$project->setSetting('oz.routes.api', "{$ns}\\SignInPageRoutesProvider", true);
+
+		$project->writeFileFromStub('SignUpEventRecorder', 'app/SignUpEventRecorder.php', [
+			'namespace' => $ns,
+			'file'      => $path . '/sign-ups.jsonl',
+		]);
+		$project->setSetting('oz.boot', "{$ns}\\SignUpEventRecorder", true);
 		$project->setSetting('oz.auth', 'OZ_AUTH_SIGN_IN_ROUTE', 'app:sign-in');
 
 		$project->oz('db', 'build', '--build-all', '--class-only')->mustRun();

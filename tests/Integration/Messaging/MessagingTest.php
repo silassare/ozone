@@ -364,6 +364,42 @@ final class MessagingTest extends TestCase
 	}
 
 	/**
+	 * A mail's files reach its transport, read from their storage when it is delivered; files
+	 * weighing more than the setting allows are refused before anything is recorded.
+	 */
+	#[DataProvider('provideDbConfig')]
+	public function testAMailSendsItsFilesWithinTheLimit(DbTestConfig $config): void
+	{
+		$answer = self::send($config, [
+			'channel'  => 'mail',
+			'template' => 'test.hello',
+			'to'       => ['files@example.com'],
+			'data'     => ['name' => 'Fay'],
+			'sync'     => true,
+			'attach'   => [['invoice.txt', 'Invoice 42'], ['terms.txt', 'Terms']],
+		]);
+
+		self::assertSame('sent', $answer['records'][0]['status'], \json_encode($answer));
+		self::assertSame(
+			[['name' => 'invoice.txt', 'content' => 'Invoice 42'], ['name' => 'terms.txt', 'content' => 'Terms']],
+			self::delivery($config, $answer['records'][0]['id'])['attachments']
+		);
+
+		$count  = \count(self::records($config));
+		$answer = self::send($config, [
+			'channel'         => 'mail',
+			'template'        => 'test.hello',
+			'to'              => ['files@example.com'],
+			'sync'            => true,
+			'attachments_max' => 9,
+			'attach'          => [['big.txt', 'ten bytes!']],
+		]);
+
+		self::assertStringContainsString('OZ_MESSAGING_ATTACHMENTS_MAX_SIZE', (string) ($answer['error'] ?? ''));
+		self::assertCount($count, self::records($config), 'nothing is recorded');
+	}
+
+	/**
 	 * The default transport writes the message to the log, outside production.
 	 */
 	#[DataProvider('provideDbConfig')]
