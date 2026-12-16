@@ -570,6 +570,12 @@
 
 ### Added
 
+- **`/access-rights/me` answers every reader, signed in or not** (`AccessRightsService::forReader()`):
+  an anonymous reader gets an empty `list` (they hold no right, and are not told the registered
+  actions) and the `tables` their grants open something of. A private table, and one letting the
+  reader do nothing, is never listed, signed in or not. The answer is sent `Cache-Control: private,
+  no-store`.
+
 - **A column the server fills is marked so, and left out of every create form**: its meta
   `server_filled: true` (`ServerFilled::META`, read on the column or its type, as
   `PersonalData` is) keeps it out of `create_one`'s declared form and of the `create_one` writable

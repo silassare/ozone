@@ -18,6 +18,7 @@ use Gobl\DBAL\Types\TypeString;
 use Override;
 use OZONE\Core\Access\AtomicActionsRegistry;
 use OZONE\Core\Access\RoleRights;
+use OZONE\Core\App\Context;
 use OZONE\Core\App\Service;
 use OZONE\Core\Auth\AuthUsers;
 use OZONE\Core\Auth\Interfaces\AccountServiceInterface;
@@ -59,27 +60,45 @@ class AccessRightsService extends Service implements AccountServiceInterface
 
 	public function readForMe(RouteInfo $ri): Response
 	{
-		// we only gets user access right with through this auth method as this auth method could be scoped
-		$userAccessRights = auth($ri->getContext())->getAccessRights();
+		$this->json()->setData(self::forReader($ri->getContext()));
 
-		$context = $ri->getContext();
-		$tables  = [];
+		// The reader's own answer: never kept by a cache, nor served to another session.
+		return $this->respond()->withHeader('Cache-Control', 'private, no-store');
+	}
 
-		// What each table with a handler lets this reader do, as the rules and rights decide it.
+	/**
+	 * What the reader of `$context` may do, signed in or not.
+	 *
+	 * - `list`: their access rights, as the authentication method reads them (a scoped one capped);
+	 *   empty for an anonymous reader, who holds none (a right is only asked of a signed-in reader)
+	 *   and is not told the registered actions;
+	 * - `tables`: per table a handler was built for, what its rules and the reader's rights let them
+	 *   do ({@see RESTFulService::capabilitiesOf()}). A private table is never listed, nor one that
+	 *   lets the reader do nothing: its name says nothing the reader can use.
+	 *
+	 * @return array{list: array, tables: array<string, array>}
+	 */
+	public static function forReader(Context $context): array
+	{
+		// Through this authentication method alone, as it may be scoped.
+		$list   = $context->hasAuthenticatedUser() ? AtomicActionsRegistry::read(auth($context)->getAccessRights()) : [];
+		$tables = [];
+
 		foreach (BaseHandler::tables() as $table_name) {
+			if (db()->getTable($table_name)?->isPrivate() ?? true) {
+				continue;
+			}
+
 			$capabilities = RESTFulService::capabilitiesOf($table_name, $context);
 
-			if (null !== $capabilities) {
-				$tables[$table_name] = $capabilities;
+			if (null === $capabilities || [] === \array_diff($capabilities['actions'], [BaseHandler::REACH_NONE])) {
+				continue;
 			}
+
+			$tables[$table_name] = $capabilities;
 		}
 
-		$this->json()->setData([
-			'list'   => AtomicActionsRegistry::read($userAccessRights),
-			'tables' => $tables,
-		]);
-
-		return $this->respond();
+		return ['list' => $list, 'tables' => $tables];
 	}
 
 	/**
@@ -300,7 +319,8 @@ class AccessRightsService extends Service implements AccountServiceInterface
 	public static function registerRoutes(Router $router): void
 	{
 		$router->group('/access-rights', static function (Router $router): void {
-			$router->get('/me', static fn (RouteInfo $ri) => new self($ri)->readForMe($ri))->name(self::ROUTE_READ_ME)->withAuthenticatedUser();
+			// Every reader, signed in or not: what an anonymous one may do is theirs to know too.
+			$router->get('/me', static fn (RouteInfo $ri) => new self($ri)->readForMe($ri))->name(self::ROUTE_READ_ME);
 
 			$router->get('/read', static fn (RouteInfo $ri) => new self($ri)->readAsAdmin($ri))
 				->name(self::ROUTE_READ_AS_ADMIN)

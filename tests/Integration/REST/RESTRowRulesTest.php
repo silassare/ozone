@@ -402,6 +402,32 @@ final class RESTRowRulesTest extends TestCase
 	}
 
 	/**
+	 * An anonymous reader is answered too: no rights, no table their grants open nothing of, and
+	 * an answer no cache keeps.
+	 */
+	#[DataProvider('provideDbConfig')]
+	public function testAnAnonymousReaderIsToldWhatTheyMayDo(DbTestConfig $config): void
+	{
+		[$status, $json, $headers] = self::raw($config, 'GET', '/access-rights/me', null, []);
+
+		self::assertSame(200, $status, \json_encode($json));
+		self::assertSame([], $json['data']['list'] ?? null, \json_encode($json));
+		// Every grant of the boards and the cards is for a signed-in reader.
+		self::assertSame([], $json['data']['tables'] ?? null, \json_encode($json));
+
+		$cache = '';
+
+		foreach ($headers as $header) {
+			if (\preg_match('~^Cache-Control:\s*(.+)$~i', $header, $m)) {
+				$cache = \trim($m[1]);
+			}
+		}
+
+		self::assertStringContainsString('no-store', $cache);
+		self::assertStringContainsString('private', $cache);
+	}
+
+	/**
 	 * Nobody signed in, no grant is theirs.
 	 */
 	#[DataProvider('provideDbConfig')]
