@@ -90,7 +90,7 @@ final class ActingAs
 		}
 
 		$granted_by = $method->user();
-		$refusal    = self::whyNot($granted_by, $user);
+		$refusal    = self::refusalOf($granted_by, $user);
 
 		if (null !== $refusal) {
 			throw new ForbiddenException('OZ_AUTH_ACTING_AS_MORE_POWER', ['_reason' => $refusal]);
@@ -146,7 +146,7 @@ final class ActingAs
 	 */
 	public static function mayActAs(AuthUserInterface $by, AuthUserInterface $as): bool
 	{
-		return null === self::whyNot($by, $as);
+		return null === self::refusalOf($by, $as);
 	}
 
 	/**
@@ -158,9 +158,10 @@ final class ActingAs
 	}
 
 	/**
-	 * Why a user may not act as another ({@see self::mayActAs()}), null when they may.
+	 * Why a user may not act as another ({@see self::mayActAs()}), as a sentence, null when they may:
+	 * the reason a refused grant carries.
 	 */
-	private static function whyNot(AuthUserInterface $by, AuthUserInterface $as): ?string
+	public static function refusalOf(AuthUserInterface $by, AuthUserInterface $as): ?string
 	{
 		$super = RolesUtils::superAdmin();
 
@@ -192,7 +193,7 @@ final class ActingAs
 			if (!$ok) {
 				return \sprintf(
 					'The user holds the role "%s", which the one acting as them neither holds nor outweighs.',
-					(string) $role->value
+					$role->value
 				);
 			}
 		}

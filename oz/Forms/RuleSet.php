@@ -13,8 +13,10 @@ declare(strict_types=1);
 
 namespace OZONE\Core\Forms;
 
+use Closure;
 use Gobl\DBAL\Operator;
 use Gobl\DBAL\Types\Interfaces\TypeInterface;
+use LogicException;
 use Override;
 use OZONE\Core\Exceptions\RuntimeException;
 use OZONE\Core\Forms\Enums\RuleOperator;
@@ -56,6 +58,11 @@ use PHPUtils\Traits\ArrayCapableTrait;
 class RuleSet implements ArrayCapableInterface
 {
 	use ArrayCapableTrait;
+
+	/**
+	 * How deep rule sets read from an array nest ({@see self::fromArray()}).
+	 */
+	public const int FROM_ARRAY_DEPTH_MAX = 64;
 
 	/**
 	 * @var list<Rule|RuleSet>
@@ -338,30 +345,45 @@ class RuleSet implements ArrayCapableInterface
 	{
 		$data = $ctx->dataFor($this->t_data_type);
 
-		$this->t_violation = null;
+		return $this->walk(
+			static fn (Rule $rule): bool => $rule->evaluate($data, $ctx),
+			static fn (self $set): bool => $set->check($ctx)
+		);
+	}
 
-		if (RuleSetCondition::AND === $this->t_condition) {
-			return \array_all(
-				$this->t_children,
-				fn (mixed $child): bool => $this->evaluateChild($child, $ctx, $data)
-			);
-		}
+	/**
+	 * Evaluates all children against plain data, with no form: a row's values, an event's. The
+	 * same operators as {@see self::check()}; the data type is not read, since there is no raw and
+	 * clean pair, only the data given. A field ref is a path into it (`order.total`).
+	 * After calling this method, use {@see self::getViolation()} to inspect any failure.
+	 *
+	 * @param array<array-key, mixed>|Store $data
+	 *
+	 * @throws LogicException when a rule's value is computed from a form ({@see AsyncValue})
+	 */
+	public function matches(array|Store $data): bool
+	{
+		$store = $data instanceof Store ? $data : new Store($data);
 
-		// OR: pass on first match
-		if (empty($this->t_children)) {
-			return true;
-		}
+		return $this->walk(
+			static fn (Rule $rule): bool => $rule->evaluateOver($store),
+			static fn (self $set): bool => $set->matches($store)
+		);
+	}
 
-		foreach ($this->t_children as $child) {
-			if ($this->evaluateChild($child, $ctx, $data, true)) {
-				return true;
-			}
-		}
-
-		// $this->t_violation already holds the last failing child's violation
-		// (evaluateChild with reset_violation=true updates it on each iteration).
-
-		return false;
+	/**
+	 * A rule set from its array form ({@see self::toArray()}): what a definition stores, to be
+	 * evaluated with {@see self::matches()}. A withheld set (`$secret`) and a value computed from a
+	 * form (`$preview`) cannot be read back; a message is a string or an {@see I18nMessage}'s array.
+	 * Nesting is bounded by {@see self::FROM_ARRAY_DEPTH_MAX}.
+	 *
+	 * @param array<array-key, mixed> $data
+	 *
+	 * @throws RuntimeException when the array is not a rule set's
+	 */
+	public static function fromArray(array $data): static
+	{
+		return static::readArray($data, 0, 'rule set');
 	}
 
 	/**
@@ -587,33 +609,183 @@ class RuleSet implements ArrayCapableInterface
 	}
 
 	/**
-	 * Evaluates a single child (Rule or RuleSet), recording any violation.
+	 * Combines the children by the condition, recording the violation: every one for AND, the first
+	 * passing one for OR (an empty OR passes), the last failing child being the violation.
 	 *
-	 * @param Store $data            this rule set's own operand source
-	 * @param bool  $reset_violation whether to reset $t_violation before evaluating (used in OR loops)
+	 * @param Closure(Rule):bool $rule_passes how a rule child is evaluated
+	 * @param Closure(self):bool $set_passes  how a nested set is evaluated
 	 */
-	private function evaluateChild(
-		Rule|self $child,
-		FormValidationContext $ctx,
-		Store $data,
-		bool $reset_violation = false
-	): bool {
-		if ($reset_violation) {
-			$this->t_violation = null;
+	private function walk(Closure $rule_passes, Closure $set_passes): bool
+	{
+		$this->t_violation = null;
+
+		if (RuleSetCondition::AND === $this->t_condition) {
+			return \array_all(
+				$this->t_children,
+				fn (Rule|self $child): bool => $this->evaluateChild($child, $rule_passes, $set_passes)
+			);
 		}
 
+		if (empty($this->t_children)) {
+			return true;
+		}
+
+		foreach ($this->t_children as $child) {
+			$this->t_violation = null;
+
+			if ($this->evaluateChild($child, $rule_passes, $set_passes)) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Evaluates a single child (Rule or RuleSet), recording any violation.
+	 *
+	 * @param Closure(Rule):bool $rule_passes
+	 * @param Closure(self):bool $set_passes
+	 */
+	private function evaluateChild(Rule|self $child, Closure $rule_passes, Closure $set_passes): bool
+	{
 		if ($child instanceof Rule) {
-			if (!$child->evaluate($data, $ctx)) {
+			if (!$rule_passes($child)) {
 				$this->t_violation = new RuleViolation($child);
 
 				return false;
 			}
-		} elseif (!$child->check($ctx)) {
+		} elseif (!$set_passes($child)) {
 			$this->t_violation = new RuleViolation($child, $child->getViolation());
 
 			return false;
 		}
 
 		return true;
+	}
+
+	/**
+	 * Reads a rule set's array form, at a depth of nesting.
+	 *
+	 * @param array<array-key, mixed> $data
+	 *
+	 * @throws RuntimeException
+	 */
+	private static function readArray(array $data, int $depth, string $at): static
+	{
+		if ($depth > self::FROM_ARRAY_DEPTH_MAX) {
+			throw new RuntimeException(
+				\sprintf('%s: rule sets nested deeper than %d.', $at, self::FROM_ARRAY_DEPTH_MAX)
+			);
+		}
+
+		if (isset($data['$secret'])) {
+			throw new RuntimeException(\sprintf('%s: a withheld rule set cannot be read back.', $at));
+		}
+
+		$condition = $data['condition'] ?? RuleSetCondition::AND->value;
+		$data_type = $data['data_type'] ?? RuleSetDataType::UNSAFE->value;
+		$condition = \is_string($condition) ? RuleSetCondition::tryFrom($condition) : null;
+		$data_type = \is_string($data_type) ? RuleSetDataType::tryFrom($data_type) : null;
+		$ref       = $data['ref'] ?? '';
+		$rules     = $data['rules'] ?? [];
+
+		if (
+			null === $condition
+			|| null === $data_type
+			|| !\is_string($ref)
+			|| !\is_array($rules)
+			|| !\array_is_list($rules)
+		) {
+			throw new RuntimeException(\sprintf('%s: not a rule set (condition, data_type, ref or rules).', $at));
+		}
+
+		$set = static::create($condition, $data_type, $ref);
+
+		foreach ($rules as $i => $entry) {
+			$where = \sprintf('%s.rules[%d]', $at, $i);
+
+			if (!\is_array($entry)) {
+				throw new RuntimeException(\sprintf('%s: neither a rule nor a rule set.', $where));
+			}
+
+			$set->t_children[] = \array_key_exists('rules', $entry) || isset($entry['$secret'])
+				? static::readArray($entry, $depth + 1, $where)
+				: self::readRule($entry, $where);
+		}
+
+		return $set;
+	}
+
+	/**
+	 * Reads a rule's array form ({@see Rule::toArray()}).
+	 *
+	 * @param array<array-key, mixed> $entry
+	 *
+	 * @throws RuntimeException
+	 */
+	private static function readRule(array $entry, string $at): Rule
+	{
+		$field_ref  = $entry['field_ref'] ?? null;
+		$operator   = \is_string($entry['rule'] ?? null) ? RuleOperator::tryFrom($entry['rule']) : null;
+		$target_ref = $entry['target_ref'] ?? null;
+		$message    = $entry['message'] ?? null;
+
+		if (!\is_string($field_ref) || '' === $field_ref) {
+			throw new RuntimeException(\sprintf('%s: a rule names its field (field_ref).', $at));
+		}
+
+		if (null === $operator) {
+			throw new RuntimeException(\sprintf(
+				'%s: "rule" is one of %s.',
+				$at,
+				\implode(', ', \array_map(static fn (RuleOperator $op): string => $op->value, RuleOperator::cases()))
+			));
+		}
+
+		if (null !== $target_ref && (!\is_string($target_ref) || '' === $target_ref)) {
+			throw new RuntimeException(\sprintf('%s: a target_ref is a field ref.', $at));
+		}
+
+		$value = null === $target_ref ? self::readValue($operator, $entry['value'] ?? null, $at) : null;
+
+		if (\is_array($message) && \is_string($message['text'] ?? null)) {
+			$message = new I18nMessage($message['text'], \is_array($message['data'] ?? null) ? $message['data'] : []);
+		} elseif (null !== $message && !\is_string($message)) {
+			throw new RuntimeException(\sprintf('%s: a message is a string or {text, data}.', $at));
+		}
+
+		return new Rule($field_ref, $operator, $value, $target_ref, $message);
+	}
+
+	/**
+	 * A rule's value as its operator takes it: a list of scalars for `in` and `not_in`, a scalar or
+	 * null otherwise; never a value computed from a form.
+	 *
+	 * @throws RuntimeException
+	 */
+	private static function readValue(RuleOperator $operator, mixed $value, string $at): mixed
+	{
+		if (\is_array($value) && \array_key_exists('$preview', $value)) {
+			throw new RuntimeException(\sprintf('%s: a value computed from a form cannot be read back.', $at));
+		}
+
+		if (RuleOperator::IN === $operator || RuleOperator::NOT_IN === $operator) {
+			if (
+				!\is_array($value)
+				|| !\array_is_list($value)
+				|| !\array_all($value, static fn (mixed $v): bool => null === $v || \is_scalar($v))
+			) {
+				throw new RuntimeException(\sprintf('%s: "%s" takes a list of scalars.', $at, $operator->value));
+			}
+
+			return $value;
+		}
+
+		if (null !== $value && !\is_scalar($value)) {
+			throw new RuntimeException(\sprintf('%s: "%s" takes a scalar.', $at, $operator->value));
+		}
+
+		return $value;
 	}
 }

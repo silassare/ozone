@@ -35,6 +35,7 @@ final class ActingAsTest extends TestCase
 	private const string USER_EMAIL    = 'jane.doe@example.com';
 	private const string USER_PASSWORD = 'Jane_Pass_42';
 	private const string OTHER_EMAIL   = 'john.doe@example.com';
+	private const string SUPER_EMAIL   = 'sam.root@example.com';
 	private const string ORIGIN        = 'http://preview.example.com';
 
 	private static ?OZTestProject $project = null;
@@ -70,7 +71,13 @@ final class ActingAsTest extends TestCase
 
 		self::seedCountry($project, 'BJ');
 
-		foreach ([['Mrs', 'Jane', self::USER_EMAIL, 'Female'], ['Mr', 'John', self::OTHER_EMAIL, 'Male']] as [$civility, $first, $email, $gender]) {
+		foreach (
+			[
+				['Mrs', 'Jane', self::USER_EMAIL, 'Female'],
+				['Mr', 'John', self::OTHER_EMAIL, 'Male'],
+				['Mr', 'Sam', self::SUPER_EMAIL, 'Male'],
+			] as [$civility, $first, $email, $gender]
+		) {
 			$project->oz(
 				'auth-users',
 				'add',
@@ -85,6 +92,8 @@ final class ActingAsTest extends TestCase
 				'--cc2=BJ',
 			)->mustRun();
 		}
+
+		$project->oz('auth-users', 'grant', '--user=' . self::SUPER_EMAIL, '--role=super-admin')->mustRun();
 
 		try {
 			[$server, , $port] = $project->startServer('api', self::$host);
@@ -135,6 +144,22 @@ final class ActingAsTest extends TestCase
 		self::assertFalse($me['scoped']);
 		self::assertSame($granted['events'][0]['acting_as']['auth_user_id'], $me['user']);
 		self::assertSame($granted['events'][0]['granted_by']['auth_user_id'], $me['acting_for']);
+	}
+
+	/**
+	 * Never as someone with more power, whatever route grants it: a super admin, by a user who is
+	 * not one, is refused with the reason.
+	 */
+	public function testAUserWithMorePowerIsRefused(): void
+	{
+		[$status, $body] = $this->request('POST', '/test-acting-as/grant', [
+			'email'  => self::SUPER_EMAIL,
+			'origin' => self::ORIGIN,
+		], $this->signIn());
+		$answer          = \json_decode($body, true);
+
+		self::assertSame(403, $status, $body);
+		self::assertSame('OZ_AUTH_ACTING_AS_MORE_POWER', $answer['msg'] ?? null, $body);
 	}
 
 	public function testAnotherOriginOrNoneIsRefused(): void

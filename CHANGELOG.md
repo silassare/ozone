@@ -578,6 +578,24 @@
 
 ### Added
 
+- **A rule set over plain data, read from its array form.** `RuleSet::fromArray()` reads what
+  `toArray()` writes (a withheld `$secret` set and a `$preview` value are refused, a value checked
+  against its operator, nesting bounded by `RuleSet::FROM_ARRAY_DEPTH_MAX`, 64), and
+  `$set->matches($data)` evaluates it over an array or a `Store` with no form: a field ref is a path
+  into the data, the violation is recorded as `check()` records it. Both go through one set of
+  operators (`Rule::evaluateOver()` and `Rule::evaluate()` share the comparison); a value computed
+  from a form (`AsyncValue`) is refused over data. Conditions stored in a definition are evaluated
+  on the server without a form and without Node.
+- **A run: who an automation or a job is, with no request.** `RunAuth::of($user, $rights, $label)`
+  is an authentication method never read from a request: scoped, capped by the rights it is
+  declared with, no session, cookie, row or sign-in event. A run as no one is a `RunAuthUser`
+  (type `run`, id the run's name, no role, exactly the declared rights); a run as a person holds
+  that person's rights capped by the declared ones. `Context::runAs($run, $fn)` puts it in force
+  for `$fn` and puts back what was before, even on a throw (`ContextAuth::runAs()` / `endRun()`,
+  nested up to `ContextAuth::RUN_DEPTH_MAX`, 16). `$run->signIn($as)` is the same run as another
+  user, refused (`OZ_AUTH_ACTING_AS_MORE_POWER`) for one with more power
+  (`ActingAs::mayActAs()`). `toPayload()` keeps it; `RunAuth::fromPayload()` rebuilds it and
+  refuses a user who is gone or no longer valid.
 - **Sign in with an external identity** (OpenID Connect, plus GitHub's OAuth 2.0):
   `IdentitySignIn` serves `/auth/identity/providers`, `/:provider/start` (a `next` address the
   redirect policy allows, an `intent` of `sign-in` or `link`, a user type), `/:provider/callback`
@@ -1572,6 +1590,13 @@
 
 ### Fixed
 
+- **Security: no one acts as a user with more power than theirs.** `ActingAs::grant()` granted an
+  authentication as any user to whoever its caller let ask, a super admin included, with that
+  user's whole rights. It now refuses (`OZ_AUTH_ACTING_AS_MORE_POWER`, 403, the reason in
+  `_reason`) unless `ActingAs::mayActAs($by, $as)`: a super admin only by a super admin; every right
+  the user holds (their own, their roles', each registered action) already allowed to the one
+  acting; every role they hold one the one acting holds or outweighs (by the roles' weights).
+  `ActingAs::refusalOf()` says why, as a sentence. Every caller gets it, whatever its own rule.
 - **A plugin tested in its own repository declares its ORM**: an enabled plugin installed in the
   project directory (its repository, where its suite builds a sandbox) left its namespace's ORM
   undeclared, taking it for the project's, so generating its classes failed with `Namespace

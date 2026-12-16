@@ -19,6 +19,7 @@ use OZONE\Core\Auth\Interfaces\AccountServiceInterface;
 use OZONE\Core\Auth\Interfaces\ActingAsAuthenticationMethodInterface;
 use OZONE\Core\Auth\Interfaces\AuthenticationMethodInterface;
 use OZONE\Core\Auth\Interfaces\AuthenticationMethodStatefulInterface;
+use OZONE\Core\Auth\Methods\RunAuth;
 use OZONE\Core\Auth\StatefulAuthenticationMethodStore;
 use OZONE\Core\Exceptions\ForbiddenException;
 use OZONE\Core\Exceptions\RuntimeException;
@@ -33,9 +34,21 @@ use Throwable;
  */
 final class ContextAuth
 {
+	/**
+	 * How deep runs nest ({@see self::runAs()}).
+	 */
+	public const int RUN_DEPTH_MAX = 16;
+
 	private ?AuthenticationMethodInterface $method = null;
 	private ?RouteInfo $route_info                 = null;
 	private bool $authenticated                    = false;
+
+	/**
+	 * The methods a run ({@see self::runAs()}) set aside, the latest last.
+	 *
+	 * @var list<null|AuthenticationMethodInterface>
+	 */
+	private array $runs_set_aside = [];
 
 	/**
 	 * ContextAuth constructor.
@@ -138,6 +151,40 @@ final class ContextAuth
 	public function forget(): void
 	{
 		$this->method = null;
+	}
+
+	/**
+	 * Puts a run in force: what reads who is authenticated reads it until {@see self::endRun()}
+	 * puts back what it set aside. Runs nest, a run signing in as another user being one more, up to
+	 * {@see self::RUN_DEPTH_MAX}: a deeper one is a run starting itself.
+	 *
+	 * @throws RuntimeException when runs are nested deeper than the bound
+	 */
+	public function runAs(RunAuth $run): void
+	{
+		if (\count($this->runs_set_aside) >= self::RUN_DEPTH_MAX) {
+			throw new RuntimeException('Runs nested too deep: a run is starting itself.', [
+				'_label' => $run->label(),
+				'_max'   => self::RUN_DEPTH_MAX,
+			]);
+		}
+
+		$this->runs_set_aside[] = $this->method;
+		$this->method           = $run;
+	}
+
+	/**
+	 * Ends the latest run, putting back what it set aside.
+	 *
+	 * @throws LogicException when no run is in force
+	 */
+	public function endRun(): void
+	{
+		if ([] === $this->runs_set_aside) {
+			throw new LogicException('No run to end.');
+		}
+
+		$this->method = \array_pop($this->runs_set_aside);
 	}
 
 	/**

@@ -16,6 +16,7 @@ namespace OZONE\Core\App;
 use OZONE\Core\Auth\AuthUsers;
 use OZONE\Core\Auth\Interfaces\AuthenticationMethodInterface;
 use OZONE\Core\Auth\Interfaces\AuthenticationMethodStatefulInterface;
+use OZONE\Core\Auth\Methods\RunAuth;
 use OZONE\Core\Auth\StatefulAuthenticationMethodStore;
 use OZONE\Core\Exceptions\BaseException;
 use OZONE\Core\Exceptions\ForbiddenException;
@@ -553,6 +554,27 @@ final class Context
 	public function navigator(): Navigator
 	{
 		return $this->navigator ??= new Navigator($this, $this->http_environment);
+	}
+
+	/**
+	 * Runs a callable as a run ({@see RunAuth}): what reads who is authenticated reads the run,
+	 * and what was in force before is put back when it returns or throws.
+	 *
+	 * @template T
+	 *
+	 * @param callable():T $fn
+	 *
+	 * @return T
+	 */
+	public function runAs(RunAuth $run, callable $fn): mixed
+	{
+		$this->auth_state->runAs($run);
+
+		try {
+			return $fn();
+		} finally {
+			$this->auth_state->endRun();
+		}
 	}
 
 	/**
