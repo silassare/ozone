@@ -79,7 +79,12 @@ final class Schedule implements Stringable
 	}
 
 	/**
-	 * Checks if the task is due to run based on the cron expression.
+	 * Checks if the task is due to run based on the cron expression, read on the clock of the
+	 * schedule's time zone ({@see self::timezone()}, the project's where none is set): `0 8 * * *`
+	 * is 08:00 there.
+	 *
+	 * Where the clock changes, a time is run once: an hour the clock repeats runs on its first pass
+	 * only, and a time the clock skips runs at the first minute after the change.
 	 *
 	 * @param int $time the timestamp to check against
 	 *
@@ -87,9 +92,35 @@ final class Schedule implements Stringable
 	 */
 	public function isDue(int $time): bool
 	{
-		$dt = new DateTime('@' . $time);
+		$zone = $this->zone();
+		$cron = new CronExpression((string) $this);
+		$now  = self::clockAt($time, $zone);
 
-		return new CronExpression((string) $this)->isDue($dt);
+		// The second pass of an hour the clock repeats: its times ran on the first.
+		if (self::clockAt($time - 3600, $zone)->format('Y-m-d H:i') === $now->format('Y-m-d H:i')) {
+			return false;
+		}
+
+		if ($cron->isDue($now)) {
+			return true;
+		}
+
+		// The first minute after the clock jumped forward: the times it skipped run now. The
+		// expression reads only the clock's fields, so a skipped time is read on a zone without one.
+		$before  = self::clockAt($time - 60, $zone);
+		$skipped = \intdiv($now->getOffset() - $before->getOffset(), 60);
+
+		if ($skipped > 0) {
+			$wall = new DateTime($before->format('Y-m-d H:i'), new DateTimeZone('UTC'));
+
+			for ($i = 1; $i <= $skipped; ++$i) {
+				if ($cron->isDue($wall->modify('+1 minute'))) {
+					return true;
+				}
+			}
+		}
+
+		return false;
 	}
 
 	/**
@@ -117,7 +148,7 @@ final class Schedule implements Stringable
 	 */
 	public function getNextRunTime(int $time_from): int
 	{
-		$dt   = new DateTime('@' . $time_from);
+		$dt   = self::clockAt($time_from, $this->zone());
 		$cron = new CronExpression((string) $this);
 
 		return $cron->getNextRunDate($dt)
@@ -485,7 +516,7 @@ final class Schedule implements Stringable
 		$this->setPosition(3, '28-31');
 
 		return $this->when(function (): bool {
-			$now = DateTimeUtils::now($this->timezone ?? DateTimeUtils::projectTimeZone());
+			$now = DateTimeUtils::now($this->zone());
 
 			return $now->getDay() === $now->endOfMonth()->getDay();
 		});
@@ -620,6 +651,24 @@ final class Schedule implements Stringable
 	}
 
 	/**
+	 * The time zone the schedule is read in: its own, or the project's.
+	 */
+	private function zone(): DateTimeZone
+	{
+		$zone = $this->timezone ?? DateTimeUtils::projectTimeZone();
+
+		return $zone instanceof DateTimeZone ? $zone : new DateTimeZone($zone);
+	}
+
+	/**
+	 * A timestamp on the clock of a time zone.
+	 */
+	private static function clockAt(int $time, DateTimeZone $zone): DateTime
+	{
+		return new DateTime('@' . $time)->setTimezone($zone);
+	}
+
+	/**
 	 * Returns a closure that checks whether the current time falls in the given interval.
 	 *
 	 * The closure is evaluated lazily: $now, $start, and $end are resolved each time
@@ -637,7 +686,7 @@ final class Schedule implements Stringable
 	private function inTimeInterval(string $startTime, string $endTime): Closure
 	{
 		return function () use ($startTime, $endTime): bool {
-			$zone  = $this->timezone ?? DateTimeUtils::projectTimeZone();
+			$zone  = $this->zone();
 			$now   = DateTimeUtils::now($zone);
 			$start = DateTimeUtils::parse($startTime, $zone);
 			$end   = DateTimeUtils::parse($endTime, $zone);

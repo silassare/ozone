@@ -1592,6 +1592,13 @@
 
 ### Fixed
 
+- **A schedule is due on the clock of its time zone.** `Schedule::isDue()` and
+  `getNextRunTime()` read the timestamp in UTC whatever `timezone()` said, so `0 8 * * *` in
+  `Africa/Porto-Novo` ran at 08:00 UTC, 09:00 there. Both now read it in the schedule's time zone, the
+  project's (`OZ_PROJECT_TIME_ZONE`) where none is set, as `between()`, `notBetween()` and
+  `lastDayOfMonth()` already did; all of them read it through one method. Where the clock changes, a
+  time runs once: an hour the clock repeats runs on its first pass only, and a time the clock skips
+  runs at the first minute after the change.
 - **Security: no one acts as a user with more power than theirs.** `ActingAs::grant()` granted an
   authentication as any user to whoever its caller let ask, a super admin included, with that
   user's whole rights. It now refuses (`OZ_AUTH_ACTING_AS_MORE_POWER`, 403, the reason in

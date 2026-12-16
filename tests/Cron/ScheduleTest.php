@@ -448,4 +448,54 @@ final class ScheduleTest extends TestCase
 		$s->shouldRun();
 		self::assertSame(2, $calls, 'predicate must be called again on each shouldRun() invocation');
 	}
+
+	/**
+	 * An expression is read on the clock of the schedule's time zone: 08:00 in Porto-Novo (UTC+1) is
+	 * 07:00 UTC, the time due and the next run alike.
+	 */
+	public function testItIsReadOnTheClockOfItsTimeZone(): void
+	{
+		$s = new Schedule()->dailyAt('8:00')->timezone('Africa/Porto-Novo');
+
+		self::assertTrue($s->isDue(self::utc('2026-12-16 07:00')));
+		self::assertFalse($s->isDue(self::utc('2026-12-16 08:00')));
+		self::assertSame(self::utc('2026-12-16 07:00'), $s->getNextRunTime(self::utc('2026-12-16 00:00')));
+	}
+
+	/**
+	 * Where the clock changes, a time runs once a day: 02:30 in Paris is skipped on 29 March 2026 and
+	 * runs at the first minute after the jump (01:00 UTC); it is passed twice on 25 October 2026 and
+	 * runs on the first pass (00:30 UTC).
+	 */
+	public function testAClockChangeRunsATimeOnce(): void
+	{
+		$s = new Schedule()->dailyAt('2:30')->timezone('Europe/Paris');
+
+		self::assertSame([self::utc('2026-03-29 01:00')], self::dueOn($s, '2026-03-29'));
+		self::assertSame([self::utc('2026-10-25 00:30')], self::dueOn($s, '2026-10-25'));
+	}
+
+	/**
+	 * The minutes a schedule is due on, from three hours before a UTC day to three hours before its end.
+	 *
+	 * @return list<int>
+	 */
+	private static function dueOn(Schedule $s, string $day): array
+	{
+		$due   = [];
+		$start = self::utc($day . ' 00:00') - 3 * 3600;
+
+		for ($t = $start; $t < $start + 24 * 3600; $t += 60) {
+			if ($s->isDue($t)) {
+				$due[] = $t;
+			}
+		}
+
+		return $due;
+	}
+
+	private static function utc(string $time): int
+	{
+		return new DateTime($time, new DateTimeZone('UTC'))->getTimestamp();
+	}
 }
