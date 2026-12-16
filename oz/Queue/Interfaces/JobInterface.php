@@ -216,6 +216,16 @@ interface JobInterface
 	public function setBatchId(?string $batch_id): static;
 
 	/**
+	 * Gets the key of the batch member this job works for, if any.
+	 */
+	public function getMember(): ?string;
+
+	/**
+	 * Sets the key of the batch member this job works for.
+	 */
+	public function setMember(?string $member): static;
+
+	/**
 	 * Returns true if this job is in the dead-letter state.
 	 */
 	public function isDeadLetter(): bool;

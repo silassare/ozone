@@ -423,7 +423,8 @@ final class JobsManager
 						->setQueue((string) $queue)
 						->setName($worker)
 						->setChain($remaining)
-						->setBatchId($job_contract->getBatchId());
+						->setBatchId($job_contract->getBatchId())
+						->setMember($job_contract->getMember());
 
 					$job_contract->getStore()->add($next_job);
 				}

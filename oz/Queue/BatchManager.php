@@ -16,36 +16,54 @@ namespace OZONE\Core\Queue;
 use Gobl\CRUD\Exceptions\CRUDException;
 use Gobl\Exceptions\GoblException;
 use Gobl\ORM\Exceptions\ORMException;
+use InvalidArgumentException;
 use OZONE\Core\App\Keys;
 use OZONE\Core\Db\OZJobBatch;
 use OZONE\Core\Db\OZJobBatchesQuery;
 use OZONE\Core\Queue\Hooks\BatchFinished;
+use OZONE\Core\Queue\Interfaces\BatchDispatcherInterface;
 use OZONE\Core\Queue\Interfaces\JobContractInterface;
+use OZONE\Core\Queue\Interfaces\JobInterface;
+use OZONE\Core\Queue\Interfaces\JobStoreInterface;
 use OZONE\Core\Queue\Interfaces\WorkerInterface;
 
 /**
  * Class BatchManager.
  *
- * Creates and monitors job batches that group related jobs dispatched together.
- * When every job in a batch reaches a terminal state, {@link BatchFinished}
- * is dispatched.
+ * Creates and monitors job batches. A batch is a list of members, one per worker given: each
+ * member's work is the job it starts with and every job that job leads to -- its chained jobs and
+ * the follow-up jobs it adds ({@see self::follow()}), a wait or a retry scheduled later included.
+ * A member is settled when all of those are in a terminal state; when every member is,
+ * {@link BatchFinished} is dispatched, once.
+ *
+ * A batch with a concurrency runs at most that many members at once: the first ones start when it
+ * is created, and each time a member settles the next one starts. Without one, every member starts
+ * at once, as it always did.
+ *
+ * The jobs are written by a dispatcher ({@see BatchDispatcherInterface}): the store at once by
+ * default, or one of the caller's, which can write them in its own transaction.
  *
  * ### Creating a batch
  *
  * ```php
  * $batch = BatchManager::create([
- *     new ProcessImageWorker('img-1'),
- *     new ProcessImageWorker('img-2'),
- * ], Queue::DEFAULT, 'resize-images');
+ *     'img-1' => new ProcessImageWorker('img-1'),
+ *     'img-2' => new ProcessImageWorker('img-2'),
+ * ], Queue::DEFAULT, 'resize-images', concurrency: 5);
+ * ```
  *
- * echo $batch->getID(); // batch ID for later queries
+ * ### A member's work spanning several jobs
+ *
+ * ```php
+ * // In a worker's work(): one more job for the same member, in ten minutes.
+ * BatchManager::follow($job_contract, new PollWorker($id), \time() + 600);
  * ```
  *
  * ### Listening for completion
  *
  * ```php
  * BatchFinished::listen(function (BatchFinished $e) {
- *     oz_logger()->info('Batch finished', ['id' => $e->batch->getID(), 'error' => $e->has_error]);
+ *     oz_logger()->info('Batch finished', ['id' => $e->batch_id, 'error' => $e->has_error]);
  * });
  * ```
  */
@@ -62,61 +80,139 @@ final class BatchManager
 	];
 
 	/**
-	 * Create a batch of jobs and dispatch them all to the given queue.
+	 * How long, in seconds, one process may hold the right to start a batch's next members before
+	 * another takes it over: a process that died holding it does not stop the batch.
+	 */
+	public const int START_LEASE = 60;
+
+	/**
+	 * How many times a process looks again for members to start, when members settled while it
+	 * was starting others. Each look starts every member there is room for, so this is never
+	 * reached by a batch that is not being settled faster than it can start members.
+	 */
+	public const int START_ROUNDS_MAX = 64;
+
+	/**
+	 * Create a batch and start its members.
 	 *
-	 * Each worker is pushed to `$queue_name` via a single store. All generated
-	 * jobs receive the batch ref as their `batch_id`. If no workers are provided,
-	 * the batch is created but immediately marked as finished (empty batches are
-	 * trivially complete).
+	 * Each worker is a member, keyed by its key in `$workers` (its position in a list). Without a
+	 * concurrency every member's job is written at once; with one, the first `$concurrency` are,
+	 * and the others are kept on the batch, in order, until there is room. A batch with no worker
+	 * is finished at once.
 	 *
-	 * @param WorkerInterface[] $workers    the workers to dispatch
-	 * @param string            $queue_name the queue to add all jobs to
-	 * @param null|string       $name       optional human-readable name for the batch
-	 * @param string            $store_name the store to use (default: db)
+	 * @param array<array-key, WorkerInterface>               $workers     the members' workers
+	 * @param string                                          $queue_name  the queue of their jobs
+	 * @param null|string                                     $name        a human-readable name
+	 * @param string                                          $store_name  the store of their jobs
+	 * @param null|int                                        $concurrency at most this many members
+	 *                                                                     running at once (>= 1)
+	 * @param null|string                                     $dispatcher  the class implementing
+	 *                                                                     {@see BatchDispatcherInterface}
+	 *                                                                     that writes the jobs; the
+	 *                                                                     store at once when null
 	 *
 	 * @return OZJobBatch the persisted batch entity
 	 *
 	 * @throws CRUDException
 	 * @throws GoblException
 	 * @throws ORMException
+	 * @throws InvalidArgumentException when the concurrency or the dispatcher is not one
 	 */
 	public static function create(
 		array $workers,
 		string $queue_name = Queue::DEFAULT,
 		?string $name = null,
 		string $store_name = Queue::DEFAULT_STORE,
+		?int $concurrency = null,
+		?string $dispatcher = null,
 	): OZJobBatch {
+		if (null !== $concurrency && $concurrency < 1) {
+			throw new InvalidArgumentException(\sprintf('A batch runs at least one member at once, not %d.', $concurrency));
+		}
+
+		if (null !== $dispatcher) {
+			self::assertDispatcher($dispatcher);
+		}
+
+		$members = [];
+
+		foreach ($workers as $key => $worker) {
+			$members[] = [
+				'key'     => (string) $key,
+				'worker'  => $worker::getName(),
+				'payload' => $worker->getPayload(),
+			];
+		}
+
 		$batch = new OZJobBatch();
 
 		if (null !== $name) {
 			$batch->setName($name);
 		}
 
-		$batch->save();
+		$batch->setQueue($queue_name)
+			->setStore($store_name)
+			->setDispatcher($dispatcher)
+			->setConcurrency($concurrency)
+			// Kept only where they wait for room: without a concurrency all start now.
+			->setMembers(null === $concurrency ? [] : $members)
+			->setStartCount(null === $concurrency ? \count($members) : 0)
+			->save();
 
-		// Store the integer PK — jobs.batch_id is a FK to oz_job_batches.id.
-		$batch_id = $batch->getID();
-		$store    = JobsManager::getStore($store_name);
-
-		foreach ($workers as $worker) {
-			$ref = Keys::id64();
-			$job = new Job($ref, $worker::getName(), $worker->getPayload())
-				->setQueue($queue_name)
-				->setName($worker::getName())
-				->setBatchId($batch_id);
-
-			$store->add($job);
-		}
+		$batch_id = (string) $batch->getID();
 
 		// Empty batch -- immediately mark finished.
-		if (empty($workers)) {
-			$batch->setFinishedAT((string) \time());
-			$batch->save();
+		if ([] === $members) {
+			self::finishIfSettled($batch_id);
 
-			new BatchFinished($batch, false)->dispatch();
+			return self::find($batch_id) ?? $batch;
 		}
 
-		return $batch;
+		if (null === $concurrency) {
+			foreach ($members as $member) {
+				self::startMember($batch, $member);
+			}
+		} else {
+			self::fill($batch_id);
+		}
+
+		return self::find($batch_id) ?? $batch;
+	}
+
+	/**
+	 * Adds a job to the member a running job works for: the member is settled only once this one
+	 * is too. Called from the running job's worker, before it returns, so the member never looks
+	 * settled in between. Written by the batch's dispatcher, to the running job's store.
+	 *
+	 * @param JobContractInterface $from       the running job
+	 * @param WorkerInterface      $worker     the follow-up's worker
+	 * @param null|int             $run_after  not run before this Unix timestamp (a wait)
+	 * @param null|string          $queue_name its queue; the running job's when null
+	 *
+	 * @throws InvalidArgumentException when the running job belongs to no batch
+	 */
+	public static function follow(
+		JobContractInterface $from,
+		WorkerInterface $worker,
+		?int $run_after = null,
+		?string $queue_name = null,
+	): void {
+		$batch_id = $from->getBatchId();
+		$batch    = null === $batch_id ? null : self::find($batch_id);
+
+		if (null === $batch_id || null === $batch) {
+			throw new InvalidArgumentException(\sprintf('The job "%s" belongs to no batch.', $from->getRef()));
+		}
+
+		$job = self::job(
+			$worker::getName(),
+			$worker->getPayload(),
+			$queue_name ?? $from->getQueue(),
+			$batch_id,
+			$from->getMember()
+		)->setRunAfter($run_after);
+
+		self::dispatcher($batch)->dispatch($job, $from->getStore());
 	}
 
 	/**
@@ -131,7 +227,7 @@ final class BatchManager
 	 */
 	public static function progress(string $batch_id): array
 	{
-		$empty = [
+		$progress = [
 			'total'       => 0,
 			'pending'     => 0,
 			'running'     => 0,
@@ -141,56 +237,15 @@ final class BatchManager
 			'dead_letter' => 0,
 		];
 
-		$bq    = new OZJobBatchesQuery();
-		$batch = $bq->whereIdIs($batch_id)->find()->fetchClass();
-
-		if (null === $batch) {
-			return $empty;
+		if (null === self::find($batch_id)) {
+			return $progress;
 		}
-
-		$jobs = [];
 
 		// Collect from every registered store -- batch jobs may live in any store.
 		foreach (JobsManager::getStores() as $store) {
 			foreach ($store->listByBatch($batch_id) as $job) {
-				$jobs[] = $job;
-			}
-		}
-
-		$progress          = $empty;
-		$progress['total'] = \count($jobs);
-
-		foreach ($jobs as $job) {
-			switch ($job->getState()) {
-				case JobState::PENDING:
-					++$progress['pending'];
-
-					break;
-
-				case JobState::RUNNING:
-					++$progress['running'];
-
-					break;
-
-				case JobState::DONE:
-					++$progress['done'];
-
-					break;
-
-				case JobState::FAILED:
-					++$progress['failed'];
-
-					break;
-
-				case JobState::CANCELLED:
-					++$progress['cancelled'];
-
-					break;
-
-				case JobState::DEAD_LETTER:
-					++$progress['dead_letter'];
-
-					break;
+				++$progress['total'];
+				++$progress[self::stateKey($job->getState())];
 			}
 		}
 
@@ -201,14 +256,13 @@ final class BatchManager
 	 * Returns true when the batch has been marked finished.
 	 *
 	 * This reflects the persisted `batch_finished_at` timestamp. The batch is
-	 * marked finished by {@link onJobSettled()} once all jobs have settled.
+	 * marked finished by {@link onJobSettled()} once all members have settled.
 	 *
 	 * @param string $batch_id the batch ID (oz_job_batches.id)
 	 */
 	public static function isFinished(string $batch_id): bool
 	{
-		$qb    = new OZJobBatchesQuery();
-		$batch = $qb->whereIdIs($batch_id)->find()->fetchClass();
+		$batch = self::find($batch_id);
 
 		return null !== $batch && null !== $batch->getFinishedAT();
 	}
@@ -216,66 +270,286 @@ final class BatchManager
 	/**
 	 * Called by {@link JobsManager} after a job belonging to a batch settles.
 	 *
-	 * Checks whether all jobs in the batch have reached a terminal state. If
-	 * so, marks the batch finished and fires {@link BatchFinished}.
+	 * Starts the next members where the batch has room, then, when every member has settled, marks
+	 * the batch finished and fires {@link BatchFinished}.
 	 *
 	 * @param JobContractInterface $job_contract the settled job
 	 * @param string               $batch_id     the oz_job_batches.id FK value stored on the job
 	 *
-	 * @internal only called from JobsManager::finish()
+	 * @internal only called from JobsManager
 	 */
 	public static function onJobSettled(JobContractInterface $job_contract, string $batch_id): void
 	{
-		// Use the store that owns the settled job -- avoids any hardcoded DB dependency.
-		$store = $job_contract->getStore();
-		$total = $store->countByBatch($batch_id);
-
-		// Sum settled jobs across all terminal states.
-		$settled = 0;
-
-		foreach (self::TERMINAL_STATES as $terminal_state) {
-			$settled += $store->countByBatch($batch_id, $terminal_state);
-		}
-
-		if ($settled < $total) {
-			return; // batch still in progress
-		}
-
-		// All jobs have settled -- mark the batch finished.
-		// Use an atomic UPDATE WHERE finished_at IS NULL so only one concurrent
-		// caller can win the race.  A plain fetch -> check -> save pattern would
-		// allow two simultaneous workers settling the last two jobs to both read
-		// finished_at=null and both dispatch BatchFinished.
-		$now      = (string) \time();
-		$affected = new OZJobBatchesQuery()
-			->whereIdIs($batch_id)
-			->whereFinishedAtIsNull()
-			->update([OZJobBatch::COL_FINISHED_AT => $now])
-			->execute();
-
-		if ($affected <= 0) {
-			return; // another worker already marked it finished (or batch not found)
-		}
-
-		// Re-fetch the entity so BatchFinished receives the fully populated object.
-		$batch = new OZJobBatchesQuery()->whereIdIs($batch_id)->find()->fetchClass();
+		$batch = self::find($batch_id);
 
 		if (null === $batch) {
-			return; // should never happen after a successful update, but guard anyway
+			return;
 		}
 
-		// Determine if any job ended in a non-DONE terminal state.
-		$error_states = [JobState::FAILED, JobState::DEAD_LETTER, JobState::CANCELLED];
-		$has_error    = false;
+		if (null !== $batch->getConcurrency()) {
+			self::fill($batch_id);
+		}
 
-		foreach ($error_states as $error_state) {
-			if ($store->countByBatch($batch_id, $error_state) > 0) {
-				$has_error = true;
+		self::finishIfSettled($batch_id);
+	}
 
-				break;
+	/**
+	 * Starts as many of a batch's waiting members as it has room for, one process at a time.
+	 *
+	 * A process asks for a look (`refill`) and takes the right to start members (`lock_until`, a
+	 * lease). One that cannot take it leaves: the one holding it looks again before it lets go, so
+	 * a member settling meanwhile is never missed, and two processes never both count the room.
+	 */
+	private static function fill(string $batch_id): void
+	{
+		new OZJobBatchesQuery()
+			->whereIdIs($batch_id)
+			->update([OZJobBatch::COL_REFILL => true])
+			->execute();
+
+		for ($round = 0; $round < self::START_ROUNDS_MAX; ++$round) {
+			if (!self::takeStartLease($batch_id)) {
+				return;
+			}
+
+			try {
+				self::startWaitingMembers($batch_id);
+			} finally {
+				new OZJobBatchesQuery()
+					->whereIdIs($batch_id)
+					->update([OZJobBatch::COL_LOCK_UNTIL => null])
+					->execute();
+			}
+
+			if (!self::find($batch_id)?->getRefill()) {
+				return;
+			}
+		}
+	}
+
+	/**
+	 * Takes the right to start a batch's members, when no live process holds it; clears the request
+	 * for a look, since the taker is about to look.
+	 */
+	private static function takeStartLease(string $batch_id): bool
+	{
+		$now    = \time();
+		$values = [
+			OZJobBatch::COL_LOCK_UNTIL => $now + self::START_LEASE,
+			OZJobBatch::COL_REFILL     => false,
+		];
+
+		$taken = new OZJobBatchesQuery()
+			->whereIdIs($batch_id)
+			->whereLockUntilIsNull()
+			->update($values)
+			->execute();
+
+		if ($taken > 0) {
+			return true;
+		}
+
+		// A lease its holder outlived.
+		return new OZJobBatchesQuery()
+			->whereIdIs($batch_id)
+			->whereLockUntilIsLt($now)
+			->update($values)
+			->execute() > 0;
+	}
+
+	/**
+	 * Starts the waiting members there is room for. A started member is running until it has a job
+	 * and every job of it has settled: one whose first job is not written yet (a dispatcher's
+	 * transaction still open) holds its place.
+	 */
+	private static function startWaitingMembers(string $batch_id): void
+	{
+		$batch = self::find($batch_id);
+
+		if (null === $batch || null !== $batch->getFinishedAT()) {
+			return;
+		}
+
+		$members = $batch->getMembers();
+		$started = $batch->getStartCount();
+		$room    = (int) $batch->getConcurrency() - self::runningMembers($batch, \array_slice($members, 0, $started));
+
+		for (; $room > 0 && $started < \count($members); --$room) {
+			self::startMember($batch, (array) $members[$started]);
+
+			++$started;
+
+			new OZJobBatchesQuery()
+				->whereIdIs($batch_id)
+				->update([OZJobBatch::COL_START_COUNT => $started])
+				->execute();
+		}
+	}
+
+	/**
+	 * How many of the started members are still running.
+	 *
+	 * @param list<mixed> $started
+	 */
+	private static function runningMembers(OZJobBatch $batch, array $started): int
+	{
+		$seen = [];
+		$open = [];
+
+		foreach (JobsManager::getStore($batch->getStore())->listByBatch((string) $batch->getID()) as $job) {
+			$key        = (string) $job->getMember();
+			$seen[$key] = true;
+
+			if (!\in_array($job->getState(), self::TERMINAL_STATES, true)) {
+				$open[$key] = true;
 			}
 		}
 
-		new BatchFinished($batch, $has_error)->dispatch();
+		$running = 0;
+
+		foreach ($started as $member) {
+			$key = (string) (((array) $member)['key'] ?? '');
+
+			if (!isset($seen[$key]) || isset($open[$key])) {
+				++$running;
+			}
+		}
+
+		return $running;
+	}
+
+	/**
+	 * Writes a member's first job.
+	 *
+	 * @param array<array-key, mixed> $member
+	 */
+	private static function startMember(OZJobBatch $batch, array $member): void
+	{
+		$job = self::job(
+			(string) ($member['worker'] ?? ''),
+			(array) ($member['payload'] ?? []),
+			$batch->getQueue(),
+			(string) $batch->getID(),
+			(string) ($member['key'] ?? '')
+		);
+
+		self::dispatcher($batch)->dispatch($job, JobsManager::getStore($batch->getStore()));
+	}
+
+	/**
+	 * Marks the batch finished and fires {@link BatchFinished} when every member has settled: every
+	 * member started, and every job of the batch in a terminal state.
+	 */
+	private static function finishIfSettled(string $batch_id): void
+	{
+		$batch = self::find($batch_id);
+
+		if (null === $batch || null !== $batch->getFinishedAT()) {
+			return;
+		}
+
+		$members = $batch->getMembers();
+
+		if (null !== $batch->getConcurrency() && ($batch->getStartCount() < \count($members) || self::runningMembers($batch, $members) > 0)) {
+			return;
+		}
+
+		$jobs = ['total' => 0, 'done' => 0, 'failed' => 0, 'cancelled' => 0, 'dead_letter' => 0];
+
+		foreach (JobsManager::getStore($batch->getStore())->listByBatch($batch_id) as $job) {
+			$state = $job->getState();
+
+			if (!\in_array($state, self::TERMINAL_STATES, true)) {
+				return; // batch still in progress
+			}
+
+			++$jobs['total'];
+			++$jobs[self::stateKey($state)];
+		}
+
+		// An atomic UPDATE WHERE finished_at IS NULL, so only one of two processes settling the last
+		// jobs at once fires the event.
+		$now      = \time();
+		$affected = new OZJobBatchesQuery()
+			->whereIdIs($batch_id)
+			->whereFinishedAtIsNull()
+			->update([OZJobBatch::COL_FINISHED_AT => (string) $now])
+			->execute();
+
+		if ($affected <= 0) {
+			return;
+		}
+
+		new BatchFinished(
+			$batch_id,
+			$batch->getName(),
+			$jobs['total'] > $jobs['done'],
+			$now,
+			null === $batch->getConcurrency() ? $batch->getStartCount() : \count($members),
+			$jobs
+		)->dispatch();
+	}
+
+	/**
+	 * A job of a batch's member.
+	 *
+	 * @param array<array-key, mixed> $payload
+	 */
+	private static function job(string $worker, array $payload, string $queue, string $batch_id, ?string $member): JobInterface
+	{
+		return new Job(Keys::id64(), $worker, $payload)
+			->setQueue($queue)
+			->setName($worker)
+			->setBatchId($batch_id)
+			->setMember($member);
+	}
+
+	/**
+	 * The batch's dispatcher, built anew.
+	 */
+	private static function dispatcher(OZJobBatch $batch): BatchDispatcherInterface
+	{
+		$class = $batch->getDispatcher() ?? StoreBatchDispatcher::class;
+
+		self::assertDispatcher($class);
+
+		/** @var class-string<BatchDispatcherInterface> $class */
+		return new $class();
+	}
+
+	/**
+	 * @throws InvalidArgumentException when the class is no batch dispatcher
+	 */
+	private static function assertDispatcher(string $class): void
+	{
+		if (!\is_subclass_of($class, BatchDispatcherInterface::class)) {
+			throw new InvalidArgumentException(\sprintf(
+				'"%s" is no batch dispatcher: it must implement %s.',
+				$class,
+				BatchDispatcherInterface::class
+			));
+		}
+	}
+
+	/**
+	 * The key a state is counted under.
+	 *
+	 * @return 'cancelled'|'dead_letter'|'done'|'failed'|'pending'|'running'
+	 */
+	private static function stateKey(JobState $state): string
+	{
+		return match ($state) {
+			JobState::PENDING     => 'pending',
+			JobState::RUNNING     => 'running',
+			JobState::DONE        => 'done',
+			JobState::FAILED      => 'failed',
+			JobState::CANCELLED   => 'cancelled',
+			JobState::DEAD_LETTER => 'dead_letter',
+		};
+	}
+
+	private static function find(string $batch_id): ?OZJobBatch
+	{
+		return new OZJobBatchesQuery()->whereIdIs($batch_id)->find()->fetchClass();
 	}
 }

@@ -46,6 +46,7 @@ class Job implements Interfaces\JobInterface
 	protected ?int $run_after              = null;
 	protected array $chain                 = [];
 	protected ?string $batch_id            = null;
+	protected ?string $member              = null;
 	protected bool $should_encrypt_payload = false;
 
 	/**
@@ -317,6 +318,20 @@ class Job implements Interfaces\JobInterface
 	public function setBatchId(?string $batch_id): static
 	{
 		$this->batch_id = $batch_id;
+
+		return $this;
+	}
+
+	#[Override]
+	public function getMember(): ?string
+	{
+		return $this->member;
+	}
+
+	#[Override]
+	public function setMember(?string $member): static
+	{
+		$this->member = $member;
 
 		return $this;
 	}

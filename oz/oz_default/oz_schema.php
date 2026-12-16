@@ -363,6 +363,10 @@ return static function (NamespaceBuilder $ns): void {
 			->setMetaKey('field.label', 'Chain')
 			->setMetaKey('api.doc.description', 'Ordered list of serialized job specs to dispatch after this job completes successfully.');
 
+		$tb->string('member')->max(128)->nullable()
+			->setMetaKey('field.label', 'Member')
+			->setMetaKey('api.doc.description', 'The key of the batch member this job works for: its first job, a chained or a follow-up one.');
+
 		$tb->collectFk(static function (TableBuilder $tb): void {
 			$tb->foreign('batch_id', 'oz_job_batches', 'id', true)
 				->onUpdateCascade()
@@ -396,6 +400,38 @@ return static function (NamespaceBuilder $ns): void {
 		$tb->timestamp('finished_at')->nullable()
 			->setMetaKey('field.label', 'Finished At')
 			->setMetaKey('api.doc.description', 'The timestamp when all jobs in this batch reached a terminal state.');
+
+		$tb->int('concurrency')->unsigned()->nullable()
+			->setMetaKey('field.label', 'Concurrency')
+			->setMetaKey('api.doc.description', 'At most this many members running at once; null starts them all at once.');
+
+		$tb->list('members')->default([])
+			->setMetaKey('field.label', 'Members')
+			->setMetaKey('api.doc.description', 'The members of a batch with a concurrency, in order: each a key, a worker and its payload.');
+
+		$tb->int('start_count')->unsigned()->default(0)
+			->setMetaKey('field.label', 'Start Count')
+			->setMetaKey('api.doc.description', 'How many of the members have been started, in order.');
+
+		$tb->string('queue')->min(1)->max(128)->default(Queue::DEFAULT)
+			->setMetaKey('field.label', 'Queue')
+			->setMetaKey('api.doc.description', 'The queue the members are dispatched to.');
+
+		$tb->string('store')->min(1)->max(128)->default(Queue::DEFAULT_STORE)
+			->setMetaKey('field.label', 'Store')
+			->setMetaKey('api.doc.description', 'The job store the members are dispatched to.');
+
+		$tb->string('dispatcher')->max(255)->nullable()
+			->setMetaKey('field.label', 'Dispatcher')
+			->setMetaKey('api.doc.description', 'The class that writes the jobs of this batch; null writes them to the store.');
+
+		$tb->int('lock_until')->unsigned()->nullable()
+			->setMetaKey('field.label', 'Lock Until')
+			->setMetaKey('api.doc.description', 'Until when one process is starting the next members; null when none is.');
+
+		$tb->bool('refill')->default(false)
+			->setMetaKey('field.label', 'Refill')
+			->setMetaKey('api.doc.description', 'Whether a member settled while another process was starting members, so it looks again.');
 
 		$tb->timestamps();
 	});

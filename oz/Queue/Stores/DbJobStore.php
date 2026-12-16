@@ -392,6 +392,7 @@ class DbJobStore implements JobStoreInterface
 			->setRunAfter($job->getRunAfter())
 			->setChain($job->getChain())
 			->setBatchID($job->getBatchId())
+			->setMember($job->getMember())
 			->setCreatedAt($job->getCreatedAt())
 			->setUpdatedAt($job->getUpdatedAt());
 	}
@@ -431,6 +432,7 @@ class DbJobStore implements JobStoreInterface
 			->setRunAfter($oz_job->getRunAfter())
 			->setChain((array) $oz_job->getChain()->getData())
 			->setBatchId($oz_job->getBatchID())
+			->setMember($oz_job->getMember())
 			->setCreatedAt((int) $oz_job->getCreatedAt())
 			->setUpdatedAt((int) $oz_job->getUpdatedAt());
 

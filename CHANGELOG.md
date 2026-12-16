@@ -2,6 +2,13 @@
 
 ### Breaking changes
 
+- **`BatchFinished` carries the batch's values, not its entity**: `batch_id`, `name`, `has_error`,
+  `finished_at`, `members` (how many) and `jobs` (its jobs by terminal state, and `total`), in place
+  of `batch` (an `OZJobBatch`). It now fires when every member has settled, a member's follow-up
+  jobs included (see Added). `JobInterface` gains `getMember()` and `setMember()`. The job and batch
+  tables gain columns (`oz_jobs.member`; `oz_job_batches.concurrency`, `members`, `start_count`,
+  `queue`, `store`, `dispatcher`, `lock_until`, `refill`): a project migrates with
+  `oz migrations create`, then `oz migrations run`.
 - **A payload for a relation to a private table is refused, not dropped.** A create or update
   (REST, or `RowWriter`) wrote only the relations to public tables and dropped what a form gave a
   relation to a private one without a word. It is now refused before anything is written, as a
@@ -583,6 +590,18 @@
 
 ### Added
 
+- **Batches run at most N members at once, and a member's work may span several jobs**
+  (`BatchManager`). `BatchManager::create($workers, $queue, $name, $store, concurrency: N)` starts
+  the first N members and keeps the others, in order, on the batch; each time a member settles the
+  next one starts, so a long list runs without flooding the queue. Each worker is a member, keyed by
+  its key in `$workers`; a job of it carries that key (`getMember()`). A running job adds a job to
+  its member with `BatchManager::follow($job, $worker, $run_after, $queue)` -- a wait, a poll, a
+  retry of its own -- and a chained job keeps its member too: a member is settled only when every
+  job it led to is, and `BatchFinished` fires once all members are. A caller can have the batch's
+  jobs written by a dispatcher of its own (`dispatcher:` a class implementing
+  `BatchDispatcherInterface`, built with no argument), for instance in its own transaction; a
+  member started whose job is not written yet keeps its place. Without either, a batch behaves as
+  before (`StoreBatchDispatcher` writes each job to the store at once).
 - **A row and its relations written with no request** (`OZONE\Core\CRUD\RowWriter`). What a REST
   create or update writes -- the row's columns, and under each relation's name the entries to
   create, update, attach (`_attach`) or remove (`_delete`), all in the row's own transaction -- is

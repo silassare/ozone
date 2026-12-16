@@ -80,6 +80,7 @@ class RedisJobStore implements JobStoreInterface
 	private const string F_RUN_AFTER  = 'run_after';
 	private const string F_CHAIN      = 'chain';
 	private const string F_BATCH_ID   = 'batch_id';
+	private const string F_MEMBER     = 'member';
 
 	private ?PhpRedis $redis = null;
 
@@ -578,6 +579,7 @@ class RedisJobStore implements JobStoreInterface
 			self::F_RUN_AFTER  => null !== $run_after ? (string) $run_after : '',
 			self::F_CHAIN      => \json_encode($job->getChain()) ?: '[]',
 			self::F_BATCH_ID   => $job->getBatchId() ?? '',
+			self::F_MEMBER     => $job->getMember() ?? '',
 		];
 	}
 
@@ -628,7 +630,8 @@ class RedisJobStore implements JobStoreInterface
 			->setUpdatedAt((int) ($data[self::F_UPDATED_AT] ?? 0))
 			->setRunAfter('' !== $run_after_raw ? (int) $run_after_raw : null)
 			->setChain((array) (\json_decode($chain_raw, true) ?? []))
-			->setBatchId('' !== $batch_id_raw ? $batch_id_raw : null);
+			->setBatchId('' !== $batch_id_raw ? $batch_id_raw : null)
+			->setMember('' !== ($data[self::F_MEMBER] ?? '') ? (string) $data[self::F_MEMBER] : null);
 
 		// Preserve the encryption flag so subsequent saves re-encrypt the payload.
 		if ($is_encrypted) {
