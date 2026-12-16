@@ -209,6 +209,35 @@ final class RESTRelationWritesTest extends TestCase
 	}
 
 	/**
+	 * With no request, code writes a row and its relatives the way a request does, by the same rules:
+	 * linked, in one transaction, and a relation that is not writable refused.
+	 */
+	#[DataProvider('provideDbConfig')]
+	public function testCodeWithNoRequestWritesARowWithItsRelatives(DbTestConfig $config): void
+	{
+		$proj = self::$projects[$config->rdbms];
+
+		$proj->writeFileFromStub('RowWriterScript', 'row_writer.php', []);
+
+		$run = new Process([\PHP_BINARY, 'row_writer.php'], $proj->getPath());
+
+		$run->mustRun();
+
+		$out = \json_decode($run->getOutput(), true, 512, \JSON_THROW_ON_ERROR);
+
+		self::assertSame('updated by a job', $out['label'], $run->getOutput());
+		self::assertSame('OZ_RELATION_NOT_WRITABLE', $out['refused'], $run->getOutput());
+
+		[, $list] = self::send($config, 'GET', "/accounts/{$out['id']}/transactions");
+
+		self::assertSame(['first', 'second'], \array_column($list['data']['items'] ?? [], 'transaction_state'));
+
+		[, $all] = self::send($config, 'GET', '/accounts');
+
+		self::assertNotContains('never written', \array_column($all['data']['items'] ?? [], 'account_label'));
+	}
+
+	/**
 	 * A relation read and never written through its host refuses a payload, as a payload of the
 	 * wrong shape is refused, and nothing is written: neither the row nor any relative.
 	 */

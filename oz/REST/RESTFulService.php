@@ -35,6 +35,7 @@ use PHPUtils\Interfaces\RichExceptionInterface;
 use OZONE\Core\Access\AtomicAction;
 use OZONE\Core\CRUD\BaseHandler;
 use OZONE\Core\CRUD\Interfaces\ReadRulesOptOutInterface;
+use OZONE\Core\CRUD\RowWriter;
 use OZONE\Core\CRUD\TableActions;
 use OZONE\Core\Access\AtomicActionsRegistry;
 use OZONE\Core\App\Context;
@@ -190,26 +191,18 @@ abstract class RESTFulService extends Service
 	 */
 	public function actionCreateOne(RESTFulAPIRequest $req): void
 	{
-		$db = ORM::getDatabase($this->table->getNamespace());
+		$controller = $this->ctrl();
+		$entity     = new RowWriter($this->table, $controller)->create($req);
 
-		$db->runInTransaction(function () use ($req): void {
-			$controller = $this->ctrl();
-			$values     = $req->getFormData($this->table);
-			$entity     = $controller->addItem($values);
-			$rrh        = new RESTFulRelationsHelper($this->table);
+		$this->setResponseStatus(201);
 
-			$rrh->processRelations($entity, $req, false);
-
-			$this->setResponseStatus(201);
-
-			$this->json()
-				->setDone(
-					$controller
-						->getCRUD()
-						->getMessage()
-				)
-				->setData(['item' => $entity]);
-		});
+		$this->json()
+			->setDone(
+				$controller
+					->getCRUD()
+					->getMessage()
+			)
+			->setData(['item' => $entity]);
 	}
 
 	/**
@@ -314,37 +307,16 @@ abstract class RESTFulService extends Service
 	 */
 	public function actionUpdateOne(RESTFulAPIRequest $req): void
 	{
-		$db = ORM::getDatabase($this->table->getNamespace());
+		$controller = $this->ctrl();
+		$entity     = new RowWriter($this->table, $controller)->update($req);
 
-		$db->runInTransaction(function () use ($req): void {
-			$controller = $this->ctrl();
-
-			// A request writing only the row's relatives names none of its columns: the row itself
-			// is not updated, and the update the ORM would refuse for want of a field is not asked.
-			// The row's update check still answers whether the row may be changed through it.
-			if (empty($req->getFormData($this->table))) {
-				$controller->getCRUD()->assertUpdate(ORM::query($this->table), []);
-
-				$entity = $controller->getItem($req);
-			} else {
-				$entity = $controller->updateOneItem($req);
-			}
-
-			if (!$entity) {
-				throw new NotFoundException();
-			}
-
-			$rrh = new RESTFulRelationsHelper($this->table);
-			$rrh->processRelations($entity, $req, true);
-
-			$this->json()
-				->setDone(
-					$controller
-						->getCRUD()
-						->getMessage()
-				)
-				->setData(['item' => $entity]);
-		});
+		$this->json()
+			->setDone(
+				$controller
+					->getCRUD()
+					->getMessage()
+			)
+			->setData(['item' => $entity]);
 	}
 
 	/**

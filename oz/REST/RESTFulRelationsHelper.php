@@ -18,6 +18,7 @@ use Gobl\DBAL\Relations\Relation;
 use Gobl\DBAL\Relations\VirtualRelation;
 use Gobl\DBAL\Table;
 use Gobl\ORM\Exceptions\ORMQueryException;
+use Gobl\ORM\Interfaces\ORMOptionsInterface;
 use Gobl\ORM\ORM;
 use Gobl\ORM\ORMEntity;
 use Gobl\ORM\ORMResults;
@@ -161,7 +162,7 @@ final class RESTFulRelationsHelper
 	 *
 	 * @throws InvalidFormException
 	 */
-	public function processRelations(ORMEntity $entity, RESTFulAPIRequest $req, bool $patch): void
+	public function processRelations(ORMEntity $entity, ORMOptionsInterface $req, bool $patch): void
 	{
 		$table = $this->table;
 
@@ -236,7 +237,7 @@ final class RESTFulRelationsHelper
 	 *
 	 * @throws InvalidFormException
 	 */
-	private function assertBulkCreates(array $relations, RESTFulAPIRequest $req): void
+	private function assertBulkCreates(array $relations, ORMOptionsInterface $req): void
 	{
 		/** @var array<string, array{table: Table, field: string, forms: list<array<string, mixed>>}> $by_table */
 		$by_table = [];

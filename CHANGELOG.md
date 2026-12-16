@@ -578,6 +578,16 @@
 
 ### Added
 
+- **A row and its relations written with no request** (`OZONE\Core\CRUD\RowWriter`). What a REST
+  create or update writes -- the row's columns, and under each relation's name the entries to
+  create, update, attach (`_attach`) or remove (`_delete`), all in the row's own transaction -- is
+  now one public way, which `RESTFulService::actionCreateOne()` and `actionUpdateOne()` use too:
+  `new RowWriter($table)->create($form)` and `->update($filters, $form)` (or ORM options holding
+  both). The same rules apply: each write is asked of the table's CRUD handlers under whoever is
+  authenticated (a request's user, a run's), a relation that is not writable is refused, several
+  rows of one table created through relations are a bulk create, and a row not found is a
+  `NotFoundException`. `RESTFulRelationsHelper::processRelations()` reads any
+  `ORMOptionsInterface`, not only a request.
 - **A run: who an automation or a job is, with no request.** `RunAuth::of($user, $rights, $label)`
   is an authentication method never read from a request: scoped, capped by the rights it is
   declared with, no session, cookie, row or sign-in event. A run as no one is a `RunAuthUser`
