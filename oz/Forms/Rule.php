@@ -13,7 +13,6 @@ declare(strict_types=1);
 
 namespace OZONE\Core\Forms;
 
-use LogicException;
 use Override;
 use OZONE\Core\Forms\Enums\RuleOperator;
 use OZONE\Core\Lang\I18nMessage;
@@ -90,34 +89,6 @@ final class Rule implements ArrayCapableInterface
 			$b = $this->value;
 		}
 
-		return $this->compare($a, $b);
-	}
-
-	/**
-	 * Evaluates this rule against plain data, with no form: a row, an event's values. Its value is
-	 * never an {@see AsyncValue} there, since one is computed from a form's context.
-	 *
-	 * @throws LogicException when the value is an {@see AsyncValue}
-	 */
-	public function evaluateOver(Store $data): bool
-	{
-		if (null === $this->target_ref && $this->value instanceof AsyncValue) {
-			throw new LogicException(
-				\sprintf('The rule on "%s" is computed from a form: it has none here.', $this->field_ref)
-			);
-		}
-
-		$a = $data->get($this->field_ref);
-		$b = null !== $this->target_ref ? $data->get($this->target_ref) : $this->value;
-
-		return $this->compare($a, $b);
-	}
-
-	/**
-	 * The operator applied to two operands: the one set of operators both evaluations use.
-	 */
-	private function compare(mixed $a, mixed $b): bool
-	{
 		return match ($this->operator) {
 			RuleOperator::EQ          => self::same($a, $b),
 			RuleOperator::NEQ         => !self::same($a, $b),

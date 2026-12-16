@@ -578,14 +578,6 @@
 
 ### Added
 
-- **A rule set over plain data, read from its array form.** `RuleSet::fromArray()` reads what
-  `toArray()` writes (a withheld `$secret` set and a `$preview` value are refused, a value checked
-  against its operator, nesting bounded by `RuleSet::FROM_ARRAY_DEPTH_MAX`, 64), and
-  `$set->matches($data)` evaluates it over an array or a `Store` with no form: a field ref is a path
-  into the data, the violation is recorded as `check()` records it. Both go through one set of
-  operators (`Rule::evaluateOver()` and `Rule::evaluate()` share the comparison); a value computed
-  from a form (`AsyncValue`) is refused over data. Conditions stored in a definition are evaluated
-  on the server without a form and without Node.
 - **A run: who an automation or a job is, with no request.** `RunAuth::of($user, $rights, $label)`
   is an authentication method never read from a request: scoped, capped by the rights it is
   declared with, no session, cookie, row or sign-in event. A run as no one is a `RunAuthUser`
