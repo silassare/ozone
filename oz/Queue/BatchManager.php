@@ -93,6 +93,13 @@ final class BatchManager
 	public const int START_ROUNDS_MAX = 64;
 
 	/**
+	 * How deep batches may nest: a batch held by a member of a batch held by a member... A depth no
+	 * honest caller reaches, so a member that keeps nesting itself is stopped with an error instead
+	 * of filling the queue.
+	 */
+	public const int NESTING_DEPTH_MAX = 16;
+
+	/**
 	 * Create a batch and start its members.
 	 *
 	 * Each worker is a member, keyed by its key in `$workers` (its position in a list). Without a
@@ -113,10 +120,17 @@ final class BatchManager
 	 *
 	 * @return OZJobBatch the persisted batch entity
 	 *
+	 * @param null|string                                     $parent_batch_id the batch whose member
+	 *                                                                         holds this one: that
+	 *                                                                         member settles only once
+	 *                                                                         this batch has finished
+	 * @param null|string                                     $parent_member   that member's key
+	 *
 	 * @throws CRUDException
 	 * @throws GoblException
 	 * @throws ORMException
-	 * @throws InvalidArgumentException when the concurrency or the dispatcher is not one
+	 * @throws InvalidArgumentException when the concurrency or the dispatcher is not one, the parent
+	 *                                  is half given, unknown or finished, or nested too deep
 	 */
 	public static function create(
 		array $workers,
@@ -125,6 +139,8 @@ final class BatchManager
 		string $store_name = Queue::DEFAULT_STORE,
 		?int $concurrency = null,
 		?string $dispatcher = null,
+		?string $parent_batch_id = null,
+		?string $parent_member = null,
 	): OZJobBatch {
 		if (null !== $concurrency && $concurrency < 1) {
 			throw new InvalidArgumentException(\sprintf('A batch runs at least one member at once, not %d.', $concurrency));
@@ -132,6 +148,32 @@ final class BatchManager
 
 		if (null !== $dispatcher) {
 			self::assertDispatcher($dispatcher);
+		}
+
+		$depth = 0;
+
+		if (null !== $parent_batch_id || null !== $parent_member) {
+			if (null === $parent_batch_id || null === $parent_member || '' === $parent_member) {
+				throw new InvalidArgumentException('A nested batch names both its parent batch and the member that holds it.');
+			}
+
+			$parent = self::find($parent_batch_id);
+
+			if (null === $parent || null !== $parent->getFinishedAT()) {
+				throw new InvalidArgumentException(\sprintf('The batch "%s" is not one a running member belongs to: it is unknown or finished.', $parent_batch_id));
+			}
+
+			$depth = $parent->getDepth() + 1;
+
+			if ($depth > self::NESTING_DEPTH_MAX) {
+				throw new InvalidArgumentException(\sprintf(
+					'The member "%s" of the batch "%s" nests a batch %d deep, deeper than the %d allowed: a member that keeps nesting batches.',
+					$parent_member,
+					$parent_batch_id,
+					$depth,
+					self::NESTING_DEPTH_MAX
+				));
+			}
 		}
 
 		$members = [];
@@ -157,6 +199,9 @@ final class BatchManager
 			// Kept only where they wait for room: without a concurrency all start now.
 			->setMembers(null === $concurrency ? [] : $members)
 			->setStartCount(null === $concurrency ? \count($members) : 0)
+			->setParentID($parent_batch_id)
+			->setParentMember($parent_member)
+			->setDepth($depth)
 			->save();
 
 		$batch_id = (string) $batch->getID();
@@ -177,6 +222,48 @@ final class BatchManager
 		}
 
 		return self::find($batch_id) ?? $batch;
+	}
+
+	/**
+	 * Creates a batch the member a running job works for holds: the member is settled only once
+	 * this batch has finished, as well as its own jobs. Called from the running job's worker, before
+	 * it returns. The batch takes the running job's queue and store, and its batch's dispatcher
+	 * unless given one.
+	 *
+	 * @param JobContractInterface              $from        the running job
+	 * @param array<array-key, WorkerInterface> $workers     the nested batch's members' workers
+	 * @param null|string                       $name        a human-readable name
+	 * @param null|int                          $concurrency at most this many of them running at once
+	 * @param null|string                       $dispatcher  what writes their jobs; the running job's
+	 *                                                       batch's when null
+	 *
+	 * @throws InvalidArgumentException when the running job belongs to no batch, or nests too deep
+	 */
+	public static function nest(
+		JobContractInterface $from,
+		array $workers,
+		?string $name = null,
+		?int $concurrency = null,
+		?string $dispatcher = null,
+	): OZJobBatch {
+		$batch_id = $from->getBatchId();
+		$batch    = null === $batch_id ? null : self::find($batch_id);
+		$member   = $from->getMember();
+
+		if (null === $batch_id || null === $batch || null === $member) {
+			throw new InvalidArgumentException(\sprintf('The job "%s" belongs to no batch member.', $from->getRef()));
+		}
+
+		return self::create(
+			$workers,
+			$from->getQueue(),
+			$name,
+			$from->getStore()->getName(),
+			$concurrency,
+			$dispatcher ?? $batch->getDispatcher(),
+			$batch_id,
+			$member
+		);
 	}
 
 	/**
@@ -404,6 +491,10 @@ final class BatchManager
 			}
 		}
 
+		foreach (self::openNestedMembers((string) $batch->getID()) as $key) {
+			$open[$key] = true;
+		}
+
 		$running = 0;
 
 		foreach ($started as $member) {
@@ -415,6 +506,28 @@ final class BatchManager
 		}
 
 		return $running;
+	}
+
+	/**
+	 * The keys of the members of a batch holding a nested batch that has not finished.
+	 *
+	 * @return list<string>
+	 */
+	private static function openNestedMembers(string $batch_id): array
+	{
+		$keys = [];
+
+		$nested = new OZJobBatchesQuery()
+			->whereParentIdIs($batch_id)
+			->whereFinishedAtIsNull()
+			->find()
+			->fetchAllClass();
+
+		foreach ($nested as $child) {
+			$keys[] = (string) $child->getParentMember();
+		}
+
+		return $keys;
 	}
 
 	/**
@@ -453,6 +566,10 @@ final class BatchManager
 			return;
 		}
 
+		if ([] !== self::openNestedMembers($batch_id)) {
+			return; // a member's nested batch still running
+		}
+
 		$jobs = ['total' => 0, 'done' => 0, 'failed' => 0, 'cancelled' => 0, 'dead_letter' => 0];
 
 		foreach (JobsManager::getStore($batch->getStore())->listByBatch($batch_id) as $job) {
@@ -487,6 +604,14 @@ final class BatchManager
 			null === $batch->getConcurrency() ? $batch->getStartCount() : \count($members),
 			$jobs
 		)->dispatch();
+
+		// The member holding this batch may be settled now: the parent's own settle check, on the
+		// same path a job of it settling takes.
+		$parent_id = $batch->getParentID();
+
+		if (null !== $parent_id) {
+			self::onJobSettled($parent_id);
+		}
 	}
 
 	/**

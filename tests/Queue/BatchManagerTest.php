@@ -30,6 +30,7 @@ use OZONE\Core\Queue\StoreBatchDispatcher;
 use OZONE\Core\Testing\IntegrationTestCase;
 use OZONE\Tests\Support\BatchMemberWorker;
 use OZONE\Tests\Support\HeldBatchDispatcher;
+use OZONE\Tests\Support\NestingWorker;
 use OZONE\Tests\Support\QueueOrderWorker;
 use PHPUnit\Framework\Attributes\CoversClass;
 use Throwable;
@@ -54,7 +55,7 @@ final class BatchManagerTest extends IntegrationTestCase
 	#[Override]
 	protected function setUp(): void
 	{
-		foreach ([BatchMemberWorker::class, QueueOrderWorker::class] as $worker) {
+		foreach ([BatchMemberWorker::class, NestingWorker::class, QueueOrderWorker::class] as $worker) {
 			if (!isset(JobsManager::getWorkers()[$worker::getName()])) {
 				JobsManager::registerWorker($worker);
 			}
@@ -259,6 +260,71 @@ final class BatchManagerTest extends IntegrationTestCase
 		self::assertSame(2, $event->members);
 		self::assertSame(['total' => 2, 'done' => 1, 'failed' => 0, 'cancelled' => 1, 'dead_letter' => 0], $event->jobs);
 		self::assertEqualsWithDelta(\time(), $event->finished_at, 5);
+	}
+
+	public function testAMemberHoldingANestedBatchKeepsItsPlaceUntilItFinishes(): void
+	{
+		$outer = BatchManager::create([
+			'a' => new NestingWorker(['x', 'y']),
+			'b' => new BatchMemberWorker('b'),
+		], $this->queue, 'outer', concurrency: 1);
+
+		// "a" is done with its own job, but its nested batch runs: "b" waits.
+		$this->runOne('a');
+		self::assertSame(['x'], $this->pendingMembers());
+
+		$this->runOne('x');
+		self::assertSame(['y'], $this->pendingMembers());
+
+		// The nested batch finishing settles "a", which starts "b".
+		$this->runOne('y');
+		self::assertSame(['b'], $this->pendingMembers());
+
+		$this->runOne('b');
+
+		self::assertSame(['x:0', 'y:0', 'b:0'], BatchMemberWorker::ran());
+		self::assertSame(['nested', 'outer'], \array_map(static fn (BatchFinished $e): ?string => $e->name, $this->finished));
+		self::assertTrue(BatchManager::isFinished((string) $outer->getID()));
+	}
+
+	public function testABatchWithoutAConcurrencyWaitsForItsNestedBatches(): void
+	{
+		$outer = BatchManager::create(['a' => new NestingWorker(['x'])], $this->queue, 'outer');
+
+		$this->runOne('a');
+
+		self::assertFalse(BatchManager::isFinished((string) $outer->getID()));
+		self::assertSame([], $this->finished);
+
+		$this->runOne('x');
+
+		self::assertTrue(BatchManager::isFinished((string) $outer->getID()));
+		self::assertCount(2, $this->finished);
+	}
+
+	public function testNestingIsBoundedInDepth(): void
+	{
+		$parent = BatchManager::create(['m' => new BatchMemberWorker('root')], $this->queue);
+
+		for ($depth = 1; $depth <= BatchManager::NESTING_DEPTH_MAX; ++$depth) {
+			$parent = BatchManager::create(['m' => new BatchMemberWorker('d' . $depth)], $this->queue, parent_batch_id: (string) $parent->getID(), parent_member: 'm');
+
+			self::assertSame($depth, $parent->getDepth());
+		}
+
+		$this->expectException(InvalidArgumentException::class);
+		$this->expectExceptionMessage('deeper than the 16 allowed');
+
+		BatchManager::create(['m' => new BatchMemberWorker('too-deep')], $this->queue, parent_batch_id: (string) $parent->getID(), parent_member: 'm');
+	}
+
+	public function testANestedBatchNamesBothItsParentAndTheMember(): void
+	{
+		$parent = BatchManager::create(['m' => new BatchMemberWorker('root')], $this->queue);
+
+		$this->expectException(InvalidArgumentException::class);
+
+		BatchManager::create([new BatchMemberWorker('a')], $this->queue, parent_batch_id: (string) $parent->getID());
 	}
 
 	public function testAnEmptyBatchFinishesAtOnce(): void

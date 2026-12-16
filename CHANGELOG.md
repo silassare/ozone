@@ -602,6 +602,14 @@
   `BatchDispatcherInterface`, built with no argument), for instance in its own transaction; a
   member started whose job is not written yet keeps its place. Without either, a batch behaves as
   before (`StoreBatchDispatcher` writes each job to the store at once).
+- **A batch member can hold a nested batch** (`BatchManager::nest($job, $workers, $name,
+  $concurrency, $dispatcher)` from the member's running job, or `create(..., parent_batch_id:,
+  parent_member:)`). The member settles only once that batch has finished as well as its own jobs,
+  so a parallel loop inside a member keeps the outer batch's concurrency; the nested batch finishing
+  runs its parent's settle check. Nesting is bounded at `BatchManager::NESTING_DEPTH_MAX` (16)
+  batches deep, past which `create()` refuses with an error naming the member. The batch table
+  gains `parent_id`, `parent_member` and `depth`: a project migrates with `oz migrations create`,
+  then `oz migrations run`.
 - **A row and its relations written with no request** (`OZONE\Core\CRUD\RowWriter`). What a REST
   create or update writes -- the row's columns, and under each relation's name the entries to
   create, update, attach (`_attach`) or remove (`_delete`), all in the row's own transaction -- is

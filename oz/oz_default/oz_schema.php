@@ -433,6 +433,24 @@ return static function (NamespaceBuilder $ns): void {
 			->setMetaKey('field.label', 'Refill')
 			->setMetaKey('api.doc.description', 'Whether a member settled while another process was starting members, so it looks again.');
 
+		$tb->string('parent_member')->max(128)->nullable()
+			->setMetaKey('field.label', 'Parent Member')
+			->setMetaKey('api.doc.description', 'The member of the parent batch this batch is part of the work of; the member settles only once this batch has finished.');
+
+		$tb->int('depth')->unsigned()->default(0)
+			->setMetaKey('field.label', 'Depth')
+			->setMetaKey('api.doc.description', 'How many batches this one is nested in: 0 for a batch with no parent.');
+
+		$tb->collectFk(static function (TableBuilder $tb): void {
+			$tb->foreign('parent_id', 'oz_job_batches', 'id', true)
+				->onUpdateCascade()
+				->onDeleteSetNull();
+
+			$tb->useColumn('parent_id')
+				->setMetaKey('field.label', 'Parent ID')
+				->setMetaKey('api.doc.description', 'The batch whose member this batch is part of the work of, if any.');
+		});
+
 		$tb->timestamps();
 	});
 
