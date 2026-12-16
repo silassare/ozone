@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace OZONE\Tests\Integration\Project;
 
 use Override;
+use OZONE\Core\FS\Drivers\MinioStorage;
 use OZONE\Core\Testing\DbTestConfig;
 use OZONE\Core\Testing\OZTestProject;
 use OZONE\Core\Utils\Env;
@@ -301,6 +302,60 @@ final class ProjectCopyTest extends TestCase
 	}
 
 	/**
+	 * A file a storage keeps on S3 (MinIO here) is carried by the copy, read through its storage,
+	 * and written back through it: its object, removed after the export, is there again after the
+	 * import.
+	 */
+	public function testAFileKeptOnS3IsCopiedThroughItsStorage(): void
+	{
+		$endpoint = (string) \getenv('OZ_MINIO_ENDPOINT');
+
+		if ('' === $endpoint) {
+			if (\getenv('OZ_TEST_MINIO_REQUIRED')) {
+				self::fail('No S3 service: OZ_MINIO_ENDPOINT is not set (OZ_TEST_MINIO_REQUIRED is set).');
+			}
+
+			self::markTestSkipped('No S3 service: OZ_MINIO_ENDPOINT is not set.');
+		}
+
+		$sqlite        = DbTestConfig::sqlite(\sys_get_temp_dir() . '/oz_copy_s3_' . \getmypid() . '.db');
+		[$proj]        = $this->project('copy-s3', $sqlite);
+		$this->trash[] = $sqlite->host;
+
+		try {
+			$proj->writeEnv([
+				'OZ_MINIO_ENDPOINT'   => $endpoint,
+				'OZ_MINIO_ACCESS_KEY' => (string) \getenv('OZ_MINIO_ACCESS_KEY'),
+				'OZ_MINIO_SECRET_KEY' => (string) \getenv('OZ_MINIO_SECRET_KEY'),
+				'OZ_MINIO_BUCKET'     => (string) \getenv('OZ_MINIO_BUCKET'),
+			]);
+			$proj->setSetting('oz.files.storages', 'private', MinioStorage::class);
+			$proj->writeFileFromStub('StoredFile', 'stored_file.php', []);
+
+			$id = \trim(self::stored($proj, 'put'));
+
+			self::assertSame('kept on s3', self::stored($proj, 'read', $id));
+
+			$archive  = $this->archive();
+			$manifest = self::mustAnswer($proj, ['project', 'export', '--db', '--files', '--format=auto', '--out=' . $archive]);
+			$stored   = $manifest['manifest']['files']['stored'];
+
+			self::assertSame([$id], \array_column($stored, 'id'));
+			self::assertSame(['private'], \array_column($stored, 'storage'));
+
+			self::stored($proj, 'drop', $id);
+			self::assertSame('missing', self::stored($proj, 'read', $id));
+
+			$done = self::mustAnswer($proj, ['project', 'import', '--file=' . $archive, '--files']);
+
+			self::assertGreaterThanOrEqual(1, $done['files']);
+			self::assertSame('kept on s3', self::stored($proj, 'read', $id));
+		} finally {
+			$proj->destroy();
+		}
+	}
+
+	/**
 	 * @return array<string, array{DbTestConfig}>
 	 */
 	public static function provideEngineCases(): iterable
@@ -354,6 +409,17 @@ final class ProjectCopyTest extends TestCase
 		$this->trash[] = $file;
 
 		return $file;
+	}
+
+	/**
+	 * Runs the stored file stub, and answers what it printed.
+	 */
+	private static function stored(OZTestProject $proj, string ...$args): string
+	{
+		$proc = new Process([\PHP_BINARY, 'stored_file.php', ...$args], $proj->getPath());
+		$proc->mustRun();
+
+		return $proc->getOutput();
 	}
 
 	private static function seed(OZTestProject $proj): void

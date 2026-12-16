@@ -15,6 +15,7 @@ namespace OZONE\Tests\Integration\Cli;
 
 use Override;
 use OZONE\Core\Cli\Process as OZProcess;
+use OZONE\Core\Cli\Copy\ProjectState;
 use OZONE\Core\Cli\Server\HostFacts;
 use OZONE\Core\Cli\Server\SshHost;
 use OZONE\Core\Exceptions\RuntimeException;
@@ -494,6 +495,59 @@ final class ServerOverSshTest extends TestCase
 	}
 
 	/**
+	 * A copy of a deploy root's live release is made there and brought back over SSH, the root's
+	 * `.env` read there and sealed here, and nothing of it is left on the server. The server has no
+	 * PHP: `--php` names a script standing in for the release's `oz project export`, which writes a
+	 * copy with the server's own `tar` where it is told to, so the archive brought back is one the
+	 * server made.
+	 */
+	#[DataProvider('providePlatforms')]
+	public function testACopyOfALiveReleaseIsBroughtBackOverSsh(string $platform): void
+	{
+		$host = $this->host($platform);
+		$key  = 'a-key-long-enough-to-seal-a-copy-0123456789';
+		$out  = self::$dir . '/copy-' . $platform . '.tar.gz';
+
+		$exporter = '#!/bin/sh' . "\n"
+			. 'for a in "$@"; do case "$a" in --out=*) out="${a#--out=}";; esac; done' . "\n"
+			. 'd=$(mktemp -d)' . "\n"
+			. \sprintf('printf \'{"format":%d,"parts":["db"],"made_on":"server"}\' > "$d/manifest.json"', ProjectState::FORMAT) . "\n"
+			. 'tar -czf "$out" -C "$d" manifest.json && rm -rf "$d"' . "\n"
+			. 'echo \'{"error":0,"msg":"OK","data":{}}\'' . "\n";
+
+		self::assertSame(0, $host->run('mkdir -p /srv/bin'));
+		self::assertTrue($host->writeFile('/srv/bin/oz-export', $exporter));
+		self::assertSame(0, $host->run('chmod 755 /srv/bin/oz-export && rm -rf /srv/copy'
+			. ' && mkdir -p /srv/copy/releases/r1 && ln -s /srv/copy/releases/r1 /srv/copy/current'
+			. ' && printf \'OZ_COPY_MARK=server\\n\' > /srv/copy/.env'));
+
+		@\unlink($out);
+
+		$run = $this->oz(
+			$platform,
+			['project', 'export', '--root=/srv/copy', '--db', '--secrets', '--php=/srv/bin/oz-export', '--out=' . $out, '--json'],
+			'root',
+			$key
+		);
+
+		self::assertSame(0, $run['code'], $run['output']);
+		self::assertFileExists($out);
+
+		$manifest = ProjectState::readManifest($out);
+
+		self::assertSame('server', $manifest['made_on'] ?? null);
+		self::assertContains('db', $manifest['parts']);
+		self::assertContains('secrets', $manifest['parts']);
+		self::assertStringContainsString('OZ_COPY_MARK=server', ProjectState::openSecrets($out, $key));
+
+		// The server's temporary copy is gone.
+		$left = '';
+
+		self::assertSame(0, $host->run('find /tmp -name state.tar.gz', $left));
+		self::assertSame('', \trim($left));
+	}
+
+	/**
 	 * @return iterable<string, array{string}>
 	 */
 	public static function providePlatforms(): iterable
@@ -577,7 +631,7 @@ final class ServerOverSshTest extends TestCase
 	 *
 	 * @return array{code: int, output: string}
 	 */
-	private function oz(string $platform, array $args, string $user = 'root'): array
+	private function oz(string $platform, array $args, string $user = 'root', ?string $stdin = null): array
 	{
 		// starts the container on first use
 		$target = $this->host($platform, $user)->describe();
@@ -586,7 +640,7 @@ final class ServerOverSshTest extends TestCase
 			[\PHP_BINARY, \dirname(__DIR__, 3) . '/bin/oz', ...$args, '--host=' . $target, '--identity=' . self::$dir . '/id'],
 			self::$dir,
 			['OZ_SSH_COMMAND' => self::sshCommand()],
-			null,
+			null === $stdin ? null : $stdin . "\n",
 			1800.0
 		);
 
