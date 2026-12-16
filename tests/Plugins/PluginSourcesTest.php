@@ -16,9 +16,13 @@ namespace OZONE\Tests\Plugins;
 use Gobl\DBAL\Db;
 use Gobl\DBAL\DbConfig;
 use Gobl\DBAL\Drivers\SQLite\SQLite;
+use Gobl\ORM\ORM;
 use Override;
+use OZONE\Core\App\Db as AppDb;
 use OZONE\Core\App\Settings;
 use OZONE\Core\Exceptions\RuntimeException;
+use OZONE\Core\FS\FS;
+use OZONE\Core\Hooks\Events\DbReadyHook;
 use OZONE\Core\Hooks\Events\DbSchemaCollectHook;
 use OZONE\Core\Hooks\Events\PluginDescribeHook;
 use OZONE\Core\Plugins\AbstractPlugin;
@@ -85,7 +89,9 @@ final class PluginSourcesTest extends TestCase
 		// What a project lists: OZone, and this plugin enabled.
 		\file_put_contents(
 			self::$dir . '/listed/oz.plugins.php',
-			'<?php return [' . \var_export(NotesPlugin::class, true) . ' => true];'
+			'<?php return ['
+				. \var_export(NotesPlugin::class, true) . ' => true, '
+				. \var_export(RepositoryNotesPlugin::class, true) . ' => true];'
 		);
 
 		NotesPlugin::$root = self::$dir;
@@ -126,6 +132,34 @@ final class PluginSourcesTest extends TestCase
 
 		// In the plugin's own namespace, as its ORM classes are generated in.
 		self::assertSame(['acme_notes'], \array_keys($db->getTables(NotesPlugin::instance()->getDbNamespace())));
+	}
+
+	/**
+	 * A plugin whose own repository is the project directory, as when its suite builds a sandbox
+	 * there, declares the ORM of its namespace as any enabled plugin does: its tables get classes.
+	 */
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState(false)]
+	public function testAPluginInItsOwnRepositoryDeclaresItsOrm(): void
+	{
+		Settings::addSource(self::$dir . '/listed');
+		Settings::load('oz.plugins', true);
+
+		$plugin = RepositoryNotesPlugin::instance();
+
+		self::assertSame(\rtrim(FS::from(OZ_PROJECT_DIR)->resolve('./'), DS), \rtrim($plugin->getInstallPath(), DS));
+
+		$plugin->boot();
+
+		$db = self::memoryDb();
+
+		new DbSchemaCollectHook($db)->dispatch();
+		new DbReadyHook($db)->dispatch();
+
+		self::assertSame(
+			AppDb::dir($plugin->getScope())->getRoot(),
+			ORM::getOutputDir($plugin->getDbNamespace())
+		);
 	}
 
 	public function testAPluginIsDescribedWithoutBootingIt(): void
@@ -249,5 +283,30 @@ final class NotesPlugin extends AbstractPlugin
 	public function getSchemaFile(): string
 	{
 		return self::$root . '/schema.php';
+	}
+}
+
+/**
+ * The plugin of the repository the suite runs from: installed in the project directory.
+ *
+ * @internal
+ */
+final class RepositoryNotesPlugin extends AbstractPlugin
+{
+	public function __construct()
+	{
+		parent::__construct('repository-notes', 'Acme\RepositoryNotes', OZ_PROJECT_DIR);
+	}
+
+	#[Override]
+	public static function instance(): static
+	{
+		return new self();
+	}
+
+	#[Override]
+	public function getSchemaFile(): string
+	{
+		return NotesPlugin::$root . '/schema.php';
 	}
 }

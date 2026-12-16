@@ -76,6 +76,7 @@ return [
 	'OZ_AUTH_INVALID_PROVIDER'               => 'These credentials cannot be used to sign in.',
 	'OZ_AUTH_NOT_AUTHORIZED'                 => 'These credentials have not been authorized yet.',
 	'OZ_AUTH_ACTING_AS_REFUSED'              => 'This cannot be done while acting as another user.',
+	'OZ_AUTH_ACTING_AS_MORE_POWER'           => 'You cannot act as a user with more power than yours.',
 	'OZ_AUTH_WRONG_PURPOSE'                  => 'This verification was started for something else: start one for this.',
 
 	// sign in, sign up and sessions

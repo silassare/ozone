@@ -76,6 +76,7 @@ return [
 	'OZ_AUTH_INVALID_PROVIDER'               => 'Ces identifiants ne permettent pas de se connecter.',
 	'OZ_AUTH_NOT_AUTHORIZED'                 => "Ces identifiants n'ont pas encore été autorisés.",
 	'OZ_AUTH_ACTING_AS_REFUSED'              => "Ceci ne peut pas être fait en agissant comme un autre utilisateur.",
+	'OZ_AUTH_ACTING_AS_MORE_POWER'           => 'Vous ne pouvez pas agir en tant qu’un utilisateur ayant plus de pouvoir que vous.',
 	'OZ_AUTH_WRONG_PURPOSE'                  => 'Cette vérification a été lancée pour autre chose : lancez-en une pour ceci.',
 
 	// sign in, sign up and sessions

@@ -195,19 +195,20 @@ abstract class AbstractPlugin implements PluginInterface
 	}
 
 	/**
-	 * Check if the plugin ORM should be enabled.
+	 * Whether the plugin enables the ORM of its own namespace ({@see self::getDbNamespace()}).
+	 *
+	 * Not for OZone's, nor for a plugin whose namespace is the project's: the database enables those
+	 * two itself ({@see Db}). Every other enabled plugin does, wherever it is installed: in `vendor/`,
+	 * and in its own repository when that is the project directory, as when its suite builds a sandbox
+	 * there to test its own tables. Its classes are generated, as any plugin's, in its scope's sources
+	 * directory under the project's build.
 	 */
 	protected function shouldEnableORM(): bool
 	{
-		// for core plugin it's already handled
 		if ($this instanceof CorePlugin) {
 			return false;
 		}
 
-		// if we are in plugin development project it's already handled
-		$plugin_fm  = FS::from($this->getInstallPath());
-		$project_fm = FS::from(OZ_PROJECT_DIR);
-
-		return !($plugin_fm->resolve('./') === $project_fm->resolve('./'));
+		return \trim($this->getDbNamespace(), '\\') !== \trim(Db::getProjectDbNamespace(), '\\');
 	}
 }

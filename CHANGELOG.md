@@ -600,6 +600,10 @@
   address and nothing else); a setting breaking those is refused where it is read, and `oz doctor`
   reports it. Removing a passkey or a link that is an account's last way to sign in is refused
   (`AuthUsers::waysIn()`, `OZ_AUTH_LAST_WAY_IN`).
+- **A table's CRUD listener hears bulk writes**: `TableCRUDListenerTrait` answers gobl's
+  `onAfterUpdateAll()` and `onAfterDeleteAll()` (nothing, as its other listeners do by default),
+  one event per `updateAllItems()` / `deleteAllItems()` statement with its filters and row count.
+  Needs the gobl release that dispatches them.
 - **One client for the calls the server makes out**: `HttpClient` (`request()`, answering an
   `HttpClientResponse`) resolves the host of each call and of each redirection it follows
   (`max_redirects`, none by default), refuses it unless every address it resolves to is public, and
@@ -1568,6 +1572,12 @@
 
 ### Fixed
 
+- **A plugin tested in its own repository declares its ORM**: an enabled plugin installed in the
+  project directory (its repository, where its suite builds a sandbox) left its namespace's ORM
+  undeclared, taking it for the project's, so generating its classes failed with `Namespace
+  "...\Db" was not declared`. Only a plugin whose namespace is the project's leaves it to the
+  database now (`AbstractPlugin::shouldEnableORM()`); its classes are generated in its scope's
+  sources directory under the project's build, as any plugin's.
 - **`/access-rights/deny` and `/access-rights/update` record a user's denial whatever they can do
   now**, and accept a wildcard over registered actions (`posts.*`) as the roles route does. Before,
   a right the user did not hold was never recorded as denied, so a right their role gave them went

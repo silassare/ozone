@@ -13,10 +13,12 @@ declare(strict_types=1);
 
 namespace OZONE\Core\CRUD\Traits;
 
+use Gobl\CRUD\Events\AfterDeleteAll;
 use Gobl\CRUD\Events\AfterEntityCreation;
 use Gobl\CRUD\Events\AfterEntityDeletion;
 use Gobl\CRUD\Events\AfterEntityRead;
 use Gobl\CRUD\Events\AfterEntityUpdate;
+use Gobl\CRUD\Events\AfterUpdateAll;
 use Gobl\CRUD\Events\BeforeColumnUpdate;
 use Gobl\CRUD\Events\BeforeCreate;
 use Gobl\CRUD\Events\BeforeCreateBulk;
@@ -82,6 +84,12 @@ trait TableCRUDListenerTrait
 
 	public function onBeforeUpdateAllFlush(BeforeUpdateAllFlush $action): void {}
 
+	/**
+	 * One statement updated rows: its filters, the values written and the row count, never an
+	 * event per row.
+	 */
+	public function onAfterUpdateAll(AfterUpdateAll $event): void {}
+
 	public function onBeforeDelete(BeforeDelete $action): bool
 	{
 		return false;
@@ -95,6 +103,12 @@ trait TableCRUDListenerTrait
 	}
 
 	public function onBeforeDeleteAllFlush(BeforeDeleteAllFlush $action): void {}
+
+	/**
+	 * One statement deleted rows: its filters, whether softly, and the row count, never an event
+	 * per row.
+	 */
+	public function onAfterDeleteAll(AfterDeleteAll $event): void {}
 
 	public function onBeforeColumnUpdate(BeforeColumnUpdate $action): bool
 	{
