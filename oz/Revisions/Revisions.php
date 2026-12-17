@@ -136,16 +136,22 @@ final class Revisions
 	}
 
 	/**
-	 * Every revision of a resource, newest first.
+	 * The revisions of a resource, newest first: every one, or `$max` of them; with `$before`, only
+	 * those numbered below it, so a history is read a page at a time from the last number seen.
 	 *
 	 * @return list<Revision>
 	 */
-	public function history(string $key, ?int $max = null): array
+	public function history(string $key, ?int $max = null, ?int $before = null): array
 	{
-		$rows = new OZRevisionsQuery()
+		$query = new OZRevisionsQuery()
 			->whereNamespaceIs($this->namespace)
-			->whereKeyIs($key)
-			->find(ORMOptions::makePaginated($max, null, [OZRevision::COL_NUMBER => 'DESC']));
+			->whereKeyIs($key);
+
+		if (null !== $before) {
+			$query->whereNumberIsLt($before);
+		}
+
+		$rows = $query->find(ORMOptions::makePaginated($max, null, [OZRevision::COL_NUMBER => 'DESC']));
 
 		$history = [];
 

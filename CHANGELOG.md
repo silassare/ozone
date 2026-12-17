@@ -594,6 +594,9 @@
 
 ### Added
 
+- **A resource's history read a page at a time** (`Revisions::history($key, $max, $before)`): with
+  `$before`, only the revisions numbered below it, newest first, so a caller pages from the last
+  number it saw.
 - **A sub-request to a named route with the values given, checked or run**
   (`Context::subRequestTo()`, `Navigator::subRequestTo()`): the caller's identity, with a method, a
   body and headers and nothing else of the request making it (no query, no uploaded file).

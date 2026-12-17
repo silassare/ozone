@@ -90,6 +90,10 @@ final class RevisionsTest extends TestCase
 		self::assertSame('{"n":2}', $revisions->currentAll()['b']->content);
 		// Kept in the history, newest first.
 		self::assertSame([2, 1], \array_map(static fn (Revision $r): int => $r->number, $revisions->history('a')));
+		// Read a page at a time, from the last number seen.
+		self::assertSame([2], \array_map(static fn (Revision $r): int => $r->number, $revisions->history('a', 1)));
+		self::assertSame([1], \array_map(static fn (Revision $r): int => $r->number, $revisions->history('a', 1, 2)));
+		self::assertSame([], $revisions->history('a', 1, 1));
 	}
 
 	public function testARestoreWritesWhatAPastRevisionHeldAsANewOne(): void
