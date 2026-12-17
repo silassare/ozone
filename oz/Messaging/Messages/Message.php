@@ -55,6 +55,8 @@ class Message
 	protected ?string $subject  = null;
 	protected ?string $locale   = null;
 	protected ?string $once_key = null;
+
+	protected ?string $ref = null;
 	protected ?string $scope    = null;
 	protected bool $sync        = false;
 
@@ -197,6 +199,28 @@ class Message
 	public function getOnceKey(): ?string
 	{
 		return $this->once_key;
+	}
+
+	/**
+	 * Names the send this message is part of: every message it records carries the reference, so
+	 * the messages of one send are found together, however many recipients it had and however many
+	 * times it was called (a send made page by page).
+	 *
+	 * @return $this
+	 */
+	public function ref(string $ref): static
+	{
+		$this->ref = '' === $ref ? null : $ref;
+
+		return $this;
+	}
+
+	/**
+	 * Gets the reference set with {@see ref()}.
+	 */
+	public function getRef(): ?string
+	{
+		return $this->ref;
 	}
 
 	/**

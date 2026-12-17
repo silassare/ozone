@@ -75,6 +75,10 @@ final class MessagingTestRoutesProvider extends BaseService
 					$message->once((string) $spec['once']);
 				}
 
+				if (isset($spec['ref'])) {
+					$message->ref((string) $spec['ref']);
+				}
+
 				$s->json()->setDone()->setData(['records' => \array_map(self::describe(...), $message->send())]);
 			} catch (Throwable $t) {
 				$s->json()->setDone()->setData(['error' => $t->getMessage()]);
@@ -124,6 +128,7 @@ final class MessagingTestRoutesProvider extends BaseService
 			'destination' => $m->getDestination(),
 			'locale'      => $m->getLocale(),
 			'once_key'    => $m->getOnceKey(),
+			'ref'         => $m->getRef(),
 			'job_ref'     => $m->getJobRef(),
 			'attempts'    => $m->getAttempts(),
 			'last_error'  => $m->getLastError(),

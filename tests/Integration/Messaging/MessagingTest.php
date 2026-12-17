@@ -281,6 +281,35 @@ final class MessagingTest extends TestCase
 	}
 
 	/**
+	 * Every message of one send carries its reference, sent in one call or page by page, and a
+	 * send without one carries none.
+	 */
+	#[DataProvider('provideDbConfig')]
+	public function testTheMessagesOfOneSendCarryItsReference(DbTestConfig $config): void
+	{
+		$spec = [
+			'channel' => 'whatsapp', 'template' => 'test.hello', 'data' => ['name' => 'Ref'],
+			'sync'    => true, 'ref' => 'campaign:7',
+		];
+
+		self::assertCount(2, self::send($config, ['to' => ['+22990000010', '+22990000011']] + $spec)['records']);
+		self::assertCount(1, self::send($config, ['to' => ['+22990000012']] + $spec)['records']);
+
+		$plain = self::send($config, ['to' => ['+22990000013'], 'ref' => null] + $spec)['records'];
+
+		self::assertIsArray($plain[0] ?? null);
+		self::assertArrayHasKey('ref', $plain[0]);
+		self::assertNull($plain[0]['ref']);
+
+		$sent = \array_filter(self::records($config), static fn (array $r) => 'campaign:7' === $r['ref']);
+
+		self::assertSame(
+			['+22990000010', '+22990000011', '+22990000012'],
+			\array_column($sent, 'destination')
+		);
+	}
+
+	/**
 	 * A failed attempt after the response is retried by the `oz:messages` cron task: run by
 	 * `oz cron run`, or by the tick a request runs once a minute when no scheduler does (the default
 	 * `auto` runner). A task runs once per minute, so the retry may wait for the next one.

@@ -169,7 +169,8 @@ final class Messenger implements BootHookReceiverInterface
 				->setTemplate($message->getTemplate())
 				->setDestination($destination)
 				->setLocale($locale)
-				->setOnceKey($once_key);
+				->setOnceKey($once_key)
+				->setRef($message->getRef());
 
 			$skipped = match (true) {
 				'' === $destination   => self::SKIPPED_NO_DESTINATION,

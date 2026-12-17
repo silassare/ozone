@@ -58,6 +58,7 @@ final class MessagesTest extends TestCase
 			->setSubject('APP_REMINDER_SUBJECT')
 			->setLocale('fr')
 			->once('registration:42')
+			->ref('reminders:7')
 			->sync();
 
 		self::assertSame('app.reminder', $message->getTemplate());
@@ -66,6 +67,7 @@ final class MessagesTest extends TestCase
 		self::assertSame('APP_REMINDER_SUBJECT', $message->getSubject());
 		self::assertSame('fr', $message->getLocale());
 		self::assertSame('registration:42', $message->getOnceKey());
+		self::assertSame('reminders:7', $message->getRef());
 		self::assertTrue($message->isSync());
 	}
 
@@ -104,6 +106,7 @@ final class MessagesTest extends TestCase
 		self::assertNull($message->getSubject());
 		self::assertNull($message->getLocale());
 		self::assertNull($message->getOnceKey());
+		self::assertNull($message->getRef());
 		self::assertFalse($message->isSync());
 	}
 

@@ -491,6 +491,10 @@ return static function (NamespaceBuilder $ns): void {
 			->setMetaKey('field.label', 'Once Key')
 			->setMetaKey('api.doc.description', 'What the message is about, when it is sent once only for it.');
 
+		$tb->string('ref')->max(128)->nullable()
+			->setMetaKey('field.label', 'Reference')
+			->setMetaKey('api.doc.description', 'The send it belongs to, as its sender names it.');
+
 		$tb->string('job_ref')->max(128)->nullable()
 			->setMetaKey('field.label', 'Job Reference')
 			->setMetaKey('api.doc.description', 'The queue job delivering the message, when it is delivered in one.');
@@ -512,6 +516,7 @@ return static function (NamespaceBuilder $ns): void {
 			// is refused by the database, whoever sends it.
 			$tb->unique('channel', 'template', 'once_key');
 			$tb->index(['status', 'created_at']);
+			$tb->index(['ref']);
 		});
 
 		$tb->timestamps();

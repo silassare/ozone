@@ -2,6 +2,10 @@
 
 ### Breaking changes
 
+- **A message names the send it belongs to** (`Message::ref()`, `getRef()`): every record of a
+  send carries the reference (`oz_messages.ref`, indexed), so the messages of one send are found
+  together, whatever their recipients and however many calls made it. The table gains a column: a
+  project migrates with `oz migrations create`, then `oz migrations run`.
 - **`BatchFinished` carries the batch's values, not its entity**: `batch_id`, `name`, `has_error`,
   `finished_at`, `members` (how many) and `jobs` (its jobs by terminal state, and `total`), in place
   of `batch` (an `OZJobBatch`). It now fires when every member has settled, a member's follow-up
