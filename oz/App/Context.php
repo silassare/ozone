@@ -18,9 +18,13 @@ use OZONE\Core\Auth\Interfaces\AuthenticationMethodInterface;
 use OZONE\Core\Auth\Interfaces\AuthenticationMethodStatefulInterface;
 use OZONE\Core\Auth\Methods\RunAuth;
 use OZONE\Core\Auth\StatefulAuthenticationMethodStore;
+use OZONE\Core\Exceptions\BadRequestException;
 use OZONE\Core\Exceptions\BaseException;
 use OZONE\Core\Exceptions\ForbiddenException;
+use OZONE\Core\Exceptions\InvalidFormException;
+use OZONE\Core\Exceptions\NotFoundException;
 use OZONE\Core\Exceptions\RuntimeException;
+use OZONE\Core\Forms\FormDataClean;
 use OZONE\Core\Hooks\Events\FinishHook;
 use OZONE\Core\Hooks\Events\RequestHook;
 use OZONE\Core\Hooks\Events\ResponseHook;
@@ -805,6 +809,60 @@ final class Context
 		bool $override_response = true
 	): Response {
 		return $this->navigator()->callRoute($route_name, $params, $query, $override_response);
+	}
+
+	/**
+	 * A sub-request to a named route, made and not handled.
+	 *
+	 * Shortcut for {@see Navigator::subRequestTo()}.
+	 *
+	 * @param array<string, mixed>  $body    the form's values, as a parsed body
+	 * @param array<string, string> $headers the headers set on it
+	 */
+	public function subRequestTo(
+		string $route_name,
+		array $params,
+		string $method,
+		array $body = [],
+		array $headers = []
+	): self {
+		return $this->navigator()->subRequestTo($route_name, $params, $method, $body, $headers);
+	}
+
+	/**
+	 * Checks the form of the route this request goes to, and runs nothing else of it: the route is
+	 * matched, its caller authenticated and its guards run, as handling it would, and its form
+	 * validated -- a completed resumable filling where the request carries its ref -- but its handler
+	 * is never called and no route event is dispatched. A resumable filling it reads is left in
+	 * place, for the route to consume when it is handled.
+	 *
+	 * For one who keeps a route's form values without sending them to it; a request is checked or
+	 * handled, once.
+	 *
+	 * @throws NotFoundException     when no route takes this request
+	 * @throws InvalidFormException  when the values do not fit the route's form
+	 * @throws ForbiddenException    when the route's guards refuse the caller
+	 * @throws BadRequestException   when the route is answered by an interceptor, which has no form
+	 */
+	public function checkForm(): FormDataClean
+	{
+		if ($this->handle_called) {
+			throw new RuntimeException('The request is already handled.');
+		}
+
+		$this->handle_called = true;
+
+		$previous              = self::$current_context;
+		self::$current_context = $this;
+
+		try {
+			return $this->getRouter()
+				->checkForm($this, function (RouteInfo $route_info): void {
+					$this->authenticate($route_info);
+				});
+		} finally {
+			self::$current_context = $previous;
+		}
 	}
 
 	/**

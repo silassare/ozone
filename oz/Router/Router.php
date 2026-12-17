@@ -17,8 +17,11 @@ use InvalidArgumentException;
 use OZONE\Core\App\Context;
 use OZONE\Core\Domains\CustomDomains;
 use OZONE\Core\App\Settings;
+use OZONE\Core\Exceptions\BadRequestException;
 use OZONE\Core\Exceptions\ForbiddenException;
 use OZONE\Core\Exceptions\InvalidFormException;
+use OZONE\Core\Exceptions\NotFoundException;
+use OZONE\Core\Forms\FormDataClean;
 use OZONE\Core\Exceptions\RuntimeException;
 use OZONE\Core\Http\Response;
 use OZONE\Core\Router\Events\RouteBeforeRun;
@@ -511,6 +514,41 @@ final class Router
 
 				break;
 		}
+	}
+
+	/**
+	 * Checks the form of the route a request goes to, without running the route
+	 * ({@see Context::checkForm()}).
+	 *
+	 * @param null|callable(RouteInfo):void $authenticator
+	 *
+	 * @throws NotFoundException
+	 * @throws BadRequestException
+	 * @throws ForbiddenException
+	 * @throws InvalidFormException
+	 */
+	public function checkForm(Context $context, ?callable $authenticator = null): FormDataClean
+	{
+		$request = $context->getRequest();
+		$result  = $this->find(
+			$request->getMethod(),
+			$request->getUri()->getPath(),
+			host: CustomDomains::routingHost($context)
+		);
+
+		if (RouteSearchStatus::FOUND !== $result->status()) {
+			throw new NotFoundException();
+		}
+
+		$ri = new RouteInfo($context, $result->foundRoute(), $result->foundRouteParams(), $authenticator);
+
+		if ($ri->isIntercepted()) {
+			throw new BadRequestException('The route is answered by an interceptor and has no form to check.');
+		}
+
+		$ri->checkRouteForm();
+
+		return $ri->getCleanFormData();
 	}
 
 	/**

@@ -123,6 +123,45 @@ final class Navigator
 	}
 
 	/**
+	 * A sub-request to a named route, made and not handled: the caller's identity (its cookies and
+	 * credentials), with the method, body and headers given and nothing else of this request's --
+	 * no query, no uploaded file, no body of its own. Handled ({@see Context::handle()}), it runs the
+	 * route; checked ({@see Context::checkForm()}), it answers the route's form only.
+	 *
+	 * @param string                $route_name the route name
+	 * @param array                 $params     the route parameters
+	 * @param string                $method     the HTTP method
+	 * @param array<string, mixed>  $body       the form's values, as a parsed body
+	 * @param array<string, string> $headers    the headers set on it, a form's resume ref for one
+	 */
+	public function subRequestTo(
+		string $route_name,
+		array $params,
+		string $method,
+		array $body = [],
+		array $headers = []
+	): Context {
+		$path    = $this->context->getRouter()->buildRoutePath($this->context, $route_name, $params);
+		$request = Request::createFromHTTPEnvironment($this->env);
+		$uri     = $request->getUri()
+			->withPath($path, true)
+			->withQueryArray([]);
+
+		$request = $request->withAttributes($params)
+			->withUri($uri)
+			->withMethod($method)
+			->withQueryParams([])
+			->withParsedBody($body)
+			->withUploadedFiles([]);
+
+		foreach ($headers as $name => $value) {
+			$request = $request->withHeader($name, $value);
+		}
+
+		return new Context($this->env, $request, $this->context, $this->context->isApiContext());
+	}
+
+	/**
 	 * Calls a route as an anonymous visitor would, in this process, and answers what the visitor
 	 * would be answered, unsent.
 	 *

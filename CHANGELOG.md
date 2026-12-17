@@ -590,6 +590,13 @@
 
 ### Added
 
+- **A sub-request to a named route with the values given, checked or run**
+  (`Context::subRequestTo()`, `Navigator::subRequestTo()`): the caller's identity, with a method, a
+  body and headers and nothing else of the request making it (no query, no uploaded file).
+  `Context::checkForm()` matches its route, authenticates the caller, runs the route's guards and
+  validates its form -- a completed resumable filling where a resume ref header is set -- and
+  answers the clean values without calling the handler or dispatching a route event, leaving a
+  resumable filling in place; `handle()` runs the route. A request is checked or handled once.
 - **Batches run at most N members at once, and a member's work may span several jobs**
   (`BatchManager`). `BatchManager::create($workers, $queue, $name, $store, concurrency: N)` starts
   the first N members and keeps the others, in order, on the batch; each time a member settles the
