@@ -39,6 +39,7 @@ use PHPUtils\Traits\ArrayCapableTrait;
  *    previously validated input.
  *
  * Fieldsets do NOT support nested fieldsets, or the `resumable()` mechanism — those belong to the parent {@see Form}.
+ * What nests is a field: a {@see SubForm} (`group()`, `repeat()`, `record()`), which a fieldset may hold.
  *
  * All fields inside a fieldset have their refs prefixed with
  * `{fieldset_name}.`, so clients submit flat dotted keys
@@ -117,6 +118,15 @@ final class Fieldset extends AbstractFieldContainer implements ArrayCapableInter
 	public function getSelfRef(): string
 	{
 		return $this->t_parent_form->getRef($this->getName());
+	}
+
+	/**
+	 * {@inheritDoc}
+	 */
+	#[Override]
+	public function depth(): int
+	{
+		return $this->t_parent_form->depth();
 	}
 
 	/**

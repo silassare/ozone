@@ -594,6 +594,33 @@
 
 ### Added
 
+- **A field may hold a form of its own** (`Forms\SubForm`): `group()` an object, `repeat()` a list of
+  objects, `record()` a map whose entries are a `key` and a `value`, declared by a callback given the
+  `Form` inside. Fields, fieldsets, conditions and rules inside are written on their own refs and
+  checked per item, and a sub-form may hold others, up to `OZ_FORM_MAX_DEPTH` (`oz.forms`, 16). A
+  refusal names the whole path: `guests.2.email`, `prices.eur`, `prices.eur.@key` for a key,
+  `guests.2.@ensure[0]` for a rule. A repeat and a record take `min()` and `max()`, the latter
+  `OZ_FORM_ITEMS_MAX` (100) unless declared, which may be more; a repeat also `sortable()` and
+  `itemLabel()`, for the client. One left out is not checked unless required, and one sent as JSON text
+  is accepted, as a multipart body needs. Sent in the bundle as `type: {type: 'group'|'repeat'|'record',
+  form: {fields, fieldsets, expect, ensure}, ...}`, documented in OpenAPI, replayed by a resumable
+  form, and answered per item by a session's `evaluate`. A validator inside reads the form around with
+  `FormValidationContext::getParent()`. `Field::getType()` may now answer a `SubForm`.
+- **Three column and field types: `color`, `duration` and `daterange`** (`TypeColor`, `TypeDuration`,
+  `TypeDateRange`, and the form helpers `color()`, `duration()`, `dateRange()`). A color is
+  `#rrggbb`, or `#rrggbbaa` with `alpha`, kept in lower case, narrowed by an optional `palette`
+  (`OZ_FIELD_COLOR_INVALID`, `OZ_FIELD_COLOR_NOT_ALLOWED`). A duration is whole seconds from 0,
+  between an optional `min` and `max`, with the `units` a control offers (`d`, `h`, `m`, `s`, all
+  when absent), which are no rule on the value (`OZ_FIELD_DURATION_INVALID`, `_TOO_SHORT`,
+  `_TOO_LONG`). A date range is `{start, end}`, each a date as a date column takes it and kept as its
+  timestamp, the end never before the start, within an optional `min`, `max` and `max_span` in
+  seconds, stored as JSON and accepted as JSON text too (`OZ_FIELD_DATE_RANGE_INVALID`,
+  `_REVERSED`, `_TOO_LONG`). `schemas/column-types.schema.json` describes them; an option there may
+  give `examples`, which `ColumnTypesSchemaTest` samples from.
+- **A field names the kind a client draws it as** (`Field::front($kind)`, sent as `front`, `null` by
+  default): an icon stored as a map, a theme's palette stored as a string. The server checks what the
+  type says and nothing more; the hint tells a client there is more to check and how to draw it. A
+  double-checked field's confirmation keeps it.
 - **A resource's history read a page at a time** (`Revisions::history($key, $max, $before)`): with
   `$before`, only the revisions numbered below it, newest first, so a caller pages from the last
   number it saw.
@@ -1638,6 +1665,16 @@
 
 ### Fixed
 
+- **A group sent with a file keeps its other values.** `Request::getUnsafeFormData()` put a body's
+  files over its texts one top-level name at a time, so `guests[0][name]` was lost beside
+  `guests[0][photo]`, a fieldset's values too. They are merged as deep as both go, a list sent
+  partly as files in its order.
+- **Going back in a form session takes the answer back.** The state kept to return to already held
+  the answer to the step, since validation wrote into it, so a step gone back to accepted a submit
+  without its required fields. An answer is validated in a copy, which also stops a map key holding a
+  dot from being read as a path.
+- The columns added to `oz_jobs`, `oz_job_batches` and `oz_messages` have their labels in `oz.en` and
+  `oz.fr`.
 - **A schedule's next run and its conditions agree with when it is due.** `Schedule::getNextRunTime()`
   (`oz cron`'s `next_run_at`) now follows `isDue()` where the clock changes: a time the clock skips
   is next run at the first minute after the jump, and the second pass of a repeated hour is not a

@@ -573,6 +573,9 @@ class Request extends Message implements ServerRequestInterface
 
 	/**
 	 * Fetches associative array of body, query string parameters and uploaded files.
+	 *
+	 * PHP keeps the texts and the files of one body apart, each a tree of its own: they are put
+	 * together as deep as both go, so a group sent with a file keeps its other values.
 	 */
 	public function getUnsafeFormData(bool $include_files = true): FormData
 	{
@@ -585,7 +588,7 @@ class Request extends Message implements ServerRequestInterface
 		}
 
 		if ($include_files) {
-			$params = \array_replace($params, $files);
+			$params = self::withFiles($params, $files);
 		}
 
 		return new FormData($params);
@@ -733,5 +736,24 @@ class Request extends Message implements ServerRequestInterface
 		$header_name = Settings::get('oz.request', 'OZ_FORM_RESUME_HEADER_NAME');
 
 		return $this->getHeaderAsBool($header_name);
+	}
+
+	/**
+	 * Puts uploaded files in the values sent beside them; a file wins over a value at its own place.
+	 */
+	private static function withFiles(array $values, array $files): array
+	{
+		foreach ($files as $key => $file) {
+			$value = $values[$key] ?? null;
+
+			$values[$key] = \is_array($file) && \is_array($value) ? self::withFiles($value, $file) : $file;
+		}
+
+		// A list sent partly as texts, partly as files (`photos[1]`, `photos[0]`) keeps its order.
+		if (\array_all($values, static fn (mixed $_, int|string $key): bool => \is_int($key))) {
+			\ksort($values);
+		}
+
+		return $values;
 	}
 }

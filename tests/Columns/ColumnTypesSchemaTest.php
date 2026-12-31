@@ -123,12 +123,17 @@ final class ColumnTypesSchemaTest extends TestCase
 	}
 
 	/**
-	 * A value the file allows for an option.
+	 * A value the file allows for an option: its first example where it gives one, since a list of
+	 * colors or a date is not something a sample made from the JSON type alone can be.
 	 *
 	 * @param array<string, mixed> $schema
 	 */
 	private static function sample(string $option, array $schema): mixed
 	{
+		if (\is_array($schema['examples'] ?? null) && \array_key_exists(0, $schema['examples'])) {
+			return $schema['examples'][0];
+		}
+
 		return match ($schema['type'] ?? null) {
 			'boolean' => true,
 			'integer' => \max(1, (int) ($schema['minimum'] ?? 1)),

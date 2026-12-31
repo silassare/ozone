@@ -652,6 +652,13 @@ for the field's type class (`TypeError` otherwise).
   assertion, so the form is rejected instead of the fieldset skipped. Use the fieldset's `->if()`.
 - Fieldsets: `fieldset()` (static, populated at definition time) or `dynamicFieldset()` (factory
   called with the validation context).
+- **A field whose value has fields is a sub-form** (`SubForm`: `group()`, `repeat()`, `record()`), a
+  type beside `TypesSwitcher` and not a Gobl one, so a reader of `Field::getType()` tells three
+  apart. Each item is validated by its own `Form` in its own context (`FormValidationContext::child()`),
+  so refs inside are relative and rules read the item alone; the path is added on the way out
+  (`SubForm::at()`, `AbstractFieldContainer::refusedBy()`). A fieldset is only the form's own fields
+  drawn together: it never nests. What walks a form's fields must go inside (`assertRulesFit()`,
+  the session's `evaluateForm()`, the API docs' `formSchema()`).
 - **`AsyncValue`: a value the server resolves on validation, whose disclosure its constructor
   decides**. `AsyncValue::secret($factory)` never leaves the server and withholds its rule set;
   `AsyncValue::public($factory, $preview)` sends the preview (`{$preview: {value}}`) and the client
@@ -915,8 +922,11 @@ a request pays for the tables it touches; `getTables()` builds them all.
 
 Custom column types extend `Gobl\DBAL\Types\Type`, registered in `oz.db.columns.types`: `TypePhone`
 (E.164 without spaces), `TypeEmail`, `TypeUrl`, `TypeUsername`, `TypePassword` (hashed in `phpToDb()`
-unless already a hash), `TypeCC2`, `TypeGender`, `TypeFile`. `registered()` / `notRegistered()` /
-`authorized()` restrict to known values.
+unless already a hash), `TypeCC2`, `TypeGender`, `TypeFile`, `TypeColor` (lower case, optional
+`alpha` and `palette`), `TypeDuration` (whole seconds; its `units` are what a control offers, never a
+rule), `TypeDateRange` (`{start, end}` as timestamps, stored as JSON). `registered()` /
+`notRegistered()` / `authorized()` restrict to known values. A type's options are described in
+`schemas/column-types.schema.json`, which `ColumnTypesSchemaTest` holds to the classes.
 
 - **A date column answers the Unix timestamp it stores**, which is Gobl's default: `timestamps()`
   and `timestamp()` need no format, and the code comparing one of these columns as a number is

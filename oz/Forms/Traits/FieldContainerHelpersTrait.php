@@ -28,6 +28,9 @@ use Gobl\DBAL\Types\TypeList;
 use Gobl\DBAL\Types\TypeMap;
 use Gobl\DBAL\Types\TypeString;
 use OZONE\Core\Columns\Types\TypeCC2;
+use OZONE\Core\Columns\Types\TypeColor;
+use OZONE\Core\Columns\Types\TypeDateRange;
+use OZONE\Core\Columns\Types\TypeDuration;
 use OZONE\Core\Columns\Types\TypeEmail;
 use OZONE\Core\Columns\Types\TypeFile;
 use OZONE\Core\Columns\Types\TypeGender;
@@ -35,7 +38,11 @@ use OZONE\Core\Columns\Types\TypePassword;
 use OZONE\Core\Columns\Types\TypePhone;
 use OZONE\Core\Columns\Types\TypeUrl;
 use OZONE\Core\Columns\Types\TypeUsername;
+use OZONE\Core\Forms\Enums\SubFormKind;
 use OZONE\Core\Forms\Field;
+use OZONE\Core\Forms\Fieldset;
+use OZONE\Core\Forms\Form;
+use OZONE\Core\Forms\SubForm;
 use OZONE\Core\Forms\TypesSwitcher;
 
 /**
@@ -169,6 +176,30 @@ trait FieldContainerHelpersTrait
 	}
 
 	/**
+	 * Creates a new field of type color.
+	 */
+	public function color(string $name, bool $required = false): Field
+	{
+		return $this->withType($name, new TypeColor(), $required);
+	}
+
+	/**
+	 * Creates a new field of type date range.
+	 */
+	public function dateRange(string $name, bool $required = false): Field
+	{
+		return $this->withType($name, new TypeDateRange(), $required);
+	}
+
+	/**
+	 * Creates a new field of type duration.
+	 */
+	public function duration(string $name, bool $required = false): Field
+	{
+		return $this->withType($name, new TypeDuration(), $required);
+	}
+
+	/**
 	 * Creates a new field of type email.
 	 */
 	public function email(string $name, bool $required = false): Field
@@ -190,6 +221,61 @@ trait FieldContainerHelpersTrait
 	public function gender(string $name, bool $required = false): Field
 	{
 		return $this->withType($name, new TypeGender(), $required);
+	}
+
+	/**
+	 * Creates a new field holding an object, checked by a form of its own.
+	 *
+	 * ```php
+	 * $form->group('address', static function (Form $address): void {
+	 *     $address->string('street', true);
+	 *     $address->cc2('country', true);
+	 * });
+	 * ```
+	 *
+	 * A {@see Fieldset} is the form's own fields drawn together; a group is one value, which may be left
+	 * out whole, nest, and be what an item or a record's value holds.
+	 *
+	 * @param callable(Form):void $build declares the group's fields, on refs of their own
+	 */
+	public function group(string $name, callable $build, bool $required = false): Field
+	{
+		return $this->withSubForm($name, SubFormKind::GROUP, $build, $required);
+	}
+
+	/**
+	 * Creates a new field holding a list of objects, each checked by a form of its own.
+	 *
+	 * ```php
+	 * $form->repeat('guests', static function (Form $guest): void {
+	 *     $guest->string('name', true);
+	 *     $guest->email('email');
+	 * })->configureType(static fn (SubForm $guests) => $guests->min(1)->max(5)->itemLabel('GUEST_NAMED'));
+	 * ```
+	 *
+	 * @param callable(Form):void $build declares an item's fields, on refs of their own
+	 */
+	public function repeat(string $name, callable $build, bool $required = false): Field
+	{
+		return $this->withSubForm($name, SubFormKind::REPEAT, $build, $required);
+	}
+
+	/**
+	 * Creates a new field holding a map, each entry checked by a form of two fields: `key`, a string
+	 * unless declared otherwise, and `value`, of any type, a sub-form included.
+	 *
+	 * ```php
+	 * $form->record('prices', static function (Form $entry): void {
+	 *     $entry->string('key')->configureType(static fn (TypeString $t) => $t->pattern('~^[a-z]{3}$~'));
+	 *     $entry->decimal('value', true);
+	 * });
+	 * ```
+	 *
+	 * @param callable(Form):void $build declares the entry's `value`, and its `key` where it is not any text
+	 */
+	public function record(string $name, callable $build, bool $required = false): Field
+	{
+		return $this->withSubForm($name, SubFormKind::RECORD, $build, $required);
 	}
 
 	/**
@@ -225,11 +311,21 @@ trait FieldContainerHelpersTrait
 	}
 
 	/**
+	 * Helper method to create a field holding a sub-form, one level deeper than its container.
+	 *
+	 * @param callable(Form):void $build
+	 */
+	private function withSubForm(string $name, SubFormKind $kind, callable $build, bool $required): Field
+	{
+		return $this->withType($name, new SubForm($kind, $this->depth() + 1, $build), $required);
+	}
+
+	/**
 	 * Helper method to create a field with a given type and required flag.
 	 */
 	private function withType(
 		string $name,
-		TypeInterface|TypesSwitcher $type,
+		SubForm|TypeInterface|TypesSwitcher $type,
 		bool $required = false
 	): Field {
 		$field = $this->field($name)->type($type);

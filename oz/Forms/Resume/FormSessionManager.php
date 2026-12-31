@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace OZONE\Core\Forms\Resume;
 
+use Closure;
 use DateTimeImmutable;
 use Gobl\DBAL\Types\Exceptions\TypesInvalidValueException;
 use OZONE\Core\App\Keys;
@@ -27,11 +28,13 @@ use OZONE\Core\Exceptions\NotFoundException;
 use OZONE\Core\Exceptions\RuntimeException;
 use OZONE\Core\Forms\Field;
 use OZONE\Core\Forms\Form;
+use OZONE\Core\Forms\FormData;
 use OZONE\Core\Forms\FormDataClean;
 use OZONE\Core\Forms\FormValidationContext;
 use OZONE\Core\Forms\Resume\Enums\FormResumePhase;
 use OZONE\Core\Forms\Resume\Interfaces\ResumableFormProviderInterface;
 use OZONE\Core\Forms\RuleSet;
+use OZONE\Core\Forms\SubForm;
 use OZONE\Core\Forms\TypesSwitcher;
 use OZONE\Core\Lang\I18nMessage;
 use OZONE\Core\Router\Route;
@@ -69,6 +72,15 @@ use OZONE\Core\Router\RouteInfo;
  * answer either. A client that wants a step returned to be filled rather than blank keeps the
  * reader's answers on its own side; the session is the authority on what has been *validated*,
  * not on what is currently typed into a form.
+ *
+ * @psalm-type EvaluatedRule = array{ref: string, passes: bool, message: mixed}
+ * @psalm-type Evaluation = array{
+ *  visibility: array<string, bool>,
+ *  fieldsets: array<string, bool>,
+ *  expect: list<EvaluatedRule>,
+ *  ensure: list<EvaluatedRule>,
+ *  switchers: list<EvaluatedRule>
+ * }
  */
 final readonly class FormSessionManager
 {
@@ -197,25 +209,7 @@ final readonly class FormSessionManager
 		$form    = $this->requireCurrentForm($session);
 		$unsafe  = $this->ri->getContext()->getRequest()->getUnsafeFormData();
 
-		if (FormResumePhase::INIT === $session->phase) {
-			$session->cleaned_fd->merge($form->validate($unsafe, $session->cleaned_fd));
-		} else {
-			$validated = $form->validate($unsafe, $session->cleaned_fd);
-
-			if ($this->provider->isReversible()) {
-				// Snapshot BEFORE merging and advancing, so back() restores the exact
-				// state that produced the current form.
-				$session->history[] = [
-					'cleaned_fd'     => $session->cleaned_fd->toArray(),
-					'progress_state' => $session->progress->toArray(),
-				];
-			}
-
-			$session->cleaned_fd->merge($validated);
-
-			// Tell the provider which step it is now answering for.
-			$session->progress->setStepIndex($session->progress->getStepIndex() + 1);
-		}
+		self::answer($session, $form, $unsafe, $this->provider->isReversible());
 
 		$next_form      = $this->provider->nextStep($session->cleaned_fd, $session->progress);
 		$session->phase = null === $next_form ? FormResumePhase::DONE : FormResumePhase::STEPS;
@@ -286,15 +280,10 @@ final readonly class FormSessionManager
 	 * Fields, fieldsets and rule sets are all reported by ref; a shown fieldset's own
 	 * `expect()` and `ensure()` sets come after the form's. A switcher's branches holding a
 	 * secret are answered in `switchers`, by their ref (`<field>@switch[<n>]`), so a client
-	 * knows which type such a field takes.
+	 * knows which type such a field takes. What an item of a {@see SubForm} holds is answered too, by
+	 * its path: `guests.2.email`, `guests.2.@ensure[0]`.
 	 *
-	 * @return array{
-	 *  visibility: array<string, bool>,
-	 *  fieldsets: array<string, bool>,
-	 *  expect: list<array{ref: string, passes: bool, message: mixed}>,
-	 *  ensure: list<array{ref: string, passes: bool, message: mixed}>,
-	 *  switchers: list<array{ref: string, passes: bool, message: mixed}>
-	 * }
+	 * @return Evaluation
 	 *
 	 * @throws BadRequestException        when the session is complete
 	 * @throws NotFoundException          when the session is not found
@@ -311,23 +300,62 @@ final readonly class FormSessionManager
 			new FormDataClean($session->cleaned_fd->toArray())
 		);
 
-		self::cleanPartially($form->getFields(), $ctx);
+		return self::evaluateForm($form, $ctx, static fn (string $ref): string => $ref);
+	}
+
+	/**
+	 * Validates the answer to the current form and takes it into the session.
+	 *
+	 * Validated in a copy of what the session holds: validation writes each value as it goes, and the
+	 * state {@see self::back()} restores is the one before this answer.
+	 *
+	 * @throws InvalidFormException when form validation fails
+	 */
+	private static function answer(FormSession $session, Form $form, FormData $unsafe, bool $reversible): void
+	{
+		$validated = $form->validate($unsafe, new FormDataClean($session->cleaned_fd->toArray()));
+
+		if (FormResumePhase::INIT !== $session->phase) {
+			if ($reversible) {
+				$session->history[] = [
+					'cleaned_fd'     => $session->cleaned_fd->toArray(),
+					'progress_state' => $session->progress->toArray(),
+				];
+			}
+
+			// Tell the provider which step it is now answering for.
+			$session->progress->setStepIndex($session->progress->getStepIndex() + 1);
+		}
+
+		$session->cleaned_fd = $validated;
+	}
+
+	/**
+	 * Evaluates one form: the step's, then each item of its sub-forms, whose answers come last.
+	 *
+	 * @param Closure(string):string $at the ref a client knows, for a ref of this form
+	 *
+	 * @return Evaluation
+	 */
+	private static function evaluateForm(Form $form, FormValidationContext $ctx, Closure $at): array
+	{
+		$inner = self::cleanPartially($form->getFields(), $ctx, $at);
 
 		$visibility = [];
 		$fieldsets  = [];
-		$expect     = self::evaluateServerOnly($form->getPreValidationRules(), $ctx);
-		$ensure     = self::evaluateServerOnly($form->getPostValidationRules(), $ctx);
-		$switchers  = self::evaluateSwitchers($form->getFields(), $ctx);
+		$expect     = self::evaluateServerOnly($form->getPreValidationRules(), $ctx, $at);
+		$ensure     = self::evaluateServerOnly($form->getPostValidationRules(), $ctx, $at);
+		$switchers  = self::evaluateSwitchers($form->getFields(), $ctx, $at);
 
 		foreach ($form->getFields() as $field) {
 			if ($field->getIf()?->isServerOnly()) {
-				$visibility[$field->getRef()] = $field->isEnabled($ctx);
+				$visibility[$at($field->getRef())] = $field->isEnabled($ctx);
 			}
 		}
 
 		foreach ($form->getFieldsets() as $fieldset) {
 			if ($fieldset->getIf()?->isServerOnly()) {
-				$fieldsets[$fieldset->getSelfRef()] = $fieldset->isEnabled($ctx);
+				$fieldsets[$at($fieldset->getSelfRef())] = $fieldset->isEnabled($ctx);
 			}
 
 			// Null when the fieldset condition fails: its fields are skipped too.
@@ -339,18 +367,28 @@ final readonly class FormSessionManager
 
 			// A fieldset's own rules are sent with it, so they are answered here too, after the form's
 			// (each result names its ref): its expect() before its fields are cleaned, its ensure() after.
-			\array_push($expect, ...self::evaluateServerOnly($built->getPreValidationRules(), $ctx));
+			\array_push($expect, ...self::evaluateServerOnly($built->getPreValidationRules(), $ctx, $at));
 
-			self::cleanPartially($built->getFields(), $ctx);
+			\array_push($inner, ...self::cleanPartially($built->getFields(), $ctx, $at));
 
 			foreach ($built->getFields() as $field) {
 				if ($field->getIf()?->isServerOnly()) {
-					$visibility[$field->getRef()] = $field->isEnabled($ctx);
+					$visibility[$at($field->getRef())] = $field->isEnabled($ctx);
 				}
 			}
 
-			\array_push($ensure, ...self::evaluateServerOnly($built->getPostValidationRules(), $ctx));
-			\array_push($switchers, ...self::evaluateSwitchers($built->getFields(), $ctx));
+			\array_push($ensure, ...self::evaluateServerOnly($built->getPostValidationRules(), $ctx, $at));
+			\array_push($switchers, ...self::evaluateSwitchers($built->getFields(), $ctx, $at));
+		}
+
+		foreach ($inner as $item) {
+			// Refs, so strings whatever they hold: `+` keeps them where array_merge() would renumber.
+			$visibility += $item['visibility'];
+			$fieldsets += $item['fieldsets'];
+
+			\array_push($expect, ...$item['expect']);
+			\array_push($ensure, ...$item['ensure']);
+			\array_push($switchers, ...$item['switchers']);
 		}
 
 		return [
@@ -365,11 +403,12 @@ final readonly class FormSessionManager
 	/**
 	 * The server-only branches of the switchers among the given fields.
 	 *
-	 * @param array<string, Field> $fields
+	 * @param array<string, Field>   $fields
+	 * @param Closure(string):string $at     the ref a client knows, for a ref of these fields' form
 	 *
-	 * @return list<array{ref: string, passes: bool, message: mixed}>
+	 * @return list<EvaluatedRule>
 	 */
-	private static function evaluateSwitchers(array $fields, FormValidationContext $ctx): array
+	private static function evaluateSwitchers(array $fields, FormValidationContext $ctx, Closure $at): array
 	{
 		$results = [];
 
@@ -377,7 +416,7 @@ final readonly class FormSessionManager
 			$type = $field->getType();
 
 			if ($type instanceof TypesSwitcher) {
-				\array_push($results, ...self::evaluateServerOnly($type->getConditions(), $ctx));
+				\array_push($results, ...self::evaluateServerOnly($type->getConditions(), $ctx, $at));
 			}
 		}
 
@@ -385,11 +424,12 @@ final readonly class FormSessionManager
 	}
 
 	/**
-	 * @param array<RuleSet> $rule_sets
+	 * @param array<RuleSet>         $rule_sets
+	 * @param Closure(string):string $at        the ref a client knows, for a ref of these sets' form
 	 *
-	 * @return list<array{ref: string, passes: bool, message: mixed}>
+	 * @return list<EvaluatedRule>
 	 */
-	private static function evaluateServerOnly(array $rule_sets, FormValidationContext $ctx): array
+	private static function evaluateServerOnly(array $rule_sets, FormValidationContext $ctx, Closure $at): array
 	{
 		$results = [];
 
@@ -402,7 +442,7 @@ final readonly class FormSessionManager
 			$msg    = $passes ? null : $rule_set->getViolationMessage();
 
 			$results[] = [
-				'ref'     => $rule_set->getRef(),
+				'ref'     => $at($rule_set->getRef()),
 				'passes'  => $passes,
 				'message' => $msg instanceof I18nMessage ? $msg->toArray() : $msg,
 			];
@@ -507,12 +547,19 @@ final readonly class FormSessionManager
 	 * Cleans the submitted values of the given fields by type, in order, into the
 	 * context's cleaned store, leaving out anything missing, disabled or invalid.
 	 *
-	 * @param array<string, Field> $fields
+	 * The items of a sub-form are cleaned the same way, each evaluated as it is: a rule of the form
+	 * around may read them.
+	 *
+	 * @param array<string, Field>   $fields
+	 * @param Closure(string):string $at     the ref a client knows, for a ref of these fields' form
+	 *
+	 * @return list<Evaluation> what each item of the sub-forms among the fields answers
 	 */
-	private static function cleanPartially(array $fields, FormValidationContext $ctx): void
+	private static function cleanPartially(array $fields, FormValidationContext $ctx, Closure $at): array
 	{
 		$unsafe  = $ctx->getUnsafeFormData();
 		$cleaned = $ctx->getCleanFormData();
+		$inner   = [];
 
 		foreach ($fields as $field) {
 			$ref = $field->getRef();
@@ -522,13 +569,33 @@ final readonly class FormSessionManager
 				continue;
 			}
 
+			$type = $field->getType();
+
 			try {
+				if ($type instanceof SubForm) {
+					$items = $type->open($unsafe->get($ref), $ctx);
+
+					foreach ($items as $key => $item) {
+						$inner[] = self::evaluateForm(
+							$type->getForm(),
+							$item,
+							static fn (string $inside): string => $at($ref . '.' . $type->at($key, $inside))
+						);
+					}
+
+					$cleaned->set($ref, $type->close($items));
+
+					continue;
+				}
+
 				$cleaned->set($ref, $field->validateType($unsafe->get($ref), $ctx));
-			} catch (RuntimeException|TypesInvalidValueException) {
+			} catch (InvalidFormException|RuntimeException|TypesInvalidValueException) {
 				// Left out: a step being filled may be incomplete or wrong. RuntimeException
 				// covers a TypesSwitcher whose discriminating field is not usable yet.
 			}
 		}
+
+		return $inner;
 	}
 
 	private function step(FormSession $session, ?Form $form): FormSessionStep

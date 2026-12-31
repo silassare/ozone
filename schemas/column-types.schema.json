@@ -27,6 +27,15 @@
 		},
 		{
 			"$ref": "#/definitions/columnFile"
+		},
+		{
+			"$ref": "#/definitions/columnColor"
+		},
+		{
+			"$ref": "#/definitions/columnDuration"
+		},
+		{
+			"$ref": "#/definitions/columnDateRange"
 		}
 	],
 	"definitions": {
@@ -259,6 +268,125 @@
 					"type": "integer",
 					"minimum": 1,
 					"description": "Maximum size of all the files of one upload, in bytes."
+				}
+			}
+		},
+		"columnColor": {
+			"type": "object",
+			"required": [
+				"type"
+			],
+			"additionalProperties": true,
+			"description": "A color, `#rrggbb`, or `#rrggbbaa` where alpha is allowed, kept in lower case. Besides the options listed here, a column of this type takes gobl's column options (nullable, default, private, sensitive, meta...), described by gobl's own schema.",
+			"properties": {
+				"type": {
+					"const": "color",
+					"type": "string",
+					"description": "Column type: color."
+				},
+				"alpha": {
+					"type": "boolean",
+					"description": "Whether a color with its alpha, `#rrggbbaa`, is accepted."
+				},
+				"palette": {
+					"type": "array",
+					"items": {
+						"type": "string",
+						"pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+					},
+					"uniqueItems": true,
+					"examples": [
+						[
+							"#ff6f00",
+							"#3950e6"
+						]
+					],
+					"description": "The colors accepted; any color when absent."
+				}
+			}
+		},
+		"columnDuration": {
+			"type": "object",
+			"required": [
+				"type"
+			],
+			"additionalProperties": true,
+			"description": "A length of time in whole seconds, from 0. Besides the options listed here, a column of this type takes gobl's column options (nullable, default, private, sensitive, meta...), described by gobl's own schema.",
+			"properties": {
+				"type": {
+					"const": "duration",
+					"type": "string",
+					"description": "Column type: duration."
+				},
+				"min": {
+					"type": "integer",
+					"minimum": 0,
+					"description": "The shortest duration accepted, in seconds."
+				},
+				"max": {
+					"type": "integer",
+					"minimum": 0,
+					"description": "The longest duration accepted, in seconds."
+				},
+				"units": {
+					"type": "array",
+					"items": {
+						"enum": [
+							"d",
+							"h",
+							"m",
+							"s"
+						]
+					},
+					"minItems": 1,
+					"uniqueItems": true,
+					"examples": [
+						[
+							"h",
+							"m"
+						]
+					],
+					"description": "The units a control offers to type it in, kept largest first; all of them when absent. The value is seconds either way."
+				}
+			}
+		},
+		"columnDateRange": {
+			"type": "object",
+			"required": [
+				"type"
+			],
+			"additionalProperties": true,
+			"description": "Two dates, `{start, end}`, the end never before the start, each kept as its Unix timestamp, stored as JSON. Besides the options listed here, a column of this type takes gobl's column options (nullable, default, private, sensitive, meta...), described by gobl's own schema.",
+			"properties": {
+				"type": {
+					"const": "daterange",
+					"type": "string",
+					"description": "Column type: daterange."
+				},
+				"min": {
+					"type": [
+						"integer",
+						"string"
+					],
+					"examples": [
+						"2026-01-01"
+					],
+					"description": "The earliest date either end may be. A date as a date column takes it: a Unix timestamp, or a date string."
+				},
+				"max": {
+					"type": [
+						"integer",
+						"string"
+					],
+					"examples": [
+						"2036-12-31"
+					],
+					"description": "The latest date either end may be. A date as a date column takes it: a Unix timestamp, or a date string."
+				},
+				"max_span": {
+					"type": "integer",
+					"minimum": 0,
+					"description": "The longest a range may be, in seconds from its start to its end."
 				}
 			}
 		}

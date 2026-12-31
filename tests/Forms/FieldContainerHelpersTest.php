@@ -15,7 +15,11 @@ namespace OZONE\Tests\Forms;
 
 use Gobl\DBAL\Types\TypeDate;
 use Gobl\DBAL\Types\TypeString;
+use OZONE\Core\Columns\Types\TypeColor;
+use OZONE\Core\Columns\Types\TypeDateRange;
+use OZONE\Core\Columns\Types\TypeDuration;
 use OZONE\Core\Exceptions\InvalidFormException;
+use OZONE\Core\Exceptions\RuntimeException;
 use OZONE\Core\Forms\Field;
 use OZONE\Core\Forms\Form;
 use OZONE\Core\Forms\FormData;
@@ -46,6 +50,29 @@ final class FieldContainerHelpersTest extends TestCase
 		self::assertSame($form->getField('name'), $field);
 		self::assertTrue($field->isRequired());
 		self::assertInstanceOf(TypeString::class, $field->getType());
+	}
+
+	public function testTheNewTypesHaveTheirHelpers(): void
+	{
+		$form = new Form();
+
+		self::assertInstanceOf(TypeColor::class, $form->color('accent')->getType());
+		self::assertInstanceOf(TypeDuration::class, $form->duration('delay')->getType());
+		self::assertInstanceOf(TypeDateRange::class, $form->dateRange('stay')->getType());
+	}
+
+	public function testAFieldsFrontKindIsSentAndItsConfirmationKeepsIt(): void
+	{
+		$form  = new Form();
+		$field = $form->map('icon')->doubleCheck()->front('icon');
+
+		self::assertSame('icon', $field->toArray()['front']);
+		self::assertSame('icon', $form->getField('icon_confirm')?->getFront());
+		self::assertNull($form->string('name')->toArray()['front']);
+
+		$this->expectException(RuntimeException::class);
+
+		$field->front('an icon');
 	}
 
 	public function testFieldLevelConfigChainsFromHelper(): void

@@ -143,6 +143,13 @@ abstract class AbstractFieldContainer implements FieldContainerInterface
 	abstract public function getRef(string $name): string;
 
 	/**
+	 * How many forms are around this container: 0 in a form that is no {@see SubForm}'s.
+	 *
+	 * @internal
+	 */
+	abstract public function depth(): int;
+
+	/**
 	 * Clones this container's own fields and re-binds them to it.
 	 *
 	 * Used when a container itself is cloned, so the copy does not share Field
@@ -219,6 +226,10 @@ abstract class AbstractFieldContainer implements FieldContainerInterface
 	 */
 	protected function checkPreValidationRules(FormValidationContext $ctx): void
 	{
+		if ($ctx->isStored()) {
+			return;
+		}
+
 		foreach ($this->getPreValidationRules() as $rule) {
 			if ($rule->check($ctx)) {
 				continue;
@@ -286,15 +297,8 @@ abstract class AbstractFieldContainer implements FieldContainerInterface
 			if ($unsafe_fd->has($ref)) {
 				try {
 					$cleaned_fd->set($ref, $field->validate($unsafe_fd->get($ref), $ctx));
-				} catch (TypesInvalidValueException $e) {
-					/** @var InvalidFormException $e */
-					$e = InvalidFormException::tryConvert($e);
-
-					// The ref names the refused field to the client; the field itself is for the logs.
-					$e->mergeData(['field' => $ref])
-						->suspectObject($field);
-
-					throw $e;
+				} catch (InvalidFormException|TypesInvalidValueException $e) {
+					throw self::refusedBy($field, $e);
 				}
 			} elseif ($cleaned_fd->has($ref)) {
 				// Value replayed from a resume cache: it was cleaned by an earlier
@@ -302,19 +306,12 @@ abstract class AbstractFieldContainer implements FieldContainerInterface
 				// of letting it through unchecked.
 				try {
 					$cleaned_fd->set($ref, $field->revalidateStored($cleaned_fd->get($ref), $ctx));
-				} catch (TypesInvalidValueException $e) {
+				} catch (InvalidFormException|TypesInvalidValueException $e) {
 					// Drop it, so progress saved after this failure (e.g. by RouteInfo)
 					// does not store it back and replay it forever: it must be resent.
 					$cleaned_fd->remove($ref);
 
-					/** @var InvalidFormException $e */
-					$e = InvalidFormException::tryConvert($e);
-
-					// The ref names the refused field to the client; the field itself is for the logs.
-					$e->mergeData(['field' => $ref])
-						->suspectObject($field);
-
-					throw $e;
+					throw self::refusedBy($field, $e);
 				}
 			} elseif ($field->isRequired()) {
 				throw new InvalidFormException('OZ_FORM_MISSING_REQUIRED_FIELD', [
@@ -351,5 +348,43 @@ abstract class AbstractFieldContainer implements FieldContainerInterface
 				$ctx->assertReadable($branch, $ref);
 			}
 		}
+	}
+
+	/**
+	 * What a client is told when a field refuses its value: the field's ref, or, where a
+	 * {@see SubForm}'s item refused, the whole path to what did.
+	 */
+	private static function refusedBy(
+		Field $field,
+		InvalidFormException|TypesInvalidValueException $e
+	): InvalidFormException {
+		$ref = $field->getRef();
+
+		if ($e instanceof InvalidFormException) {
+			// Thrown by a validator, which said what it meant to.
+			if (!$field->getType() instanceof SubForm) {
+				return $e;
+			}
+
+			$data  = $e->getData(true);
+			$paths = [];
+
+			foreach (['field', 'rule'] as $name) {
+				if (\is_string($data[$name] ?? null)) {
+					$paths[$name] = $ref . '.' . $data[$name];
+				}
+			}
+
+			return $e->mergeData([] === $paths ? ['field' => $ref] : $paths);
+		}
+
+		/** @var InvalidFormException $refused */
+		$refused = InvalidFormException::tryConvert($e);
+
+		// The ref names the refused field to the client; the field itself is for the logs.
+		$refused->mergeData(['field' => $ref])
+			->suspectObject($field);
+
+		return $refused;
 	}
 }

@@ -44,8 +44,11 @@ final class CatalogTest extends TestCase
 		'OZ_BOOTING_PROJECT',
 		'OZ_CLI_PROJECT',
 		'OZ_DATE_RELATIVE_',
+		'OZ_DB_',
 		'OZ_DB_ADMIN_PASS',
 		'OZ_DB_ADMIN_USER',
+		'OZ_ENV_FROM_PROCESS',
+		'OZ_MINIO_',
 		'OZ_OZONE_DIR',
 		'OZ_OZONE_IS_CLI',
 		'OZ_OZONE_IS_WEB_CONTEXT',
@@ -56,6 +59,7 @@ final class CatalogTest extends TestCase
 		'OZ_SCOPE_NAME',
 		'OZ_SERVER_ROUTES',
 		'OZ_SSH_COMMAND',
+		'OZ_STEP',
 	];
 
 	#[DataProvider('provideEveryUsedCodeIsTranslatedCases')]

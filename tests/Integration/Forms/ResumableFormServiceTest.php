@@ -704,6 +704,15 @@ final class ResumableFormServiceTest extends TestCase
 		// Step 1 form fields are color and hint.
 		$fieldRefs = \array_column($data['form']['fields'], 'ref');
 		self::assertContains('color', $fieldRefs);
+
+		// Its answer was taken back with it: the step asks for the color again.
+		[, $body] = $this->request('POST', '/form/test-wizard/next', [], [
+			'X-OZONE-Form-Resume-Ref' => $resumeRef,
+		]);
+		$data = \json_decode($body, true);
+
+		self::assertSame(1, $data['error']);
+		self::assertSame('color', $data['data']['field']);
 	}
 
 	// -------------------------------------------------------------------------

@@ -92,6 +92,11 @@ class Form extends AbstractFieldContainer implements ArrayCapableInterface, Meta
 	private ?string $t_version = null;
 
 	/**
+	 * How many forms are around this one, for a {@see SubForm}'s.
+	 */
+	private int $t_depth = 0;
+
+	/**
 	 * Form constructor.
 	 *
 	 * @param null|string $name      optional name for field namespacing (validated as a dot-path segment)
@@ -336,6 +341,29 @@ class Form extends AbstractFieldContainer implements ArrayCapableInterface, Meta
 	}
 
 	/**
+	 * {@inheritDoc}
+	 */
+	#[Override]
+	public function depth(): int
+	{
+		return $this->t_depth;
+	}
+
+	/**
+	 * Says how many forms are around this one.
+	 *
+	 * @return $this
+	 *
+	 * @internal used by {@see SubForm}
+	 */
+	public function nestedAt(int $depth): static
+	{
+		$this->t_depth = $depth;
+
+		return $this;
+	}
+
+	/**
 	 * Sets form ID.
 	 */
 	public function setId(string $id): static
@@ -451,8 +479,23 @@ class Form extends AbstractFieldContainer implements ArrayCapableInterface, Meta
 
 		$this->assertRulesFit();
 
-		$ctx = new FormValidationContext($unsafe_fd, $cleaned_fd);
+		$this->validateIn(new FormValidationContext($unsafe_fd, $cleaned_fd));
 
+		return $cleaned_fd;
+	}
+
+	/**
+	 * Validates the form in a given context, whose cleaned store receives the values.
+	 *
+	 * The rules are not held to the types of the fields here ({@see self::assertRulesFit()}): a
+	 * {@see SubForm} runs this once per item, and the form around it did that for all of them.
+	 *
+	 * @throws InvalidFormException
+	 *
+	 * @internal
+	 */
+	public function validateIn(FormValidationContext $ctx): void
+	{
 		// Everything this pass will validate, so a condition reading a field that is
 		// validated later is caught (see FormValidationContext::assertReadable()).
 		$ctx->markPending($this->knownFieldRefs());
@@ -487,8 +530,6 @@ class Form extends AbstractFieldContainer implements ArrayCapableInterface, Meta
 
 		// Runs last so form-level assertions can see fieldset values.
 		$this->checkPostValidationRules($ctx);
-
-		return $cleaned_fd;
 	}
 
 	/**
@@ -794,8 +835,10 @@ class Form extends AbstractFieldContainer implements ArrayCapableInterface, Meta
 	 * Drops every entry that does not map to a field ref in this form.
 	 *
 	 * @param array $data raw cached payload
+	 *
+	 * @internal
 	 */
-	private function keepKnownRefs(array $data): array
+	public function keepKnownRefs(array $data): array
 	{
 		$source = new FormDataClean($data);
 		$kept   = new FormDataClean();
@@ -838,6 +881,9 @@ class Form extends AbstractFieldContainer implements ArrayCapableInterface, Meta
 
 			if ($type instanceof TypesSwitcher) {
 				\array_push($sets, ...$type->getConditions());
+			} elseif ($type instanceof SubForm) {
+				// Its rules read its own fields: checked apart, against those.
+				$type->getForm()->assertRulesFit();
 			}
 		}
 

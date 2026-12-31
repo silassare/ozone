@@ -21,6 +21,7 @@ use Gobl\DBAL\Types\TypeEnum;
 use Gobl\DBAL\Types\TypeString;
 use Gobl\DBAL\Types\Utils\TypeUtils;
 use Override;
+use OZONE\Core\Exceptions\InvalidFormException;
 use OZONE\Core\Exceptions\RuntimeException;
 use OZONE\Core\Forms\Enums\RuleSetCondition;
 use OZONE\Core\Forms\Enums\RuleSetDataType;
@@ -46,7 +47,7 @@ final class Field implements ArrayCapableInterface, MetaCapableInterface
 	use ArrayCapableTrait;
 	use MetaCapableTrait;
 
-	private TypeInterface|TypesSwitcher $t_type;
+	private SubForm|TypeInterface|TypesSwitcher $t_type;
 
 	/**
 	 * @var null|callable(mixed, FormValidationContext):mixed
@@ -77,6 +78,11 @@ final class Field implements ArrayCapableInterface, MetaCapableInterface
 
 	/** The key field of the morph pair whose type this field holds. */
 	private ?string $t_morph_of = null;
+
+	/**
+	 * The client's kind the field is drawn and checked as, over what its type stores.
+	 */
+	private ?string $t_front = null;
 	private FieldContainerInterface $t_parent;
 	private ?self $t_double_check = null;
 
@@ -88,7 +94,7 @@ final class Field implements ArrayCapableInterface, MetaCapableInterface
 	public function __construct(
 		FieldContainerInterface $parent,
 		string $name,
-		TypeInterface|TypesSwitcher|null $type = null
+		SubForm|TypeInterface|TypesSwitcher|null $type = null
 	) {
 		$this->t_parent = $parent;
 		$this->t_type   = $type ?? new TypeString();
@@ -188,6 +194,37 @@ final class Field implements ArrayCapableInterface, MetaCapableInterface
 		$this->t_morph = $morph;
 
 		return $this;
+	}
+
+	/**
+	 * Names the kind a client draws and checks the field as, beyond its type: an icon stored as a
+	 * map, a theme's palette stored as a string. The server checks the value as its type says and
+	 * nothing more; the hint is what tells a client there is more to check, and how to draw it.
+	 * `null` lifts it.
+	 *
+	 * @return $this
+	 *
+	 * @throws RuntimeException when it is not a name: a letter, then letters, digits, `_`, `-` or `:`
+	 */
+	public function front(?string $kind): static
+	{
+		if (null !== $kind && 1 !== \preg_match('~^[a-zA-Z][a-zA-Z0-9_:-]{0,63}$~', $kind)) {
+			throw new RuntimeException(\sprintf('"%s" is not the name of a kind.', $kind));
+		}
+
+		$this->t_front = $kind;
+
+		$this->syncWithDoubleCheck();
+
+		return $this;
+	}
+
+	/**
+	 * The client's kind the field is drawn as, or `null` where its type says it all.
+	 */
+	public function getFront(): ?string
+	{
+		return $this->t_front;
 	}
 
 	/**
@@ -340,6 +377,8 @@ final class Field implements ArrayCapableInterface, MetaCapableInterface
 	 */
 	public function multiple(bool $multiple = true): static
 	{
+		self::assertNotMultiple($this->t_type, $multiple);
+
 		$this->t_multiple = $multiple;
 
 		$this->syncWithDoubleCheck();
@@ -368,8 +407,10 @@ final class Field implements ArrayCapableInterface, MetaCapableInterface
 	 *
 	 * @return $this
 	 */
-	public function type(TypeInterface|TypesSwitcher $type): static
+	public function type(SubForm|TypeInterface|TypesSwitcher $type): static
 	{
+		self::assertNotMultiple($type, $this->t_multiple);
+
 		$this->t_type = $type;
 
 		if ($type instanceof TypesSwitcher) {
@@ -396,7 +437,7 @@ final class Field implements ArrayCapableInterface, MetaCapableInterface
 	 * The callback's return value is ignored; it mutates the type it receives. A
 	 * callback typed for a different type class fails with a TypeError.
 	 *
-	 * @template T of TypeInterface|TypesSwitcher
+	 * @template T of SubForm|TypeInterface|TypesSwitcher
 	 *
 	 * @param callable(T):mixed $configure
 	 *
@@ -487,7 +528,7 @@ final class Field implements ArrayCapableInterface, MetaCapableInterface
 	/**
 	 * Gets the field type.
 	 */
-	public function getType(): TypeInterface|TypesSwitcher
+	public function getType(): SubForm|TypeInterface|TypesSwitcher
 	{
 		return $this->t_type;
 	}
@@ -545,10 +586,15 @@ final class Field implements ArrayCapableInterface, MetaCapableInterface
 	 *
 	 * @param mixed $value a value produced by an earlier {@see self::validate()}
 	 *
+	 * @throws InvalidFormException       when an item of a stored {@see SubForm} no longer satisfies it
 	 * @throws TypesInvalidValueException when the stored value no longer satisfies the field
 	 */
 	public function revalidateStored(mixed $value, FormValidationContext $ctx): mixed
 	{
+		if ($this->t_type instanceof SubForm) {
+			return null === $value ? null : $this->t_type->clean($value, $ctx, true);
+		}
+
 		return $this->validateType($value, $ctx);
 	}
 
@@ -556,7 +602,7 @@ final class Field implements ArrayCapableInterface, MetaCapableInterface
 	 * @return array{
 	 *  ref: string,
 	 *  name: string,
-	 *  type: array<string, mixed>|TypesSwitcher,
+	 *  type: array<string, mixed>|SubForm|TypesSwitcher,
 	 *  label: ?I18nMessage|string,
 	 *  description: ?I18nMessage|string,
 	 *  help: ?I18nMessage|string,
@@ -566,7 +612,8 @@ final class Field implements ArrayCapableInterface, MetaCapableInterface
 	 *  if: ?RuleSet,
 	 *  relation: null|FieldRelation,
 	 *  morph: null|FieldMorph,
-	 *  morph_of: null|string
+	 *  morph_of: null|string,
+	 *  front: null|string
 	 * }
 	 *
 	 * @throws TypesException
@@ -589,6 +636,8 @@ final class Field implements ArrayCapableInterface, MetaCapableInterface
 			'relation'    => $this->t_relation,
 			'morph'       => $this->t_morph,
 			'morph_of'    => $this->t_morph_of,
+			// The kind a client draws over what the type stores: see `front()`.
+			'front'       => $this->t_front,
 		];
 	}
 
@@ -658,11 +707,28 @@ final class Field implements ArrayCapableInterface, MetaCapableInterface
 	 * Used for replayed values ({@see self::revalidateStored()}) and to clean a step
 	 * that is still being filled without triggering validator side effects.
 	 *
+	 * A {@see SubForm} is checked whole, its fields' validators and its rules included: what is still
+	 * being filled goes through {@see SubForm::open()} instead.
+	 *
+	 * @throws InvalidFormException       when an item of a {@see SubForm} refuses
 	 * @throws TypesInvalidValueException
 	 */
 	public function validateType(mixed $value, FormValidationContext $ctx): mixed
 	{
 		$type = $this->t_type;
+
+		if ($type instanceof SubForm) {
+			// Nothing sent is no item at all, never an item with every field missing.
+			if (null === $value || '' === $value) {
+				if ($this->t_required) {
+					throw new TypesInvalidValueException('OZ_FORM_MISSING_REQUIRED_FIELD');
+				}
+
+				return null;
+			}
+
+			return $type->clean($value, $ctx);
+		}
 
 		if ($type instanceof TypesSwitcher) {
 			$type = $this->t_type->getType($ctx);
@@ -690,6 +756,18 @@ final class Field implements ArrayCapableInterface, MetaCapableInterface
 	}
 
 	/**
+	 * Refuses a list of sub-forms: the items of a repeat are that list, with their bounds and paths.
+	 *
+	 * @throws RuntimeException
+	 */
+	private static function assertNotMultiple(SubForm|TypeInterface|TypesSwitcher $type, bool $multiple): void
+	{
+		if ($multiple && $type instanceof SubForm) {
+			throw new RuntimeException('A field holding a sub-form is not multiple: declare a repeat.');
+		}
+	}
+
+	/**
 	 * Synchronizes the main field properties with the double check field, if it exists.
 	 */
 	private function syncWithDoubleCheck(): void
@@ -698,6 +776,7 @@ final class Field implements ArrayCapableInterface, MetaCapableInterface
 			$this->t_double_check->t_type      = $this->t_type;
 			$this->t_double_check->t_multiple  = $this->t_multiple;
 			$this->t_double_check->t_required  = $this->t_required;
+			$this->t_double_check->t_front     = $this->t_front;
 		}
 	}
 }

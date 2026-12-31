@@ -49,11 +49,51 @@ final class FormValidationContext
 	 *
 	 * @param FormData      $unsafe_fd  raw, unvalidated payload from the request
 	 * @param FormDataClean $cleaned_fd live accumulator of validated values
+	 * @param null|self     $parent     the context of the form around this one, for a {@see SubForm}
+	 * @param bool          $stored     whether the values were cleaned by an earlier request
 	 */
 	public function __construct(
 		private readonly FormData $unsafe_fd,
 		private readonly FormDataClean $cleaned_fd,
+		private readonly ?self $parent = null,
+		private readonly bool $stored = false,
 	) {}
+
+	/**
+	 * The context of the form around this one, or null when it is not a {@see SubForm}'s.
+	 *
+	 * What an item's own validator reads the rest of the form from: its fields declared before the
+	 * sub-form are clean by then.
+	 */
+	public function getParent(): ?self
+	{
+		return $this->parent;
+	}
+
+	/**
+	 * Whether the values were cleaned by an earlier request and are only checked again: there is no
+	 * raw payload then, so what reads one ({@see AbstractFieldContainer::expect()}) does not run.
+	 */
+	public function isStored(): bool
+	{
+		return $this->stored;
+	}
+
+	/**
+	 * The context an item of a {@see SubForm} is checked in: its own values, and none of this one's.
+	 *
+	 * @param Form                    $form   the form the item is checked by
+	 * @param array<array-key, mixed> $data   the item
+	 * @param bool                    $stored whether the item was cleaned by an earlier request
+	 *
+	 * @internal
+	 */
+	public function child(Form $form, array $data, bool $stored = false): self
+	{
+		return $stored
+			? new self(new FormData(), new FormDataClean($form->keepKnownRefs($data)), $this, true)
+			: new self(new FormData($data), new FormDataClean(), $this);
+	}
 
 	/**
 	 * Gets the raw, unvalidated form data from the request.

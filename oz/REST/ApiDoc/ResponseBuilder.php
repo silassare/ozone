@@ -17,7 +17,10 @@ use OpenApi\Annotations as OA;
 use OpenApi\Annotations\Response;
 use OpenApi\Annotations\Schema;
 use OZONE\Core\App\JSONResponse;
+use OZONE\Core\Forms\Enums\SubFormKind;
+use OZONE\Core\Forms\Field;
 use OZONE\Core\Forms\Form;
+use OZONE\Core\Forms\SubForm;
 use OZONE\Core\Forms\TypesSwitcher;
 
 /**
@@ -74,54 +77,11 @@ final readonly class ResponseBuilder
 	 */
 	public function requestBodyFromForm(Form $form): OA\RequestBody
 	{
-		$opt = $form->toArray();
-
-		/** @var array<string, Schema> $properties */
-		$properties     = [];
-		$required_names = [];
-
-		foreach ($opt['fields'] as $field) {
-			$field_name = $field->getName();
-			$field_type = $field->getType();
-
-			if ($field_type instanceof TypesSwitcher) {
-				// dynamic type: document as a generic value
-				$schema = $this->schemas->type(['string', 'number', 'boolean', 'object', 'array', 'null']);
-			} else {
-				$schema = $this->gobl->typeSchema($field_type);
-			}
-
-			$label         = $field->getLabel();
-			$label_text    = null !== $label ? (\is_string($label) ? $label : $label->getText()) : null;
-			$schema->title = (null !== $label_text && '' !== $label_text)
-				? $label_text
-				: SchemaBuilder::toHumanReadable($field_name);
-
-			$desc      = $field->getDescription();
-			$desc_text = null !== $desc ? (\is_string($desc) ? $desc : $desc->getText()) : null;
-			if (null !== $desc_text && '' !== $desc_text) {
-				$schema->description = $desc_text;
-			} else {
-				$schema->description = SchemaBuilder::toHumanReadable($field_name);
-			}
-
-			if ($field->isHidden()) {
-				$schema->x = ['oz-hidden' => ['name' => 'oz-hidden', 'value' => true]];
-			}
-
-			$properties[$field_name] = $schema;
-
-			if ($field->isRequired()) {
-				$required_names[] = $field_name;
-			}
-		}
-
-		$body_schema = $this->schemas->object($properties, [
-			'required' => $required_names,
-		]);
+		// Refuses a rule its field's type does not allow, as discovering the form would.
+		$form->toArray();
 
 		return $this->requestBody([
-			'application/json' => $this->schemas->json($body_schema),
+			'application/json' => $this->schemas->json($this->formSchema($form)),
 		]);
 	}
 
@@ -225,6 +185,98 @@ final readonly class ResponseBuilder
 			'max'           => $this->schemas->integer('The maximum number of items per page.', [
 				'default' => $default_max,
 			]),
+		]);
+	}
+
+	/**
+	 * The object a form's fields make, a sub-form's as the form around it.
+	 */
+	private function formSchema(Form $form): Schema
+	{
+		/** @var array<string, Schema> $properties */
+		$properties     = [];
+		$required_names = [];
+
+		foreach ($form->getFields() as $field) {
+			$properties[$field->getName()] = $this->fieldSchema($field);
+
+			if ($field->isRequired()) {
+				$required_names[] = $field->getName();
+			}
+		}
+
+		return $this->schemas->object($properties, [
+			'required' => $required_names,
+		]);
+	}
+
+	/**
+	 * A field's value, titled and described by the field's texts.
+	 */
+	private function fieldSchema(Field $field): Schema
+	{
+		$field_name = $field->getName();
+		$field_type = $field->getType();
+
+		if ($field_type instanceof TypesSwitcher) {
+			// dynamic type: document as a generic value
+			$schema = $this->schemas->type(['string', 'number', 'boolean', 'object', 'array', 'null']);
+		} elseif ($field_type instanceof SubForm) {
+			$schema = $this->subFormSchema($field_type);
+		} else {
+			$schema = $this->gobl->typeSchema($field_type);
+		}
+
+		$label         = $field->getLabel();
+		$label_text    = null !== $label ? (\is_string($label) ? $label : $label->getText()) : null;
+		$schema->title = (null !== $label_text && '' !== $label_text)
+			? $label_text
+			: SchemaBuilder::toHumanReadable($field_name);
+
+		$desc      = $field->getDescription();
+		$desc_text = null !== $desc ? (\is_string($desc) ? $desc : $desc->getText()) : null;
+		if (null !== $desc_text && '' !== $desc_text) {
+			$schema->description = $desc_text;
+		} else {
+			$schema->description = SchemaBuilder::toHumanReadable($field_name);
+		}
+
+		if ($field->isHidden()) {
+			$schema->x = ['oz-hidden' => ['name' => 'oz-hidden', 'value' => true]];
+		}
+
+		return $schema;
+	}
+
+	/**
+	 * What a sub-form holds: an object, a list of them, or a map of what an entry's value is.
+	 */
+	private function subFormSchema(SubForm $type): Schema
+	{
+		$form = $type->getForm();
+
+		if (SubFormKind::GROUP === $type->kind) {
+			return $this->formSchema($form);
+		}
+
+		if (SubFormKind::REPEAT === $type->kind) {
+			return $this->schemas->array($this->formSchema($form), [
+				'minItems' => $type->getMin(),
+				'maxItems' => $type->getMax(),
+			]);
+		}
+
+		$value = new OA\AdditionalProperties([]);
+
+		foreach ($this->fieldSchema($form->field('value')) as $name => $part) {
+			$value->{$name} = $part;
+		}
+
+		return new Schema([
+			'type'                 => 'object',
+			'additionalProperties' => $value,
+			'minProperties'        => $type->getMin(),
+			'maxProperties'        => $type->getMax(),
 		]);
 	}
 }

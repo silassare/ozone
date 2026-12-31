@@ -16,14 +16,17 @@ namespace OZONE\Tests\Forms;
 use Override;
 use OZONE\Core\Exceptions\ForbiddenException;
 use OZONE\Core\Forms\Form;
+use OZONE\Core\Forms\FormData;
 use OZONE\Core\Forms\FormDataClean;
 use OZONE\Core\Forms\Resume\AbstractResumableFormProvider;
 use OZONE\Core\Forms\Resume\Enums\FormResumePhase;
 use OZONE\Core\Forms\Resume\FormResumeProgress;
 use OZONE\Core\Forms\Resume\FormSession;
+use OZONE\Core\Forms\Resume\FormSessionManager;
 use OZONE\Core\Http\Enums\RequestScope;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
+use ReflectionMethod;
 use stdClass;
 
 /**
@@ -54,6 +57,22 @@ final class FormSessionTest extends TestCase
 		self::assertNull($copy->provider_name);
 		self::assertSame('r|POST|/a', $copy->route);
 		self::assertSame(['a' => 1], $copy->cleaned_fd->toArray());
+	}
+
+	public function testTheStateKeptToGoBackToDoesNotHoldTheAnswer(): void
+	{
+		$session = self::session(StandaloneSessionTestProvider::class, 'wizard', null);
+		$step    = new Form();
+		$step->record('prices', static function (Form $entry): void {
+			$entry->int('value');
+		}, true);
+
+		new ReflectionMethod(FormSessionManager::class, 'answer')
+			->invoke(null, $session, $step, new FormData(['prices' => ['a.b' => 5]]), true);
+
+		self::assertSame(['a' => 1], $session->history[0]['cleaned_fd']);
+		// The key is one key, whatever a dot means in a path.
+		self::assertSame(['a' => 1, 'prices' => ['a.b' => 5]], $session->cleaned_fd->toArray());
 	}
 
 	public function testFromArrayRejectsANonProviderClass(): void

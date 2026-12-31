@@ -13,6 +13,24 @@ declare(strict_types=1);
 
 return [
 	/**
+	 * How many items a repeated or keyed sub-form (`repeat()`, `record()`) accepts when it declares no
+	 * maximum of its own, which may be more.
+	 *
+	 * @default 100
+	 */
+	'OZ_FORM_ITEMS_MAX' => 100,
+
+	/**
+	 * How many sub-forms may be nested one in the other.
+	 *
+	 * It stops a form that would never end, one built from data above all; no form a person fills comes
+	 * near it. Declaring a deeper one is an error.
+	 *
+	 * @default 16
+	 */
+	'OZ_FORM_MAX_DEPTH' => 16,
+
+	/**
 	 * Sessions of a resumable form a client IP may open within `OZ_FORM_RESUME_INIT_IP_INTERVAL`
 	 * seconds, through the standalone services (`/form/:provider/init`).
 	 *
