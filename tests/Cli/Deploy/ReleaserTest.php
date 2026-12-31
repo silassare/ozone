@@ -126,6 +126,27 @@ final class ReleaserTest extends TestCase
 		);
 	}
 
+	/**
+	 * The classes are generated from the schema the database is at: once before the migrations, which
+	 * need them to run, and again after, or a table they add goes live without its class.
+	 */
+	public function testTheClassesAreGeneratedAgainOnceTheMigrationsRan(): void
+	{
+		$migrating = new Releaser(self::ROOT, self::REPO);
+		$names     = self::stepNames($migrating);
+
+		self::assertLessThan(
+			(int) \array_search('migrations', $names, true),
+			(int) \array_search('orm', $names, true)
+		);
+		self::assertStringEndsWith(' project build', self::commandsOf($migrating, 'build')[0]);
+		self::assertStringEndsWith(
+			' project build --skip-orm',
+			self::commandsOf(new Releaser(self::ROOT, self::REPO, migrations: false), 'build')[0],
+			'with no migration run, the classes are those already generated'
+		);
+	}
+
 	public function testTheHealthCheckAndTheRestartComeAfterTheSwap(): void
 	{
 		$names = self::stepNames(new Releaser(

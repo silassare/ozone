@@ -1668,6 +1668,11 @@
 
 ### Fixed
 
+- **A table a release adds goes live with its class** (`oz deploy run`). The ORM classes were
+  generated before the migrations only, from the schema the database was still at, so a release
+  adding a table or a column to a database already migrated served without its class or accessor.
+  The `build` step now generates them again once the migrations ran; the first generation stays,
+  since the migrations run with it.
 - **A group sent with a file keeps its other values.** `Request::getUnsafeFormData()` put a body's
   files over its texts one top-level name at a time, so `guests[0][name]` was lost beside
   `guests[0][photo]`, a fieldset's values too. They are merged as deep as both go, a list sent

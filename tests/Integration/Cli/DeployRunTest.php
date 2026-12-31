@@ -16,6 +16,7 @@ namespace OZONE\Tests\Integration\Cli;
 use Override;
 use PDO;
 use OZONE\Core\App\InstanceLayout;
+use OZONE\Core\Utils\Env;
 use OZONE\Core\Cli\Deploy\ReleaseLayout;
 use OZONE\Core\Testing\DbTestConfig;
 use OZONE\Core\Testing\OZTestProject;
@@ -809,6 +810,65 @@ final class DeployRunTest extends TestCase
 			self::assertSame('v2', ReleaseLayout::currentRelease($root));
 		} finally {
 			self::rmdir($root);
+		}
+	}
+
+	/**
+	 * A release bringing a table to a database already migrated goes live with the class of that
+	 * table: its classes are generated from the schema its migrations leave, not the one they found.
+	 */
+	public function testATableAddedByAReleaseGoesLiveWithItsClass(): void
+	{
+		$root    = self::$root . '-classes';
+		$file    = \dirname(self::$proj->getPath()) . \DIRECTORY_SEPARATOR . 'deploy-classes.db';
+		$project = self::$proj->getPath();
+		$run     = static function (string $release) use ($root, $project): string {
+			self::git(['add', '-A'], $project);
+			self::git(['commit', '--quiet', '-m', $release], $project);
+			self::git(['push', '--quiet', self::$repo, 'main'], $project);
+			self::oz([
+				'deploy',
+				'run',
+				'--root=' . $root,
+				'--repository=' . self::$repo,
+				'--ref=main',
+				'--release=' . $release,
+			])->mustRun();
+
+			return ReleaseLayout::releaseDir($root, $release);
+		};
+
+		// A root and a database of its own, both empty: the first release installs, the second migrates.
+		self::rmdir($root);
+		\is_file($file) && \unlink($file);
+		\mkdir($root, 0o775, true);
+		\copy(self::$root . \DIRECTORY_SEPARATOR . '.env', $root . \DIRECTORY_SEPARATOR . '.env');
+		new Env($root . \DIRECTORY_SEPARATOR . '.env')->patch(DbTestConfig::sqlite($file)->toEnvArray());
+
+		try {
+			self::$proj->oz('migrations', 'create', '--label=first')->mustRun();
+			$run('c1');
+
+			self::$proj->setSetting('oz.db.schema', 'notes', [
+				'plural_name'   => 'notes',
+				'singular_name' => 'note',
+				'column_prefix' => 'note',
+				'columns'       => ['id' => ['type' => 'bigint', 'auto_increment' => true, 'unsigned' => true]],
+				'constraints'   => [['type' => 'primary_key', 'columns' => ['id']]],
+			]);
+			self::$proj->oz('migrations', 'create', '--label=notes')->mustRun();
+
+			$release = $run('c2');
+			$tables  = new PDO('sqlite:' . $file)
+				->query("SELECT name FROM sqlite_master WHERE type = 'table'")
+				->fetchAll(PDO::FETCH_COLUMN);
+
+			self::assertNotEmpty(\preg_grep('~notes$~', $tables) ?: [], 'the migration ran');
+			self::assertFileExists($release . '/app/Db/Note.php');
+			self::assertFileExists($release . '/app/Db/NotesQuery.php');
+		} finally {
+			self::rmdir($root);
+			\is_file($file) && \unlink($file);
 		}
 	}
 

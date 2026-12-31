@@ -420,9 +420,11 @@ final readonly class Releaser
 			[\sprintf('cd %s && %s %s project link', \escapeshellarg($project), $php, \escapeshellarg($oz))],
 		);
 
+		// What the steps up to the migrations run with, the migrations themselves included: classes of
+		// the schema the database is at, which is not yet the one this release brings.
 		$steps[] = new ProvisionStep(
 			'orm',
-			'Generate the ORM classes of OZone and of the plugins.',
+			'Generate the ORM classes the migrations run with.',
 			[
 				\sprintf(
 					'cd %s && %s %s db build --build-all --class-only',
@@ -485,16 +487,22 @@ final readonly class Releaser
 			);
 		}
 
-		// After the migrations, which change a setting the route tables are keyed by.
+		// After the migrations, which change a setting the route tables are keyed by, and the schema
+		// the ORM classes are generated from: those of the first generation know neither a table nor a
+		// column the migrations have just added. Without migrations they are still the right ones.
 		$steps[] = new ProvisionStep(
 			'build',
-			'Compile what the requests would compile at first use (`oz project build`).',
+			$this->migrations
+				? 'Generate the ORM classes of the migrated schema, and compile what the requests would compile'
+					. ' at first use (`oz project build`).'
+				: 'Compile what the requests would compile at first use (`oz project build`).',
 			[
 				\sprintf(
-					'cd %s && %s %s project build --skip-orm',
+					'cd %s && %s %s project build%s',
 					\escapeshellarg($project),
 					$php,
-					\escapeshellarg($oz)
+					\escapeshellarg($oz),
+					$this->migrations ? '' : ' --skip-orm'
 				),
 			],
 		);
