@@ -63,6 +63,34 @@ final class TypeColorTest extends TestCase
 		new TypeColor()->palette(['orange']);
 	}
 
+	public function testAColorOfAPaletteMayCarryALabel(): void
+	{
+		$teal = ['color' => '#1c7f84', 'label' => ['text' => 'TEAL', 'data' => []]];
+		$type = new TypeColor()->palette([
+			['color' => '#1C7F84', 'label' => 'TEAL'],
+			['color' => '#3950e6'],
+			'#ff6f00',
+			'#1c7f84',
+		]);
+
+		self::assertSame([$teal, '#3950e6', '#ff6f00'], $type->getOption('palette'));
+		self::assertSame(['#1c7f84', '#3950e6', '#ff6f00'], $type->colors());
+		self::assertSame('#1c7f84', $type->validate('#1C7F84')->getCleanValue());
+		self::assertSame('OZ_FIELD_COLOR_NOT_ALLOWED', self::refusal($type, '#000000'));
+
+		// Read back from what it exports, as a schema is.
+		self::assertSame($type->toArray(), TypeColor::getInstance($type->toArray())->toArray());
+		self::assertSame([$teal, '#3950e6', '#ff6f00'], Field::frontendType($type)['palette']);
+	}
+
+	public function testALabelThatIsNoTextIsRefused(): void
+	{
+		$this->expectException(TypesException::class);
+
+		// Read from a schema's JSON, which no type checks.
+		TypeColor::getInstance(['palette' => [['color' => '#1c7f84', 'label' => ['data' => []]]]]);
+	}
+
 	public function testNullableAcceptsNull(): void
 	{
 		self::assertNull(new TypeColor()->nullable()->validate(null)->getCleanValue());

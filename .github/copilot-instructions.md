@@ -923,7 +923,7 @@ a request pays for the tables it touches; `getTables()` builds them all.
 Custom column types extend `Gobl\DBAL\Types\Type`, registered in `oz.db.columns.types`: `TypePhone`
 (E.164 without spaces), `TypeEmail`, `TypeUrl`, `TypeUsername`, `TypePassword` (hashed in `phpToDb()`
 unless already a hash), `TypeCC2`, `TypeGender`, `TypeFile`, `TypeColor` (lower case, optional
-`alpha` and `palette`), `TypeDuration` (whole seconds; its `units` are what a control offers, never a
+`alpha` and `palette`, a color of which may carry a label), `TypeDuration` (whole seconds; its `units` are what a control offers, never a
 rule), `TypeDateRange` (`{start, end}` as timestamps, stored as JSON). `registered()` /
 `notRegistered()` / `authorized()` restrict to known values. A type's options are described in
 `schemas/column-types.schema.json`, which `ColumnTypesSchemaTest` holds to the classes.

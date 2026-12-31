@@ -19,12 +19,19 @@ use Gobl\DBAL\Types\Interfaces\ValidationSubjectInterface;
 use Gobl\DBAL\Types\Type;
 use Gobl\DBAL\Types\TypeString;
 use Override;
+use OZONE\Core\Lang\I18nMessage;
 
 /**
  * Class TypeColor.
  *
  * A color as `#rrggbb`, or `#rrggbbaa` where {@see self::alpha()} allows it, kept in lower case so two
- * spellings of one color are one value. A {@see self::palette()} narrows it to the colors listed.
+ * spellings of one color are one value. A {@see self::palette()} narrows it to the colors listed, each
+ * of which may carry a label, for a client to name it by.
+ *
+ * @psalm-type PaletteLabel = array{text: string, data: array}
+ * @psalm-type PaletteLabelGiven = array{text: string, data?: array}|I18nMessage|string
+ * @psalm-type PaletteGiven = string|array{color: string, label?: null|PaletteLabelGiven}
+ * @psalm-type PaletteEntry = string|array{color: string, label: PaletteLabel}
  *
  * @extends Type<mixed, null|string>
  */
@@ -60,27 +67,47 @@ class TypeColor extends Type
 	/**
 	 * Accepts only the colors listed. An empty list lifts the restriction.
 	 *
-	 * @param list<string> $colors
+	 * An entry is a color, or `['color' => '#1c7f84', 'label' => 'TEAL']` where the color has a name: a
+	 * text or a key of the catalogs, which a client translates. A color listed twice is kept once, as
+	 * first listed.
+	 *
+	 * @param list<PaletteGiven> $colors
 	 *
 	 * @return $this
 	 *
-	 * @throws TypesException when a listed color is not one
+	 * @throws TypesException when a listed color is not one, or its label is not a text
 	 */
 	public function palette(array $colors): static
 	{
 		$palette = [];
 
-		foreach ($colors as $color) {
-			$color = \strtolower(\trim((string) $color));
+		foreach ($colors as $entry) {
+			$label = \is_array($entry) ? ($entry['label'] ?? null) : null;
+			$color = \strtolower(\trim((string) (\is_array($entry) ? ($entry['color'] ?? '') : $entry)));
 
 			if (1 !== \preg_match(self::COLOR_REG, $color)) {
 				throw new TypesException(\sprintf('"%s" is not a color: #rrggbb or #rrggbbaa.', $color));
 			}
 
-			$palette[] = $color;
+			$palette[$color] ??= null === $label
+				? $color
+				: ['color' => $color, 'label' => self::label($color, $label)->toArray()];
 		}
 
-		return $this->setOption('palette', \array_values(\array_unique($palette)));
+		return $this->setOption('palette', \array_values($palette));
+	}
+
+	/**
+	 * The colors {@see self::palette()} accepts, without their labels.
+	 *
+	 * @return list<string>
+	 */
+	public function colors(): array
+	{
+		/** @var list<PaletteEntry> $palette */
+		$palette = (array) $this->getOption('palette', []);
+
+		return \array_map(static fn ($entry) => \is_array($entry) ? $entry['color'] : $entry, $palette);
 	}
 
 	#[Override]
@@ -144,7 +171,7 @@ class TypeColor extends Type
 				return;
 			}
 
-			$palette = (array) $this->getOption('palette', []);
+			$palette = $this->colors();
 
 			if ([] !== $palette && !\in_array($value, $palette, true)) {
 				$subject->reject(new TypesInvalidValueException('OZ_FIELD_COLOR_NOT_ALLOWED', $debug));
@@ -154,5 +181,26 @@ class TypeColor extends Type
 		}
 
 		$subject->accept($value);
+	}
+
+	/**
+	 * The label of a color, from any of the forms it is given in: a message as it was exported included.
+	 *
+	 * @throws TypesException
+	 */
+	private static function label(string $color, mixed $label): I18nMessage
+	{
+		if ($label instanceof I18nMessage) {
+			return $label;
+		}
+
+		$text = \is_array($label) ? ($label['text'] ?? null) : $label;
+		$data = \is_array($label) ? ($label['data'] ?? []) : [];
+
+		if (!\is_string($text) || '' === $text || !\is_array($data)) {
+			throw new TypesException(\sprintf('The label of the color "%s" is not a text.', $color));
+		}
+
+		return new I18nMessage($text, $data);
 	}
 }

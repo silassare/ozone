@@ -600,7 +600,8 @@
   checked per item, and a sub-form may hold others, up to `OZ_FORM_MAX_DEPTH` (`oz.forms`, 16). A
   refusal names the whole path: `guests.2.email`, `prices.eur`, `prices.eur.@key` for a key,
   `guests.2.@ensure[0]` for a rule. A repeat and a record take `min()` and `max()`, the latter
-  `OZ_FORM_ITEMS_MAX` (100) unless declared, which may be more; a repeat also `sortable()` and
+  `OZ_FORM_ITEMS_MAX` (100) unless declared, which may be more (`max_declared` in the bundle says
+  which of the two `max` is); a repeat also `sortable()` and
   `itemLabel()`, for the client. One left out is not checked unless required, and one sent as JSON text
   is accepted, as a multipart body needs. Sent in the bundle as `type: {type: 'group'|'repeat'|'record',
   form: {fields, fieldsets, expect, ensure}, ...}`, documented in OpenAPI, replayed by a resumable
@@ -609,6 +610,7 @@
 - **Three column and field types: `color`, `duration` and `daterange`** (`TypeColor`, `TypeDuration`,
   `TypeDateRange`, and the form helpers `color()`, `duration()`, `dateRange()`). A color is
   `#rrggbb`, or `#rrggbbaa` with `alpha`, kept in lower case, narrowed by an optional `palette`
+  whose colors may each carry a label a client names it by, `['color' => ..., 'label' => ...]`
   (`OZ_FIELD_COLOR_INVALID`, `OZ_FIELD_COLOR_NOT_ALLOWED`). A duration is whole seconds from 0,
   between an optional `min` and `max`, with the `units` a control offers (`d`, `h`, `m`, `s`, all
   when absent), which are no rule on the value (`OZ_FIELD_DURATION_INVALID`, `_TOO_SHORT`,

@@ -378,6 +378,7 @@ final class SubForm implements ArrayCapableInterface
 	 *  },
 	 *  min?: int,
 	 *  max?: int,
+	 *  max_declared?: bool,
 	 *  sortable?: bool,
 	 *  item_label?: null|I18nMessage
 	 * }
@@ -396,8 +397,9 @@ final class SubForm implements ArrayCapableInterface
 		];
 
 		if (SubFormKind::GROUP !== $this->kind) {
-			$out['min'] = $this->min;
-			$out['max'] = $this->getMax();
+			$out['min']          = $this->min;
+			$out['max']          = $this->getMax();
+			$out['max_declared'] = null !== $this->max;
 		}
 
 		if (SubFormKind::REPEAT === $this->kind) {

@@ -291,17 +291,67 @@
 				"palette": {
 					"type": "array",
 					"items": {
-						"type": "string",
-						"pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+						"oneOf": [
+							{
+								"type": "string",
+								"pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+							},
+							{
+								"type": "object",
+								"required": [
+									"color"
+								],
+								"additionalProperties": false,
+								"properties": {
+									"color": {
+										"type": "string",
+										"pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+									},
+									"label": {
+										"description": "What a client names the color by: a text or a key of the catalogs, or one with its data.",
+										"oneOf": [
+											{
+												"type": "string",
+												"minLength": 1
+											},
+											{
+												"type": "object",
+												"required": [
+													"text"
+												],
+												"properties": {
+													"text": {
+														"type": "string",
+														"minLength": 1
+													},
+													"data": {
+														"type": [
+															"object",
+															"array"
+														]
+													}
+												}
+											}
+										]
+									}
+								}
+							}
+						]
 					},
 					"uniqueItems": true,
 					"examples": [
 						[
 							"#ff6f00",
-							"#3950e6"
+							{
+								"color": "#3950e6",
+								"label": {
+									"text": "Blue",
+									"data": []
+								}
+							}
 						]
 					],
-					"description": "The colors accepted; any color when absent."
+					"description": "The colors accepted, each a code, or a code with the label a client names it by; any color when absent."
 				}
 			}
 		},

@@ -273,6 +273,13 @@ final class SubFormTest extends TestCase
 		self::assertSame(['name', 'age'], \array_keys($sent['form']['fields']));
 		self::assertSame('name', $sent['form']['fields']['name']['ref']);
 		self::assertNotNull($sent['item_label']);
+		self::assertTrue($sent['max_declared']);
+
+		// The project's limit is sent as the most, and said not to be the form's own.
+		$sent = self::guests()->toClientArray()['fields']['guests']['type'];
+
+		self::assertGreaterThan(0, $sent['max']);
+		self::assertFalse($sent['max_declared']);
 	}
 
 	public function testARuleItsFieldDoesNotAllowIsReportedInside(): void
