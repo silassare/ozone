@@ -300,7 +300,12 @@ final class SubForm implements ArrayCapableInterface
 				]);
 			}
 
-			$items[$key] = $ctx->child($this->form, $item, $stored);
+			$items[$key] = $ctx->child(
+				$this->form,
+				$item,
+				$stored,
+				SubFormKind::REPEAT === $this->kind ? \count($items) : null
+			);
 		}
 
 		return $items;

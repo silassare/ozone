@@ -606,7 +606,8 @@
   is accepted, as a multipart body needs. Sent in the bundle as `type: {type: 'group'|'repeat'|'record',
   form: {fields, fieldsets, expect, ensure}, ...}`, documented in OpenAPI, replayed by a resumable
   form, and answered per item by a session's `evaluate`. A validator inside reads the form around with
-  `FormValidationContext::getParent()`. `Field::getType()` may now answer a `SubForm`.
+  `FormValidationContext::getParent()`. An item of a
+  `repeat()` knows its place in the list kept, from 0 (`getIndex()`). `Field::getType()` may now answer a `SubForm`.
 - **Three column and field types: `color`, `duration` and `daterange`** (`TypeColor`, `TypeDuration`,
   `TypeDateRange`, and the form helpers `color()`, `duration()`, `dateRange()`). A color is
   `#rrggbb`, or `#rrggbbaa` with `alpha`, kept in lower case, narrowed by an optional `palette`

@@ -234,6 +234,31 @@ final class SubFormTest extends TestCase
 		);
 	}
 
+	public function testAnItemKnowsItsPlaceInItsList(): void
+	{
+		$place = static fn (mixed $_, FormValidationContext $ctx): int => $ctx->getIndex() ?? -1;
+		$form  = new Form();
+		$form->repeat('guests', static function (Form $guest) use ($place): void {
+			$guest->int('place')->validator($place);
+		});
+		$form->group('host', static function (Form $host) use ($place): void {
+			$host->int('place')->validator($place);
+		});
+		$form->record('seats', static function (Form $entry) use ($place): void {
+			$entry->int('value')->validator($place);
+		});
+
+		// Its place in the list kept, not the key it was sent under; a group and a record have none.
+		self::assertSame(
+			['guests' => [['place' => 0], ['place' => 1]], 'host' => ['place' => -1], 'seats' => ['a' => -1]],
+			self::clean($form, [
+				'guests' => [0 => ['place' => 9], 4 => ['place' => 9]],
+				'host'   => ['place' => 9],
+				'seats'  => ['a' => 9],
+			])
+		);
+	}
+
 	public function testAStoredValueIsCheckedAgainWithoutItsValidators(): void
 	{
 		$form = new Form();

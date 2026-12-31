@@ -51,12 +51,14 @@ final class FormValidationContext
 	 * @param FormDataClean $cleaned_fd live accumulator of validated values
 	 * @param null|self     $parent     the context of the form around this one, for a {@see SubForm}
 	 * @param bool          $stored     whether the values were cleaned by an earlier request
+	 * @param null|int      $index      the item's place in its list, for an item of a repeat
 	 */
 	public function __construct(
 		private readonly FormData $unsafe_fd,
 		private readonly FormDataClean $cleaned_fd,
 		private readonly ?self $parent = null,
 		private readonly bool $stored = false,
+		private readonly ?int $index = null,
 	) {}
 
 	/**
@@ -68,6 +70,16 @@ final class FormValidationContext
 	public function getParent(): ?self
 	{
 		return $this->parent;
+	}
+
+	/**
+	 * The place of this item in the list kept, from 0; null where this is no item of a repeat.
+	 *
+	 * Counted, never the key it was sent under: a client that removed an item leaves a gap there.
+	 */
+	public function getIndex(): ?int
+	{
+		return $this->index;
 	}
 
 	/**
@@ -85,14 +97,15 @@ final class FormValidationContext
 	 * @param Form                    $form   the form the item is checked by
 	 * @param array<array-key, mixed> $data   the item
 	 * @param bool                    $stored whether the item was cleaned by an earlier request
+	 * @param null|int                $index  the item's place in its list, for an item of a repeat
 	 *
 	 * @internal
 	 */
-	public function child(Form $form, array $data, bool $stored = false): self
+	public function child(Form $form, array $data, bool $stored = false, ?int $index = null): self
 	{
 		return $stored
-			? new self(new FormData(), new FormDataClean($form->keepKnownRefs($data)), $this, true)
-			: new self(new FormData($data), new FormDataClean(), $this);
+			? new self(new FormData(), new FormDataClean($form->keepKnownRefs($data)), $this, true, $index)
+			: new self(new FormData($data), new FormDataClean(), $this, false, $index);
 	}
 
 	/**
