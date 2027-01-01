@@ -1668,6 +1668,11 @@
 
 ### Fixed
 
+- **A page answers a HEAD request**, as uptime monitors send. Only a route mapped for HEAD did, and
+  any other answered 405. A HEAD request now goes to the route a GET of the same path would, its
+  handler and guards run, and the answer is sent with a GET's headers and no body. A route
+  mapped for HEAD and not GET still comes first. A route of every method (`'*'`) no longer takes
+  HEAD from the route that answers GET.
 - **A table a release adds goes live with its class** (`oz deploy run`). The ORM classes were
   generated before the migrations only, from the schema the database was still at, so a release
   adding a table or a column to a database already migrated served without its class or accessor.

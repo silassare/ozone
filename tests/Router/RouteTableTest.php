@@ -72,6 +72,10 @@ final class RouteTableTest extends TestCase
 			['POST', '/refined/sibling'],
 			['GET', '/nowhere'],
 			['FOO', '/items'],
+			['HEAD', '/items'],
+			['HEAD', '/items/42'],
+			['HEAD', '/refined/sibling'],
+			['HEAD', '/nowhere'],
 		];
 
 		foreach ($requests as [$method, $path]) {

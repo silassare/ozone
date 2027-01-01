@@ -123,9 +123,9 @@ final class RouteTable
 	}
 
 	/**
-	 * Matches a request the way {@see Router::find()} does, static routes first, each list in
-	 * priority order: the status and, when found, the route's source, its position there, and
-	 * whether it is dynamic.
+	 * Matches one method the way a search of {@see Router::find()} does, static routes first, each
+	 * list in priority order: the status and, when found, the route's source, its position there,
+	 * and whether it is dynamic.
 	 *
 	 * @param string      $method the request method, upper case
 	 * @param string      $path   the request path
@@ -144,7 +144,7 @@ final class RouteTable
 
 			$matched = true;
 
-			if (isset($methods[$method])) {
+			if (self::takes($methods, $method)) {
 				return [RouteSearchStatus::FOUND, [$source, $ordinal, false]];
 			}
 		}
@@ -153,7 +153,7 @@ final class RouteTable
 			if (1 === \preg_match($regexp, $path) && self::hostMatches($host_regexp, $host)) {
 				$matched = true;
 
-				if (isset($methods[$method])) {
+				if (self::takes($methods, $method)) {
 					return [RouteSearchStatus::FOUND, [$source, $ordinal, true]];
 				}
 			}
@@ -178,6 +178,17 @@ final class RouteTable
 	public function toArray(): array
 	{
 		return $this->data;
+	}
+
+	/**
+	 * Whether a route of these methods is matched for a method: for HEAD, one that accepts GET too is
+	 * left to the search for GET ({@see Router::find()}).
+	 *
+	 * @param array<string, int> $methods
+	 */
+	private static function takes(array $methods, string $method): bool
+	{
+		return isset($methods[$method]) && ('HEAD' !== $method || !isset($methods['GET']));
 	}
 
 	/**

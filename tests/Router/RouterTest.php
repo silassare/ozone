@@ -82,6 +82,35 @@ final class RouterTest extends TestCase
 		self::assertSame('draft', $params['state']);
 	}
 
+	public function testAHeadRequestGoesWhereAGetWould(): void
+	{
+		$handler = static fn () => null;
+		$router  = new Router();
+
+		$router->get('/page', $handler)->name('page');
+		$router->post('/save', $handler)->name('save');
+		$router->get('/file', $handler)->name('file');
+		$router->head('/file', $handler)->name('file.head');
+		$router->map('*', '/any/:rest', $handler)->name('any');
+		$router->get('/any/page', $handler)->name('any.page');
+
+		$names = static fn (Router $router): array => \array_map(
+			static fn (string $path): string => $router->find('HEAD', $path)->foundRoute()->getName(),
+			['/page', '/file', '/any/page', '/any/other']
+		);
+
+		// A route mapped for HEAD alone answers it; one of every method takes no more of it than of GET.
+		self::assertSame(['page', 'file.head', 'any.page', 'any'], $names($router));
+		self::assertSame(RouteSearchStatus::METHOD_NOT_ALLOWED, $router->find('HEAD', '/save')->status());
+		self::assertSame(RouteSearchStatus::NOT_FOUND, $router->find('HEAD', '/nowhere')->status());
+
+		// The compiled table, asked as find() asks it, leaves to GET what the router does.
+		$table = $router->compileTable();
+
+		self::assertSame(RouteSearchStatus::FOUND, $table->match('HEAD', '/file')[0]);
+		self::assertSame(RouteSearchStatus::METHOD_NOT_ALLOWED, $table->match('HEAD', '/any/page')[0]);
+	}
+
 	public function testMapWithExplicitRouteOptionsParent(): void
 	{
 		$router = new Router();

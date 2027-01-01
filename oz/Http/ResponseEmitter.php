@@ -29,6 +29,10 @@ final class ResponseEmitter
 	 * Final touches before sending: no body headers on an empty response, a
 	 * `Content-Length` when the size is known, and byte ranges / conditional requests for a
 	 * response that opted in with `Accept-Ranges`.
+	 *
+	 * The answer to a HEAD request keeps the headers a GET would get, its `Content-Length` included,
+	 * and loses its body. The method the client sent decides, not the one it overrode it with: it is
+	 * what the client reads the answer by.
 	 */
 	public static function prepare(Response $response, Request $request): Response
 	{
@@ -45,6 +49,10 @@ final class ResponseEmitter
 
 		if ($response->hasHeader('Accept-Ranges')) {
 			$response = RangeResponse::apply($request, $response);
+		}
+
+		if ('HEAD' === $request->getOriginalMethod()) {
+			$response = $response->withBody(Body::create());
 		}
 
 		return $response;

@@ -356,6 +356,9 @@ final class Router
 	 * A route declaring a host matches only a request to that host, so none when no host is given;
 	 * a route declaring none matches any host.
 	 *
+	 * A HEAD request goes to the route a GET would: it asks for the same answer without its body. Only
+	 * a route accepting HEAD and not GET, mapped to answer HEAD itself, comes before it.
+	 *
 	 * @param string      $method The request method
 	 * @param string      $path   The request path
 	 * @param bool        $all    True to stop searching when a route match
@@ -363,85 +366,15 @@ final class Router
 	 */
 	public function find(string $method, string $path, bool $all = false, ?string $host = null): RouteSearchResult
 	{
-		if (null !== $this->table) {
-			if (!$all) {
-				$result = $this->findInTable($this->table, $method, $path, $host);
+		$method = \strtoupper($method);
 
-				if (null !== $result) {
-					return $result;
-				}
-			} else {
-				$this->registerAll();
-			}
+		if ('HEAD' !== $method) {
+			return $this->search($method, $path, $all, $host);
 		}
 
-		$method          = \strtoupper($method);
-		$found           = null;
-		$static          = [];
-		$dynamic         = [];
-		$static_matches  = [];
-		$dynamic_matches = [];
+		$own = $this->search('HEAD', $path, $all, $host);
 
-		if (isset($this->allowed_methods[$method])) {
-			$this->ensureOrdered();
-
-			foreach ($this->static_routes as $route) {
-				$params = [];
-
-				if ($route->is($path, $params, $host)) {
-					$item             = ['route' => $route, 'params' => $params];
-					$static_matches[] = $item;
-
-					if ($route->accept($method)) {
-						$static[] = $item;
-
-						if (!$all) {
-							break;
-						}
-					}
-				}
-			}
-
-			if ($all || empty($static)) {
-				foreach ($this->dynamic_routes as $route) {
-					$params = [];
-
-					if ($route->is($path, $params, $host)) {
-						$item              = ['route' => $route, 'params' => $params];
-						$dynamic_matches[] = $item;
-
-						if ($route->accept($method)) {
-							$dynamic[] = $item;
-
-							if (!$all) {
-								break;
-							}
-						}
-					}
-				}
-			}
-		}
-
-		if (isset($static[0])) {
-			$status = RouteSearchStatus::FOUND;
-			$found  = $static[0];
-		} elseif (isset($dynamic[0])) {
-			$status = RouteSearchStatus::FOUND;
-			$found  = $dynamic[0];
-		} elseif (!empty($static_matches) || !empty($dynamic_matches)) {
-			$status = RouteSearchStatus::METHOD_NOT_ALLOWED;
-		} else {
-			$status = RouteSearchStatus::NOT_FOUND;
-		}
-
-		return new RouteSearchResult(
-			$status,
-			$found,
-			$static,
-			$dynamic,
-			$static_matches,
-			$dynamic_matches
-		);
+		return RouteSearchStatus::FOUND === $own->status() ? $own : $this->search('GET', $path, $all, $host);
 	}
 
 	/**
@@ -981,6 +914,100 @@ final class Router
 	}
 
 	/**
+	 * Searches the routes for one method, in the route table when there is one: see {@see find()}.
+	 */
+	private function search(string $method, string $path, bool $all, ?string $host): RouteSearchResult
+	{
+		if (null !== $this->table) {
+			if (!$all) {
+				$result = $this->findInTable($this->table, $method, $path, $host);
+
+				if (null !== $result) {
+					return $result;
+				}
+			} else {
+				$this->registerAll();
+			}
+		}
+
+		$found           = null;
+		$static          = [];
+		$dynamic         = [];
+		$static_matches  = [];
+		$dynamic_matches = [];
+
+		if (isset($this->allowed_methods[$method])) {
+			$this->ensureOrdered();
+
+			foreach ($this->static_routes as $route) {
+				$params = [];
+
+				if ($route->is($path, $params, $host)) {
+					$item             = ['route' => $route, 'params' => $params];
+					$static_matches[] = $item;
+
+					if (self::takes($route, $method)) {
+						$static[] = $item;
+
+						if (!$all) {
+							break;
+						}
+					}
+				}
+			}
+
+			if ($all || empty($static)) {
+				foreach ($this->dynamic_routes as $route) {
+					$params = [];
+
+					if ($route->is($path, $params, $host)) {
+						$item              = ['route' => $route, 'params' => $params];
+						$dynamic_matches[] = $item;
+
+						if (self::takes($route, $method)) {
+							$dynamic[] = $item;
+
+							if (!$all) {
+								break;
+							}
+						}
+					}
+				}
+			}
+		}
+
+		if (isset($static[0])) {
+			$status = RouteSearchStatus::FOUND;
+			$found  = $static[0];
+		} elseif (isset($dynamic[0])) {
+			$status = RouteSearchStatus::FOUND;
+			$found  = $dynamic[0];
+		} elseif (!empty($static_matches) || !empty($dynamic_matches)) {
+			$status = RouteSearchStatus::METHOD_NOT_ALLOWED;
+		} else {
+			$status = RouteSearchStatus::NOT_FOUND;
+		}
+
+		return new RouteSearchResult(
+			$status,
+			$found,
+			$static,
+			$dynamic,
+			$static_matches,
+			$dynamic_matches
+		);
+	}
+
+	/**
+	 * Whether a route is one {@see search()} finds for a method: for HEAD, a route that accepts GET too
+	 * is left to the search for GET. {@see RouteTable::match()} does the same.
+	 */
+	private static function takes(Route $route, string $method): bool
+	{
+		return $route->accept($method) && ('HEAD' !== $method || !$route->accept('GET'));
+	}
+
+	/**
 	 * Finds, in the route table, the route matching a request: null when the table turns out not to
 	 * describe the routes the code maps, and is dropped.
 	 */
@@ -990,8 +1017,6 @@ final class Router
 		string $path,
 		?string $host
 	): ?RouteSearchResult {
-		$method = \strtoupper($method);
-
 		if (!isset($this->allowed_methods[$method])) {
 			return new RouteSearchResult(RouteSearchStatus::NOT_FOUND, null, [], [], [], []);
 		}
@@ -1007,7 +1032,7 @@ final class Router
 		$route  = $this->routeAt($source, $ordinal);
 		$params = [];
 
-		if (null === $route || !$route->is($path, $params, $host) || !$route->accept($method)) {
+		if (null === $route || !$route->is($path, $params, $host) || !self::takes($route, $method)) {
 			$this->dropTable();
 
 			return null;

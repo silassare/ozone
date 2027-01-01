@@ -262,6 +262,34 @@ abstract class WorkerServerTestCase extends TestCase
 		self::assertSame(\sha1(RuntimeProbe::pattern($size)), \sha1($response['body']));
 	}
 
+	public function testAHeadRequestIsAnsweredWithoutABody(): void
+	{
+		// Read off the socket: an HTTP client drops what a server wrongly sends after the headers.
+		$url    = self::baseUrl();
+		$host   = (string) \parse_url($url, \PHP_URL_HOST);
+		$port   = \parse_url($url, \PHP_URL_PORT) ?: 80;
+		$socket = \fsockopen($host, $port, $errno, $errstr, 5);
+
+		self::assertIsResource($socket, $errstr);
+
+		\stream_set_timeout($socket, 30);
+		\fwrite($socket, "HEAD /runtime-probe/ping HTTP/1.1\r\nHost: {$host}:{$port}\r\nConnection: close\r\n\r\n");
+
+		$raw = (string) \stream_get_contents($socket);
+
+		\fclose($socket);
+
+		[$head, $body] = \explode("\r\n\r\n", $raw, 2) + ['', ''];
+
+		self::assertMatchesRegularExpression('~^HTTP/1\.1 200 ~', $head);
+		self::assertSame('', $body);
+
+		// The length is a GET's or is not said; any other would be false.
+		if (1 === \preg_match('~^content-length: *(\d+)~im', $head, $length)) {
+			self::assertSame('4', $length[1], $head);
+		}
+	}
+
 	public function testStrayOutputNeverReachesTheClient(): void
 	{
 		$response = $this->request('GET', '/runtime-probe/stray-output', ['Accept: application/json']);
