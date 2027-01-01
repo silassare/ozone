@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace OZONE\Tests\Access;
 
 use OZONE\Core\Access\AccessRights;
+use OZONE\Core\Db\OZAuth;
 use OZONE\Core\Exceptions\UnauthorizedException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
@@ -26,6 +27,19 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(AccessRights::class)]
 final class AccessRightsTest extends TestCase
 {
+	/**
+	 * A key's or a token's rights are those its authorization was given, read back as they were.
+	 */
+	public function testAnAuthorizationsRightsAreReadAsTheyWereGiven(): void
+	{
+		$given  = ['notes.read' => 1, 'notes.delete' => 0];
+		$rights = AccessRights::from(new OZAuth()->setPermissions($given));
+
+		self::assertSame($given, $rights->toArray());
+		self::assertTrue($rights->can('notes.read'));
+		self::assertFalse($rights->can('notes.delete'));
+	}
+
 	public function testScopes(): void
 	{
 		$a = new AccessRights([]);

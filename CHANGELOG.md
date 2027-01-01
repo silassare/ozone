@@ -1673,6 +1673,11 @@
   handler and guards run, and the answer is sent with a GET's headers and no body. A route
   mapped for HEAD and not GET still comes first. A route of every method (`'*'`) no longer takes
   HEAD from the route that answers GET.
+- **A key's or a token's access rights are read as they were given.** `AccessRights::from()` read the
+  stored rights' object and not what it holds, so an authorization given rights was refused every
+  action. Used, refreshed or tried with a wrong secret, it was also saved with that broken value:
+  on PostgreSQL the save failed (500: a link to a private file could not be read), and on SQLite
+  and MySQL the rights stored were lost. A key whose rights were lost so has to be made again.
 - **A table a release adds goes live with its class** (`oz deploy run`). The ORM classes were
   generated before the migrations only, from the schema the database was still at, so a release
   adding a table or a column to a database already migrated served without its class or accessor.

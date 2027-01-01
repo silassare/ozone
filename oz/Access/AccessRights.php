@@ -208,7 +208,7 @@ class AccessRights implements AccessRightsInterface
 	#[Override]
 	public static function from(OZAuth $auth): static
 	{
-		return new self((array) $auth->getPermissions());
+		return new self((array) $auth->getPermissions()->getData());
 	}
 
 	#[Override]
