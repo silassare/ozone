@@ -476,12 +476,12 @@
             "source": {
                 "type": "git",
                 "url": "https://github.com/silassare/gobl.git",
-                "reference": "6081bd071717a63886eb0a9543949552bf7cd91e"
+                "reference": "bf7d3677c613776567021ef318274570ef681591"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/silassare/gobl/zipball/6081bd071717a63886eb0a9543949552bf7cd91e",
-                "reference": "6081bd071717a63886eb0a9543949552bf7cd91e",
+                "url": "https://api.github.com/repos/silassare/gobl/zipball/bf7d3677c613776567021ef318274570ef681591",
+                "reference": "bf7d3677c613776567021ef318274570ef681591",
                 "shasum": ""
             },
             "require": {
@@ -547,8 +547,7 @@
                 "issues": "https://github.com/silassare/gobl/issues",
                 "source": "https://github.com/silassare/gobl/tree/main"
             },
-            "time": "2026-12-16T13:12:58+00:00",
-            "published-time": "2026-12-16T13:13:06+00:00"
+            "time": "2027-01-01T08:54:42+00:00"
         },
         {
             "name": "silassare/kli",
