@@ -43,12 +43,17 @@ final class ResponseEmitterTest extends TestCase
 		self::assertSame('11', $head->getHeaderLine('Content-Length'));
 	}
 
-	/**
-	 * @return array{0: Response, 1: string} the prepared response, and the body it sends
-	 */
-	private static function send(string $method): array
+	public function testALengthSaidForABodyNotMadeIsKeptForAHeadRequestOnly(): void
 	{
-		$request = new Request(
+		$said = new Response()->withHeader('Content-Length', '2048');
+
+		self::assertSame('2048', ResponseEmitter::prepare($said, self::request('HEAD'))->getHeaderLine('Content-Length'));
+		self::assertSame('0', ResponseEmitter::prepare($said, self::request('GET'))->getHeaderLine('Content-Length'));
+	}
+
+	private static function request(string $method): Request
+	{
+		return new Request(
 			$method,
 			Uri::createFromString('http://localhost/page'),
 			new Headers(),
@@ -56,12 +61,18 @@ final class ResponseEmitterTest extends TestCase
 			[],
 			new RequestBody(),
 		);
+	}
 
+	/**
+	 * @return array{0: Response, 1: string} the prepared response, and the body it sends
+	 */
+	private static function send(string $method): array
+	{
 		$response = ResponseEmitter::prepare(
 			new Response()
 				->withHeader('Content-Type', 'text/plain')
 				->withBody(Body::fromString('Hello World')),
-			$request
+			self::request($method)
 		);
 
 		return [$response, \implode('', \iterator_to_array(ResponseEmitter::bodyChunks($response), false))];

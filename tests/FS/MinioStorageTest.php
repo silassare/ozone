@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace OZONE\Tests\FS;
 
 use Override;
+use OZONE\Core\App\Context;
 use OZONE\Core\App\Settings;
 use OZONE\Core\Db\OZFile;
 use OZONE\Core\Exceptions\UnauthorizedException;
@@ -21,6 +22,8 @@ use OZONE\Core\FS\Drivers\MinioStorage;
 use OZONE\Core\FS\FileStream;
 use OZONE\Core\FS\FS;
 use OZONE\Core\FS\S3\S3Client;
+use OZONE\Core\Http\HTTPEnvironment;
+use OZONE\Core\Http\ResponseEmitter;
 use OZONE\Core\Testing\IntegrationTestCase;
 use OZONE\Core\Testing\Traits\RequiresMinioTrait;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -133,6 +136,38 @@ final class MinioStorageTest extends IntegrationTestCase
 			self::assertSame('served', \file_get_contents($response->getHeaderLine('Location')));
 		} finally {
 			Settings::unset('oz.files.minio', 'OZ_MINIO_SERVE_MODE');
+
+			$storage->delete($file);
+		}
+	}
+
+	public function testAnswersAHeadRequestWithoutReadingTheObject(): void
+	{
+		$storage = MinioStorage::get(FS::PRIVATE_STORAGE);
+		$file    = self::saved($storage->saveRaw('served', 'text/plain', 'served.txt'));
+		$tree    = Context::detachTree();
+
+		try {
+			$context  = new Context(HTTPEnvironment::mock(['REQUEST_METHOD' => 'HEAD']));
+			$response = $storage->serve($file, $context->getResponse());
+
+			self::assertSame('', (string) $response->getBody());
+
+			$response = ResponseEmitter::prepare($response, $context->getRequest());
+
+			self::assertSame('6', $response->getHeaderLine('Content-Length'));
+			self::assertSame('text/plain', $response->getHeaderLine('Content-Type'));
+
+			Settings::set('oz.files.minio', 'OZ_MINIO_SERVE_MODE', 'redirect');
+
+			$url    = $storage->serve($file, $context->getResponse())->getHeaderLine('Location');
+			$answer = \get_headers($url, false, \stream_context_create(['http' => ['method' => 'HEAD']]));
+
+			self::assertIsArray($answer);
+			self::assertStringContainsString(' 200 ', $answer[0] . ' ');
+		} finally {
+			Settings::unset('oz.files.minio', 'OZ_MINIO_SERVE_MODE');
+			Context::restoreTree($tree);
 
 			$storage->delete($file);
 		}

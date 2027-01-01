@@ -61,6 +61,9 @@ final class CronEndpoint implements RouteProviderInterface
 		}
 
 		$router->map(['GET', 'POST'], self::PATH, static function (RouteInfo $ri): Response {
+			// It starts the due tasks.
+			$ri->refuseHead();
+
 			$context = $ri->getContext();
 			$request = $context->getRequest();
 			$given   = $request->getHeaderLine(self::KEY_HEADER);

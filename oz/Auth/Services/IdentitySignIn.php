@@ -229,6 +229,9 @@ final class IdentitySignIn extends Service implements AccountServiceInterface
 
 	private function start(RouteInfo $ri): Response
 	{
+		// It changes the flow kept in the session.
+		$ri->refuseHead();
+
 		$context  = $ri->getContext();
 		$provider = IdentityProviders::get((string) $ri->param('provider'));
 		$intent   = $ri->getCleanFormField(self::FIELD_INTENT);
@@ -281,6 +284,9 @@ final class IdentitySignIn extends Service implements AccountServiceInterface
 
 	private function callback(RouteInfo $ri): Response
 	{
+		// It changes the flow kept in the session.
+		$ri->refuseHead();
+
 		$context = $ri->getContext();
 		$store   = self::store($context);
 		$flow    = IdentityRequest::fromArray($store->get(self::FLOW_KEY));
@@ -410,6 +416,9 @@ final class IdentitySignIn extends Service implements AccountServiceInterface
 
 	private function result(RouteInfo $ri): Response
 	{
+		// It changes the flow kept in the session.
+		$ri->refuseHead();
+
 		$context = $ri->getContext();
 		$store   = self::store($context);
 		$kept    = $store->get(self::RESULT_KEY);

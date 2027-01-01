@@ -32,6 +32,9 @@ class FileAccess
 	 *
 	 * If the file has guards rules, they will be checked.
 	 *
+	 * An authorization is used by the request that reads the file: a HEAD request, which reads
+	 * nothing, has its secret checked and leaves the authorization to the GET that follows.
+	 *
 	 * @throws InvalidFormException
 	 * @throws NotFoundException
 	 * @throws UnauthorizedException
@@ -55,7 +58,11 @@ class FileAccess
 				->setReference($auth_ref)
 				->setToken($auth_key);
 
-			$auth->authorize(AuthorizationSecretType::TOKEN);
+			if ($context->getRequest()->isHead()) {
+				$auth->verify(AuthorizationSecretType::TOKEN);
+			} else {
+				$auth->authorize(AuthorizationSecretType::TOKEN);
+			}
 		}
 
 		$guards = $file->getAccessGuards();

@@ -182,7 +182,7 @@ final class IdentitySignInTest extends TestCase
 		[, $result] = $this->flow($browser);
 
 		self::assertSame(0, $result['error'] ?? null, \json_encode($result));
-		self::assertSame(self::USER_EMAIL, $result['data']['user']['email'] ?? null, \json_encode($result));
+		self::assertSame(self::USER_EMAIL, $result['data']['user']['user_email'] ?? null, \json_encode($result));
 
 		[, $body] = $this->request('GET', '/auth/identities', $browser);
 		$items    = \json_decode($body, true)['data']['items'] ?? null;
@@ -200,7 +200,8 @@ final class IdentitySignInTest extends TestCase
 
 		[, $result] = $this->flow($again);
 
-		self::assertSame('OZ_IDENTITY_NOT_LINKED', $result['msg'] ?? null, \json_encode($result));
+		// Its email is still the account's, which an identity not linked never signs in to by default.
+		self::assertSame('OZ_IDENTITY_EMAIL_TAKEN', $result['msg'] ?? null, \json_encode($result));
 	}
 
 	/**
@@ -224,6 +225,30 @@ final class IdentitySignInTest extends TestCase
 
 		self::assertSame(403, $status, $body);
 		self::assertSame('OZ_IDENTITY_FLOW_INVALID', \json_decode($body, true)['msg'] ?? null, $body);
+	}
+
+	/**
+	 * A HEAD changes nothing: it takes neither the flow nor its result from the browser whose they are.
+	 */
+	public function testAHeadRequestLeavesTheFlowToItsBrowser(): void
+	{
+		self::identity('stranger-3', 'stranger3@example.com');
+
+		$jar      = [];
+		$callback = $this->callbackOf($jar);
+
+		self::assertSame(405, $this->request('HEAD', '/auth/identity/acme/start?next=/', $jar)[0]);
+		self::assertSame(405, $this->request('HEAD', $callback, $jar)[0]);
+
+		[$status, $body] = $this->request('GET', $callback, $jar);
+
+		self::assertContains($status, [301, 302, 303], $body);
+		self::assertSame(405, $this->request('HEAD', '/auth/identity/result', $jar)[0]);
+
+		[$status, $body] = $this->request('GET', '/auth/identity/result', $jar);
+
+		self::assertNotSame(404, $status, $body);
+		self::assertNotSame('OZ_IDENTITY_NO_RESULT', \json_decode($body, true)['msg'] ?? null, $body);
 	}
 
 	/**

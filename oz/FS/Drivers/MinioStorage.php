@@ -222,15 +222,19 @@ final class MinioStorage implements StorageInterface
 	 * {@inheritDoc}
 	 *
 	 * In `redirect` mode (OZ_MINIO_SERVE_MODE), the client is sent to a presigned URL instead.
+	 *
+	 * A HEAD request is answered with the object's size and nothing of it read, or sent to a URL signed
+	 * for HEAD, as a signature is good for one method.
 	 */
 	#[Override]
 	public function serve(OZFile $file, Response $response): Response
 	{
-		$key = $this->key($file->getRef());
+		$key     = $this->key($file->getRef());
+		$is_head = Context::hasRoot() && Context::current()->getRequest()->isHead();
 
 		if ('redirect' === Settings::get('oz.files.minio', 'OZ_MINIO_SERVE_MODE', 'proxy')) {
 			$url = $this->client->presignedUrl(
-				'GET',
+				$is_head ? 'HEAD' : 'GET',
 				$this->bucket,
 				$key,
 				(int) Settings::get('oz.files.minio', 'OZ_MINIO_PRESIGN_TTL', 300),
@@ -241,6 +245,16 @@ final class MinioStorage implements StorageInterface
 				->withStatus(302)
 				->withHeader('Location', $url)
 				->withHeader('Cache-Control', 'private, no-store');
+		}
+
+		if ($is_head) {
+			$size = $this->client->objectSize($this->bucket, $key);
+
+			if (null === $size) {
+				throw new RuntimeException(\sprintf('The object "%s" of a file is missing.', $key));
+			}
+
+			return self::withFileHeaders($file, $response)->withHeader('Content-Length', (string) $size);
 		}
 
 		$body = Body::fromPath('php://temp/maxmemory:' . self::MEMORY_SPOOL_SIZE, 'w+b');

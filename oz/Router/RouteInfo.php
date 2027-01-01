@@ -20,6 +20,7 @@ use OZONE\Core\Auth\Interfaces\AuthenticationMethodInterface;
 use OZONE\Core\CSRF\CSRF;
 use OZONE\Core\Exceptions\BadRequestException;
 use OZONE\Core\Exceptions\InvalidFormException;
+use OZONE\Core\Exceptions\MethodNotAllowedException;
 use OZONE\Core\Exceptions\RuntimeException;
 use OZONE\Core\Forms\Form;
 use OZONE\Core\Forms\FormData;
@@ -97,6 +98,19 @@ final class RouteInfo
 	public function getContext(): Context
 	{
 		return $this->context;
+	}
+
+	/**
+	 * Refuses a HEAD request, for a GET handler that changes something: a HEAD is routed to it, and is
+	 * expected to change nothing.
+	 *
+	 * @throws MethodNotAllowedException
+	 */
+	public function refuseHead(): void
+	{
+		if ($this->context->getRequest()->isHead()) {
+			throw new MethodNotAllowedException(null, ['method' => 'HEAD']);
+		}
 	}
 
 	/**

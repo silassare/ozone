@@ -106,6 +106,20 @@ abstract class AuthorizationProvider implements AuthorizationProviderInterface
 	}
 
 	/**
+	 * Checks the secret as {@see self::authorize()} does and grants nothing: the authorization stays
+	 * pending, to be used by whoever asked. A wrong secret counts as a try, as it does there.
+	 *
+	 * @throws InvalidFormException
+	 * @throws NotFoundException
+	 * @throws UnauthorizedException
+	 * @throws GoblException
+	 */
+	public function verify(AuthorizationSecretType $type): void
+	{
+		$this->checkSecret($type);
+	}
+
+	/**
 	 * Checks the secret as {@see self::authorize()} does, then deletes the authorization instead of
 	 * granting it: what the secret proved is used by the caller, now, and nothing is left for whoever
 	 * holds the reference.

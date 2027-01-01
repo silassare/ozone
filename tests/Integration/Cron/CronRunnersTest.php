@@ -106,6 +106,8 @@ final class CronRunnersTest extends TestCase
 
 		self::assertSame(403, self::request($host, $port, $path));
 		self::assertSame(403, self::request($host, $port, $path, ['X-OZONE-Cron-Key' => 'not-the-key']));
+		// A HEAD changes nothing, so it starts no task, even with the key.
+		self::assertSame(405, self::request($host, $port, $path, ['X-OZONE-Cron-Key' => self::KEY], 'HEAD'));
 		self::assertSame(202, self::request($host, $port, $path, ['X-OZONE-Cron-Key' => self::KEY]));
 
 		// the tick runs once the response is sent
@@ -210,8 +212,13 @@ final class CronRunnersTest extends TestCase
 	 *
 	 * @param array<string, string> $headers
 	 */
-	private static function request(string $host, int $port, string $path, array $headers = []): int
-	{
+	private static function request(
+		string $host,
+		int $port,
+		string $path,
+		array $headers = [],
+		string $method = 'POST'
+	): int {
 		$lines = ['Accept: application/json'];
 
 		foreach ($headers as $name => $value) {
@@ -219,7 +226,7 @@ final class CronRunnersTest extends TestCase
 		}
 
 		$context = \stream_context_create(['http' => [
-			'method'        => 'POST',
+			'method'        => $method,
 			'ignore_errors' => true,
 			'header'        => \implode("\r\n", $lines) . "\r\n",
 			'timeout'       => 30,

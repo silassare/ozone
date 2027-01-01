@@ -1678,6 +1678,13 @@
   action. Used, refreshed or tried with a wrong secret, it was also saved with that broken value:
   on PostgreSQL the save failed (500: a link to a private file could not be read), and on SQLite
   and MySQL the rights stored were lost. A key whose rights were lost so has to be made again.
+- **A HEAD request uses nothing up.** A link to a private file (`revocableAccessUri()`) is used by the
+  first request reading it: a HEAD now has its secret checked (`AuthorizationProvider::verify()`) and
+  leaves the link to the GET that follows. The identity sign-in's `start`, `callback` and `result`,
+  and the cron route, answer 405 to a HEAD: `RouteInfo::refuseHead()`, for any GET handler that
+  changes something. The S3 storage answers one with the object's size and reads nothing of it, or,
+  in `redirect` mode, with a URL signed for HEAD; a handler may say the `Content-Length` of a body it
+  did not make.
 - **A table a release adds goes live with its class** (`oz deploy run`). The ORM classes were
   generated before the migrations only, from the schema the database was still at, so a release
   adding a table or a column to a database already migrated served without its class or accessor.

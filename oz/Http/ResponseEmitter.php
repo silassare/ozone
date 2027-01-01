@@ -32,7 +32,8 @@ final class ResponseEmitter
 	 *
 	 * The answer to a HEAD request keeps the headers a GET would get, its `Content-Length` included,
 	 * and loses its body. The method the client sent decides, not the one it overrode it with: it is
-	 * what the client reads the answer by.
+	 * what the client reads the answer by. A handler that says the length of a body it did not make
+	 * is believed.
 	 */
 	public static function prepare(Response $response, Request $request): Response
 	{
@@ -41,9 +42,10 @@ final class ResponseEmitter
 				->withoutHeader('Content-Length');
 		}
 
-		$size = $response->getBody()->getSize();
+		$size    = $response->getBody()->getSize();
+		$is_head = 'HEAD' === $request->getOriginalMethod();
 
-		if (null !== $size) {
+		if (null !== $size && !($is_head && 0 === $size && $response->hasHeader('Content-Length'))) {
 			$response = $response->withHeader('Content-Length', (string) $size);
 		}
 
@@ -51,7 +53,7 @@ final class ResponseEmitter
 			$response = RangeResponse::apply($request, $response);
 		}
 
-		if ('HEAD' === $request->getOriginalMethod()) {
+		if ($is_head) {
 			$response = $response->withBody(Body::create());
 		}
 
