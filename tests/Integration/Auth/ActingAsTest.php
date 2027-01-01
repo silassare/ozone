@@ -37,6 +37,7 @@ final class ActingAsTest extends TestCase
 	private const string OTHER_EMAIL   = 'john.doe@example.com';
 	private const string SUPER_EMAIL   = 'sam.root@example.com';
 	private const string ORIGIN        = 'http://preview.example.com';
+	private const string OTHER_ORIGIN  = 'http://evil.example.com';
 
 	private static ?OZTestProject $project = null;
 
@@ -64,6 +65,9 @@ final class ActingAsTest extends TestCase
 		$project->setSetting('oz.routes.api', "{$ns}\\ActingAsRoutesProvider", true);
 		// In no list by default: the project that previews adds it.
 		$project->setSetting('oz.auth', 'OZ_AUTH_API_AUTH_METHODS', ['Acting_As', 'Bearer', 'ApiKey_Header', 'Session']);
+
+		// Both may call the API, so what refuses the other one is the authentication, not the CORS policy.
+		$project->setSetting('oz.request', 'OZ_CORS_ALLOWED_ORIGIN', ['self', self::ORIGIN, self::OTHER_ORIGIN]);
 
 		$project->oz('db', 'build', '--build-all', '--class-only')->mustRun();
 		$project->oz('migrations', 'create', '--force', '--label=initial')->mustRun();
@@ -166,11 +170,12 @@ final class ActingAsTest extends TestCase
 	{
 		$token = $this->grant($this->signIn());
 
-		[$status] = $this->request('GET', '/test-acting-as/whoami', [], self::actingAs($token, 'http://evil.example.com'));
-		self::assertSame(403, $status);
+		foreach ([self::OTHER_ORIGIN, null] as $origin) {
+			[$status, $body] = $this->request('GET', '/test-acting-as/whoami', [], self::actingAs($token, $origin));
 
-		[$status] = $this->request('GET', '/test-acting-as/whoami', [], self::actingAs($token, null));
-		self::assertSame(403, $status);
+			self::assertSame(403, $status, $body);
+			self::assertSame('OZ_AUTH_NOT_AUTHORIZED', \json_decode($body, true)['msg'] ?? null, $body);
+		}
 	}
 
 	/**

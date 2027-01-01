@@ -32,7 +32,6 @@ use OZONE\Tests\Support\TestAuthUser;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
-use ReflectionProperty;
 
 /**
  * What a role is given, joined over a user's roles, then the user's own rights over them; a super
@@ -147,14 +146,13 @@ final class RoleRightsTest extends TestCase
 
 	public function testAHandlersOwnBulkRuleIsKeptAndTheDefaultIsAdminsOnly(): void
 	{
-		$rules = new ReflectionProperty(BaseHandler::class, 'allow_rules');
 		$table = db()->getTableOrFail('oz_files');
 
 		$default = new RoleRightsTestHandler($table);
 		$opened  = new RoleRightsTestOpenedHandler($table);
 
-		self::assertArrayHasKey('create_bulk', $rules->getValue($default));
-		self::assertSame($opened->own, $rules->getValue($opened)['create_bulk'] ?? null);
+		self::assertCount(1, $default->grants('create_bulk'));
+		self::assertSame([$opened->own], $opened->grants('create_bulk'));
 	}
 
 	/**
