@@ -96,6 +96,22 @@ final class AuthUsers
 	}
 
 	/**
+	 * What an authenticator (an app giving codes, a passkey) lists the account under: the first
+	 * identifier the user has that a person knows them by, never assuming which kind it is; their
+	 * bare id when they have none.
+	 */
+	public static function accountName(AuthUserInterface $user): string
+	{
+		foreach ($user->getAuthIdentifiers() as $type => $value) {
+			if (AuthUserInterface::IDENTIFIER_TYPE_ID !== $type && \is_string($value) && '' !== $value) {
+				return $value;
+			}
+		}
+
+		return $user->getAuthIdentifier();
+	}
+
+	/**
 	 * Parses a auth user ref to a selector.
 	 */
 	public static function refToSelector(string $ref, string $separator = '.'): array|false

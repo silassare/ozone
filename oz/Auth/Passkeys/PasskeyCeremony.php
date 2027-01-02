@@ -57,7 +57,7 @@ final class PasskeyCeremony
 	public static function registrationOptions(Context $context, AuthUserInterface $user): array
 	{
 		$rp      = self::relyingParty($context);
-		$account = self::accountName($user);
+		$account = AuthUsers::accountName($user);
 
 		$exclude = [];
 
@@ -397,21 +397,6 @@ final class PasskeyCeremony
 	private static function userHandle(AuthUserInterface $user): string
 	{
 		return \hash_hmac('sha256', $user->getAuthUserType() . ':' . $user->getAuthIdentifier(), Keys::secret(), true);
-	}
-
-	/**
-	 * What the authenticator lists the passkey under: the first identifier the user has that a
-	 * person knows them by, never assuming which kind it is; their bare id when they have none.
-	 */
-	private static function accountName(AuthUserInterface $user): string
-	{
-		foreach ($user->getAuthIdentifiers() as $type => $value) {
-			if (AuthUserInterface::IDENTIFIER_TYPE_ID !== $type && \is_string($value) && '' !== $value) {
-				return $value;
-			}
-		}
-
-		return $user->getAuthIdentifier();
 	}
 
 	private static function timeout(): int

@@ -165,6 +165,29 @@ final class TwoFactorTest extends TestCase
 		self::assertSame('REFUSED', \json_decode($body, true)['data']['auth_state'] ?? null, $body);
 	}
 
+	/**
+	 * A code signs in once: whoever saw it typed cannot sign in with it while it is still valid.
+	 */
+	public function testACodeSignsInOnce(): void
+	{
+		// The step to come, which is in the window and which no test before this one used.
+		$code = TOTP::compute(self::$secret, \time() + 30);
+
+		[$session, $ref]  = $this->signIn();
+		[$status, $body] = $this->request('POST', '/auth/' . $ref . '/authorize', ['code' => $code], $session);
+
+		self::assertSame(200, $status, $body);
+
+		[$session, $ref]  = $this->signIn();
+		[$status, $body] = $this->request('POST', '/auth/' . $ref . '/authorize', ['code' => $code], $session);
+
+		self::assertNotSame(200, $status, $body);
+
+		[, $body] = $this->request('GET', '/auth/' . $ref . '/state');
+
+		self::assertSame('PENDING', \json_decode($body, true)['data']['auth_state'] ?? null, $body);
+	}
+
 	// -------------------------------------------------------------------------
 	// Helpers
 	// -------------------------------------------------------------------------

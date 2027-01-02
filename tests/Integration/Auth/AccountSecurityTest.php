@@ -154,6 +154,7 @@ final class AccountSecurityTest extends TestCase
 		self::assertIsString($secret);
 		self::assertStringStartsWith('otpauth://totp/', $started['uri']);
 		self::assertStringContainsString('secret=' . $secret, $started['uri']);
+		self::assertStringContainsString(\rawurlencode(':' . self::USER_EMAIL) . '?', $started['uri']);
 
 		// A wrong code leaves it off.
 		$wrong = '000000' === TOTP::compute($secret) ? '111111' : '000000';

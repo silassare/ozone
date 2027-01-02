@@ -1668,6 +1668,14 @@
 
 ### Fixed
 
+- **A code of an authenticator app is used once.** The same one was taken again for as long as it
+  was valid (about 90 seconds), so somebody who saw it typed could sign in with it. Each is now
+  remembered until it expires (`TotpChannel::useCode()`, in the state store `oz:auth:2fa:codes`),
+  the one that turns two-step sign-in on included: signing in right after asks for the next code.
+  `TOTP::verify()` still only checks a code; `TOTP::matchingStep()` says which step it is of.
+- **An authenticator app lists the account by a name the person knows** (their username, email or
+  phone), where it showed the account's number. An app set up before keeps the name it scanned.
+  `AuthUsers::accountName()` answers it, for passkeys too.
 - **A page answers a HEAD request**, as uptime monitors send. Only a route mapped for HEAD did, and
   any other answered 405. A HEAD request now goes to the route a GET of the same path would, its
   handler and guards run, and the answer is sent with a GET's headers and no body. A route

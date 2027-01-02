@@ -181,6 +181,24 @@ final class AuthUsersUtilsTest extends TestCase
 			AuthUsers::FIELD_AUTH_USER_ID   => '77',
 		], $parsed);
 	}
+
+	/**
+	 * What an authenticator lists the account under is a name the person knows, never the account's
+	 * number while there is one.
+	 */
+	public function testAccountNameIsOneThePersonKnows(): void
+	{
+		$id = AuthUserInterface::IDENTIFIER_TYPE_ID;
+
+		self::assertSame('jane@example.com', AuthUsers::accountName(self::mockUser('user', '14', [
+			$id                                       => '14',
+			AuthUserInterface::IDENTIFIER_TYPE_NAME  => null,
+			AuthUserInterface::IDENTIFIER_TYPE_EMAIL => 'jane@example.com',
+			AuthUserInterface::IDENTIFIER_TYPE_PHONE => '+22990000000',
+		])));
+		self::assertSame('14', AuthUsers::accountName(self::mockUser('user', '14', [$id => '14'])));
+	}
+
 	// -----------------------------------------------------------------------
 	// Helpers
 	// -----------------------------------------------------------------------

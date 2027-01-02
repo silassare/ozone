@@ -98,7 +98,8 @@ final class TOTP
 	/**
 	 * Verifies a TOTP code against the current time (or a given time).
 	 *
-	 * Checks the code across [$counter - $window, $counter + $window] to tolerate clock drift.
+	 * Checks the code across [$counter - $window, $counter + $window] to tolerate clock drift. Says
+	 * nothing of whether the code was used already: {@see Channels\TotpChannel::useCode()}.
 	 *
 	 * @param string $secret base32-encoded secret
 	 * @param string $code   the code submitted by the user
@@ -119,16 +120,43 @@ final class TOTP
 		int $digits = 6,
 		int $step = 30
 	): bool {
+		return null !== self::matchingStep($secret, $code, $time, $window, $digits, $step);
+	}
+
+	/**
+	 * The time step a code is the one of, among those {@see self::verify()} checks, or null for none.
+	 *
+	 * What a caller names a code by to take it once (RFC 6238, 5.2): nothing here remembers a code,
+	 * so the same one matches for as long as its step is in the window. See
+	 * {@see Channels\TotpChannel::useCode()}.
+	 *
+	 * @param string $secret base32-encoded secret
+	 * @param string $code   the code submitted by the user
+	 * @param int    $time   Unix timestamp (defaults to current time)
+	 * @param int    $window number of time steps to check on each side of the current step
+	 * @param int    $digits code length
+	 * @param int    $step   time step in seconds
+	 */
+	public static function matchingStep(
+		#[SensitiveParameter]
+		string $secret,
+		#[SensitiveParameter]
+		string $code,
+		int $time = 0,
+		int $window = 1,
+		int $digits = 6,
+		int $step = 30
+	): ?int {
 		$time    = $time ?: \time();
 		$counter = (int) \floor($time / $step);
 
 		for ($delta = -$window; $delta <= $window; ++$delta) {
 			if (\hash_equals(self::hotp($secret, $counter + $delta, $digits), $code)) {
-				return true;
+				return $counter + $delta;
 			}
 		}
 
-		return false;
+		return null;
 	}
 
 	/**

@@ -815,7 +815,8 @@ a project for which it must not be replaces the section.
   against a dummy hash, and clients get one generic `OZ_AUTH_INVALID_CREDENTIALS`. `POST /login` is
   also rate-limited per IP. `DigestAuth` counts its failures in the same throttle (per auth key); its
   nonces are HMAC-signed, expire (`stale=true` challenge) and are single-use (per increasing `nc`),
-  tracked in `oz:auth:digest:nonces`.
+  tracked in `oz:auth:digest:nonces`. An authenticator app's code is single-use too:
+  `TotpChannel::useCode()` takes it (`oz:auth:2fa:codes`), where `TOTP::verify()` only checks it.
 - **Never put passwords, tokens or raw payloads in exception data**: exceptions are logged, and
   `ErrorUtils::redactSensitiveData()` is only a safety net.
 - **Never authorize or change state on a GET.** Auth links (`GET /auth/link/:ref/:token`) only render a
@@ -1211,7 +1212,7 @@ call site says which by the registry it asks; both return a `KeyValueStore`.
 | Read with      | `CacheRegistry::store()`                 | `StateRegistry::store()`                                                                  |
 | Declared in    | `oz.stores.cache`                        | `oz.stores.state`                                                                         |
 | Driver must be | anything                                 | `StoreCapabilities::$durable`                                                             |
-| Shipped        | none (image filter renditions are files) | `oz:form:sessions`, `oz:form:resume`, `oz:rate_limit`, `oz:auth:digest:nonces`, `oz:cron` |
+| Shipped        | none (image filter renditions are files) | `oz:form:sessions`, `oz:form:resume`, `oz:rate_limit`, `oz:auth:digest:nonces`, `oz:auth:2fa:codes`, `oz:cron` |
 
 - The boundary is enforced both ways: `StateRegistry` refuses an undeclared store and a non-durable
   driver; `CacheRegistry::store()` throws on a state store name (instead of quietly handing out a

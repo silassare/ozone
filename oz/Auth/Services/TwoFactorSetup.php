@@ -17,6 +17,7 @@ use Override;
 use OZONE\Core\App\Service;
 use OZONE\Core\App\Settings;
 use OZONE\Core\Auth\AuthUserDataStore;
+use OZONE\Core\Auth\AuthUsers;
 use OZONE\Core\Auth\Interfaces\AccountServiceInterface;
 use OZONE\Core\Auth\Interfaces\AuthUserInterface;
 use OZONE\Core\Auth\TwoFactor\Channels\TotpChannel;
@@ -154,7 +155,7 @@ final class TwoFactorSetup extends Service implements AccountServiceInterface
 			'secret' => $secret,
 			'uri'    => TOTP::buildUri(
 				(string) Settings::get('oz.auth.2fa', 'OZ_2FA_TOTP_ISSUER'),
-				self::accountName($user),
+				AuthUsers::accountName($user),
 				$secret,
 				$digits,
 				$step
@@ -174,18 +175,10 @@ final class TwoFactorSetup extends Service implements AccountServiceInterface
 			throw new InvalidFormException('OZ_2FA_SETUP_NOT_STARTED', ['field' => self::FIELD_CODE]);
 		}
 
-		/** @var int $window */
-		$window = Settings::get('oz.auth.2fa', 'OZ_2FA_TOTP_WINDOW');
-
-		/** @var int $digits */
-		$digits = Settings::get('oz.auth.2fa', 'OZ_2FA_TOTP_DIGITS');
-
-		/** @var int $step */
-		$step = Settings::get('oz.auth.2fa', 'OZ_2FA_TOTP_STEP');
-
 		$code = (string) $ri->getCleanFormField(self::FIELD_CODE);
 
-		if (!TOTP::verify($secret, $code, 0, $window, $digits, $step)) {
+		// Taken here, so the code that turns two-step sign-in on does not sign in after it.
+		if (!TotpChannel::useCode($user, $secret, $code)) {
 			$tries = (int) $store->get(self::PENDING_TRIES) + 1;
 
 			if ($tries >= (int) Settings::get('oz.auth.2fa', 'OZ_2FA_CODE_TRY_MAX')) {
@@ -233,21 +226,6 @@ final class TwoFactorSetup extends Service implements AccountServiceInterface
 		$this->json()->setDone('OZ_2FA_OFF');
 
 		return $this->respond();
-	}
-
-	/**
-	 * What an authenticator app lists the account as: the identifier the user signs in with, the
-	 * first one they have, never assuming which kind it is.
-	 */
-	private static function accountName(AuthUserInterface $user): string
-	{
-		foreach ($user->getAuthIdentifiers() as $value) {
-			if (\is_string($value) && '' !== $value) {
-				return $value;
-			}
-		}
-
-		return $user->getAuthIdentifier();
 	}
 
 	private function keep(AuthUserInterface $user, AuthUserDataStore $store): void

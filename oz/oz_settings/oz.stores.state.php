@@ -12,6 +12,7 @@
 declare(strict_types=1);
 
 use OZONE\Core\Auth\Methods\DigestAuth;
+use OZONE\Core\Auth\TwoFactor\Channels\TotpChannel;
 use OZONE\Core\Cli\Cron\CronRunner;
 use OZONE\Core\Forms\Form;
 use OZONE\Core\Forms\Resume\FormSessionStore;
@@ -80,6 +81,17 @@ return [
 	 * @see DigestAuth::NONCE_CACHE_NAMESPACE
 	 */
 	'oz:auth:digest:nonces' => [
+		'driver' => DbStore::class,
+	],
+
+	/**
+	 * The authenticator app codes used, each until it would no longer be valid.
+	 *
+	 * State for the same reason: losing it lets a code be used again.
+	 *
+	 * @see TotpChannel::USED_CODES_NAMESPACE
+	 */
+	'oz:auth:2fa:codes' => [
 		'driver' => DbStore::class,
 	],
 

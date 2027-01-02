@@ -25,7 +25,6 @@ use OZONE\Core\Auth\Enums\AuthorizationState;
 use OZONE\Core\Auth\Events\AuthUserLoggedIn;
 use OZONE\Core\Auth\Interfaces\AuthUserInterface;
 use OZONE\Core\Auth\TwoFactor\Channels\TotpChannel;
-use OZONE\Core\Auth\TwoFactor\TOTP;
 use OZONE\Core\Auth\TwoFactor\TwoFactorChannelRegistry;
 use OZONE\Core\Db\OZAuth;
 use OZONE\Core\Exceptions\InvalidFormException;
@@ -117,7 +116,8 @@ final class TwoFactorAuthorizationProvider extends AuthorizationProvider
 	 *
 	 * For email/sms channels the standard OZAuth hash-comparison is used.
 	 * For the TOTP channel the submitted code is verified against the user's TOTP
-	 * secret in real time — without any stored hash comparison.
+	 * secret in real time, without any stored hash comparison, and taken once
+	 * ({@see TotpChannel::useCode()}).
 	 *
 	 * {@inheritDoc}
 	 *
@@ -270,18 +270,7 @@ final class TwoFactorAuthorizationProvider extends AuthorizationProvider
 			]);
 		}
 
-		/** @var int $window */
-		$window = Settings::get('oz.auth.2fa', 'OZ_2FA_TOTP_WINDOW');
-
-		/** @var int $digits */
-		$digits = Settings::get('oz.auth.2fa', 'OZ_2FA_TOTP_DIGITS');
-
-		/** @var int $step */
-		$step = Settings::get('oz.auth.2fa', 'OZ_2FA_TOTP_STEP');
-
-		$is_valid = TOTP::verify($secret, $code, 0, $window, $digits, $step);
-
-		if ($is_valid) {
+		if (TotpChannel::useCode($this->user, $secret, $code)) {
 			try {
 				$auth->setState(AuthorizationState::AUTHORIZED->value);
 				$auth->save();

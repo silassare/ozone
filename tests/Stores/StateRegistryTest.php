@@ -48,6 +48,7 @@ final class StateRegistryTest extends TestCase
 		self::assertContains('oz:form:resume', $names);
 		self::assertContains('oz:rate_limit', $names);
 		self::assertContains('oz:auth:digest:nonces', $names);
+		self::assertContains('oz:auth:2fa:codes', $names);
 	}
 
 	public function testARecomputableStoreStaysACache(): void
